@@ -2,9 +2,9 @@
 .collaboration-heading, .collaboration-protection, .collaboration-session { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .collaboration-heading { justify-content: space-between; }
 .collaboration-panel p { line-height: 1.8; font-size: 13px; }
-.collaboration-panel label { display: block; margin: 12px 0; font-size: 13px; }
-.collaboration-panel select, .collaboration-panel input { display: block; padding: 9px; margin-top: 6px; max-width: 100%; background: var(--color-paper); color: inherit; border: 1px solid var(--color-border); border-radius: 4px; }
-.collaboration-panel button { padding: 8px 12px; margin: 5px 8px 5px 0; border-radius: 4px; background: #e8ecdf; color: var(--color-accent); }
+.collaboration-panel label:not([data-slot]) { display: block; margin: 12px 0; font-size: 13px; }
+.collaboration-panel select:not([data-slot]), .collaboration-panel input:not([data-slot], [type="checkbox"]) { display: block; padding: 9px; margin-top: 6px; max-width: 100%; background: var(--color-paper); color: inherit; border: 1px solid var(--color-border); border-radius: 4px; }
+.collaboration-panel button:not([data-slot]) { padding: 8px 12px; margin: 5px 8px 5px 0; border-radius: 4px; background: #e8ecdf; color: var(--color-accent); }
 .collaboration-panel button.button-primary { background: var(--color-accent); color: white; }
 .collaboration-permissions { display: flex; flex-wrap: wrap; gap: 20px; }
 .collaboration-task { border-top: 1px solid var(--color-border); margin-top: 20px; padding-top: 12px; }
