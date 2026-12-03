@@ -41,12 +41,14 @@ export function OpenTabs({
   select,
   close,
   move,
+  labelFor = viewTitle,
 }: {
   tabs: View[]
   current: string
   select: (key: string) => void
   close: (key: string) => void
   move: (key: string, before: string | null) => void
+  labelFor?: (view: View) => string
 }) {
   const strip = useRef<HTMLDivElement>(null)
   const active = useRef<HTMLDivElement>(null)
@@ -163,7 +165,7 @@ export function OpenTabs({
       >
         {tabs.map((view, index) => {
           const key = viewKey(view)
-          const label = viewTitle(view)
+          const label = labelFor(view)
           const Icon =
             view.area === "space" &&
             view.item !== "files" &&

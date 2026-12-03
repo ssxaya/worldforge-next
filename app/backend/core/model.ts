@@ -72,7 +72,14 @@ export function validateState(state: WorkspaceState): ReferenceIndex[] {
     if (!state.resourceVersions.some(v => v.id === r.id && v.version === r.version)) fail(`resources.${r.id}`, '资源内容版本缺失。');
     if (state.resources.some(other => other.id !== r.id && other.worldId === r.worldId && other.path === r.path)) fail(`resources.${r.id}`, '同一世界中的逻辑路径重复。');
   }
-  for (const o of state.objects) {
+  indexes.push(...validateObjects(state, state.objects, definitions, worlds));
+  return indexes;
+}
+
+/** Check touched ordinary objects against the full definition and reference metadata. */
+export function validateObjects(state: WorkspaceState, affected: ContentObject[], definitions = new Map(state.definitions.map(d => [d.id, d])), worlds = new Set(state.worlds.map(w => w.id))): ReferenceIndex[] {
+  const indexes: ReferenceIndex[] = [];
+  for (const o of affected) {
     const p = `objects.${o.id}`;
     if (!worlds.has(o.worldId)) fail(p, '条目的所属世界不存在。');
     for (const role of roles) {

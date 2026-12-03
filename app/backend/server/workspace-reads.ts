@@ -1,0 +1,308 @@
+import type Database from 'better-sqlite3';
+import { AppError } from '../core/errors.ts';
+import { bodyRefs, isFolder, kindOf, locationsOf, resourceText, textResourceKind, titleOf, worldStatus } from '../../client/wiki.ts';
+import type { ContentObject, Definition, Difference, HistoryRecord, Resource, ResourceVersion, WorkspaceState } from '../../contracts/workspace.ts';
+import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, HistoricalEntry, SearchMatch, VersionInfo, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../../contracts/workspace-read.ts';
+import { resourceMembership } from './resource-space.ts';
+import { isRelationDefinition } from '../../contracts/relations.ts';
+
+export const WORKSPACE_DB_VERSION = 3;
+
+function notFound(message: string): never {
+  throw new AppError('NOT_FOUND', message, 404);
+}
+
+function indexedField(definition: Definition) {
+  return definition.type === 'choice' || definition.type === 'text' && definition.marks.some(mark => mark === 'title' || mark === 'classification');
+}
+
+export class WorkspaceReads {
+  constructor(private db: Database.Database) {}
+
+  revision() {
+    return (this.db.prepare('SELECT revision FROM core_meta WHERE id=1').get() as { revision: number }).revision;
+  }
+
+  private rows<T>(sql: string, ...args: unknown[]) {
+    return (this.db.prepare(sql).all(...args) as { data: string }[]).map(row => JSON.parse(row.data) as T);
+  }
+
+  private first<T>(sql: string, ...args: unknown[]): T | undefined {
+    const row = this.db.prepare(sql).get(...args) as { data: string } | undefined;
+    return row && JSON.parse(row.data) as T;
+  }
+
+  migrate(history: () => HistoryRecord[]) {
+    const version = Number(this.db.pragma('user_version', { simple: true }));
+    if (version === WORKSPACE_DB_VERSION) return;
+    if (version > WORKSPACE_DB_VERSION) throw new Error('数据版本较新，请使用对应版本的程序。');
+    this.db.exec(
+      "ALTER TABLE core_objects ADD COLUMN worldId TEXT GENERATED ALWAYS AS (json_extract(data, '$.worldId')) VIRTUAL;" +
+      "ALTER TABLE core_definitions ADD COLUMN scope TEXT GENERATED ALWAYS AS (json_extract(data, '$.scope')) VIRTUAL;" +
+      "ALTER TABLE core_resources ADD COLUMN worldId TEXT GENERATED ALWAYS AS (json_extract(data, '$.worldId')) VIRTUAL;" +
+      'CREATE INDEX core_objects_world ON core_objects(worldId,id);' +
+      'CREATE INDEX core_definitions_scope ON core_definitions(scope,id);' +
+      'CREATE INDEX core_resources_world ON core_resources(worldId,id);' +
+      'CREATE INDEX core_references_target ON core_references(targetId,kind,ownerId);' +
+      'CREATE TABLE core_directory (id TEXT PRIMARY KEY, worldId TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL);' +
+      'CREATE INDEX core_directory_world ON core_directory(worldId,title,id);' +
+      'CREATE TABLE core_field_search (worldId TEXT NOT NULL, fieldId TEXT NOT NULL, value TEXT NOT NULL, objectId TEXT NOT NULL, PRIMARY KEY(worldId,fieldId,value,objectId));' +
+      'CREATE INDEX core_field_search_object ON core_field_search(objectId);' +
+      'CREATE TABLE core_version_info (id TEXT NOT NULL,version INTEGER NOT NULL,mime TEXT NOT NULL,hash TEXT NOT NULL, PRIMARY KEY(id,version));' +
+      'CREATE TABLE core_resource_owners (id TEXT PRIMARY KEY,worldId TEXT NOT NULL);' +
+      'CREATE TABLE core_history_objects (id TEXT NOT NULL,revision INTEGER NOT NULL,PRIMARY KEY(id,revision));' +
+      "INSERT INTO core_version_info SELECT id,version,json_extract(data,'$.mime'),json_extract(data,'$.hash') FROM core_resource_versions;"
+    );
+    const records = history();
+    for (const record of records) this.recordHistory(record);
+    const resources = this.rows<Resource>('SELECT data FROM core_resources ORDER BY id');
+    const saveResource = this.db.prepare('UPDATE core_resources SET data=? WHERE id=?');
+    const owner = this.db.prepare('INSERT OR IGNORE INTO core_resource_owners VALUES (?,?)');
+    if (resources.some(resource => resource.space === undefined)) {
+      const normalized = resourceMembership({ revision: 0, resources, worlds: [], definitions: [], objects: [], resourceVersions: [] }, records);
+      for (const resource of normalized.resources) saveResource.run(JSON.stringify(resource), resource.id);
+    }
+    for (const resource of resources) owner.run(resource.id, resource.worldId);
+    this.syncDirectory(this.rows<ContentObject>('SELECT data FROM core_objects ORDER BY id'), this.allDefinitions());
+    this.db.pragma('user_version = ' + WORKSPACE_DB_VERSION);
+  }
+
+  private allDefinitions() {
+    return this.rows<Definition>('SELECT data FROM core_definitions ORDER BY id');
+  }
+
+  syncDirectory(objects: ContentObject[], definitions: Definition[], changes?: Difference[]) {
+    const updates = new Set(changes?.filter(change => change.collection === 'objects').map(change => change.id));
+    if (!changes || changes.some(change => change.collection === 'definitions')) {
+      this.db.exec('DELETE FROM core_directory; DELETE FROM core_field_search;');
+    } else {
+      for (const id of updates) {
+        this.db.prepare('DELETE FROM core_directory WHERE id=?').run(id);
+        this.db.prepare('DELETE FROM core_field_search WHERE objectId=?').run(id);
+      }
+      objects = objects.filter(object => updates.has(object.id));
+    }
+    const ordered = [...definitions].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const state: WorkspaceState = { revision: 0, definitions: ordered, worlds: [], objects: [], resources: [], resourceVersions: [] };
+    const insert = this.db.prepare('INSERT INTO core_directory VALUES (?,?,?,?,?,?)');
+    const term = this.db.prepare('INSERT OR IGNORE INTO core_field_search VALUES (?,?,?,?)');
+    for (const object of objects) {
+      const entry: DirectoryEntry = {
+        id: object.id, worldId: object.worldId, title: titleOf(state, object), kind: kindOf(object),
+        folder: isFolder(state, object), relationDefinition: isRelationDefinition(state, object), locations: [...new Set(locationsOf(state, object))],
+      };
+      insert.run(entry.id, entry.worldId, entry.title, entry.kind, worldStatus(state, object) === 'draft' ? 'draft' : 'created', JSON.stringify(entry));
+      if (entry.kind !== 'world') for (const definition of definitions) {
+        if (!indexedField(definition)) continue;
+        for (const value of object.fields[definition.id] ?? []) {
+          if (typeof value === 'string' && value.length <= 250) term.run(entry.worldId, definition.id, value, entry.id);
+        }
+      }
+    }
+  }
+
+  recordHistory(record: HistoryRecord) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO core_history_objects VALUES (?,?)');
+    const owner = this.db.prepare('INSERT OR IGNORE INTO core_resource_owners VALUES (?,?)');
+    for (const change of record.changes) {
+      if (change.collection === 'objects') insert.run(change.id, record.revision);
+      if (change.collection === 'resources') {
+        const resource = (change.after ?? change.before) as Resource | null;
+        if (resource) owner.run(resource.id, resource.worldId);
+      }
+    }
+  }
+
+  versionCatalog(): VersionInfo[] {
+    return this.db.prepare('SELECT id,version,mime,hash FROM core_version_info ORDER BY id,version').all() as VersionInfo[];
+  }
+
+  saveVersion(version: ResourceVersion) {
+    this.db.prepare('INSERT INTO core_resource_versions VALUES (?,?,?)').run(version.id, version.version, JSON.stringify(version));
+    this.db.prepare('INSERT INTO core_version_info VALUES (?,?,?,?)').run(version.id, version.version, version.mime, version.hash);
+  }
+
+  private world(worldId: string) {
+    if (!this.db.prepare('SELECT 1 FROM core_worlds WHERE id=?').get(worldId)) notFound('没有找到此世界。');
+  }
+
+  worlds(): WorldList {
+    return this.db.transaction(() => ({
+      revision: this.revision(),
+      worlds: this.db.prepare('SELECT w.id, d.title AS name, d.status FROM core_worlds w JOIN core_directory d ON d.id=w.id ORDER BY d.title,w.id').all() as WorldList['worlds'],
+    }))();
+  }
+
+  directory(worldId: string): WorldDirectory {
+    return this.db.transaction(() => {
+      this.world(worldId);
+      return { revision: this.revision(), entries: this.rows<DirectoryEntry>('SELECT data FROM core_directory WHERE worldId=? ORDER BY title,id', worldId) };
+    })();
+  }
+
+  files(worldId: string): WorldFiles {
+    return this.db.transaction(() => {
+      this.world(worldId);
+      const files = this.rows<Resource>("SELECT data FROM core_resources WHERE worldId=? AND COALESCE(json_extract(data,'$.space'),1) != 0 ORDER BY id", worldId);
+      return { revision: this.revision(), files };
+    })();
+  }
+
+  entry(worldId: string, id: string): EntryDetail {
+    return this.db.transaction(() => {
+      const object = this.first<ContentObject>('SELECT data FROM core_objects WHERE worldId=? AND id=?', worldId, id);
+      if (!object) notFound('此世界中没有该条目。');
+      const definitions = this.rows<Definition>("SELECT data FROM core_definitions WHERE scope IN ('global',?) ORDER BY id", worldId);
+      const resources = this.rows<Resource>("SELECT data FROM core_resources WHERE worldId=? UNION SELECT r.data FROM core_resources r JOIN core_references x ON x.targetId=r.id WHERE x.ownerId=? AND x.kind='resource'", worldId, id);
+      const linked = this.rows<DirectoryEntry>("SELECT d.data FROM core_directory d WHERE d.id IN (SELECT targetId FROM core_references WHERE ownerId=? AND kind='object' UNION SELECT ownerId FROM core_references WHERE targetId=? AND kind='object')", id, id);
+      const versions = this.db.prepare(`
+        SELECT v.id,v.version,v.mime,v.hash FROM core_resources r
+        CROSS JOIN core_version_info v ON v.id=r.id AND v.version=json_extract(r.data,'$.version')
+        WHERE r.worldId=?
+        UNION
+        SELECT v.id,v.version,v.mime,v.hash FROM core_references x
+        CROSS JOIN core_version_info v ON v.id=x.targetId
+        WHERE x.ownerId=? AND x.kind='resource'
+        ORDER BY 1,2
+      `).all(worldId, id) as VersionInfo[];
+      return { revision: this.revision(), object, definitions, resources, linked, versions };
+    })();
+  }
+
+  history(worldId: string, id: string): EntryHistory {
+    return this.db.transaction(() => {
+      if (!this.db.prepare('SELECT 1 FROM core_objects WHERE worldId=? AND id=?').get(worldId, id)) notFound('此世界中没有该条目。');
+      const history = this.rows<HistoryRecord>('SELECT h.data FROM core_history_objects i JOIN core_history h ON h.revision=i.revision WHERE i.id=? ORDER BY i.revision DESC', id)
+        .map(record => ({ ...record, changes: record.changes.filter(change => change.collection === 'objects' && change.id === id) }));
+      const fieldIds = new Set<string>();
+      for (const record of history) for (const change of record.changes) {
+        for (const object of [change.before, change.after] as (ContentObject | null)[]) {
+          for (const fieldId of Object.keys(object?.fields ?? {})) if (!fieldId.startsWith('sys.')) fieldIds.add(fieldId);
+        }
+      }
+      const ids = JSON.stringify([...fieldIds]);
+      const definitions = new Map(this.rows<Definition>('SELECT data FROM core_definitions WHERE id IN (SELECT value FROM json_each(?))', ids).map(field => [field.id, field]));
+      // A live definition at version 1 cannot have changed or reused a deleted identity.
+      const changedFields = [...fieldIds].filter(fieldId => definitions.get(fieldId)?.version !== 1);
+      // Roll back definition changes to the two sides of each object revision.
+      const edits = changedFields.length ? this.db.prepare(`
+        SELECT h.revision, json_extract(c.value,'$.id') AS id, json_extract(c.value,'$.before') AS before
+        FROM core_history h, json_each(h.data,'$.changes') c
+        WHERE h.revision>=? AND json_extract(c.value,'$.collection')='definitions'
+          AND json_extract(c.value,'$.id') IN (SELECT value FROM json_each(?))
+        ORDER BY h.revision DESC
+      `).all(history.at(-1)!.revision, JSON.stringify(changedFields)) as { revision: number; id: string; before: string | null }[] : [];
+      let cursor = 0;
+      const rewind = (revision: number) => {
+        while (cursor < edits.length && edits[cursor]!.revision > revision) {
+          const edit = edits[cursor++]!;
+          if (edit.before) definitions.set(edit.id, JSON.parse(edit.before) as Definition);
+          else definitions.delete(edit.id);
+        }
+      };
+      const owner = this.db.prepare('SELECT worldId FROM core_resource_owners WHERE id=?');
+      const snapshot = (object: ContentObject | null): HistoricalEntry | null => {
+        if (!object) return null;
+        const state: WorkspaceState = { revision: 0, definitions: [...definitions.values()].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0), worlds: [], objects: [], resources: [], resourceVersions: [] };
+        const bodies = bodyRefs(state, object).flatMap(ref => {
+          const resource = owner.get(ref.resource) as { worldId: string } | undefined;
+          return resource ? [{ label: ref.fieldName, worldId: resource.worldId, resourceId: ref.resource, version: ref.version }] : [];
+        });
+        return { title: titleOf(state, object), bodies };
+      };
+      return { history: history.map(record => {
+        const change = record.changes[0]!;
+        rewind(record.revision);
+        const after = snapshot(change.after as ContentObject | null);
+        rewind(record.revision - 1);
+        const before = snapshot(change.before as ContentObject | null);
+        return { ...record, snapshots: { before, after } };
+      }) };
+    })();
+  }
+
+  private resource(worldId: string, id: string) {
+    if (!this.db.prepare('SELECT 1 FROM core_resource_owners WHERE worldId=? AND id=?').get(worldId, id)) notFound('此世界中没有该资源。');
+  }
+
+  versions(worldId: string, id: string): FileVersions {
+    this.resource(worldId, id);
+    return { versions: this.db.prepare('SELECT id,version,mime,hash FROM core_version_info WHERE id=? ORDER BY version DESC').all(id) as VersionInfo[] };
+  }
+
+  checkResourceVersion(worldId: string, id: string, version: number) {
+    this.resource(worldId, id);
+    if (!this.db.prepare('SELECT 1 FROM core_version_info WHERE id=? AND version=?').get(id, version)) notFound('该资源版本不存在。');
+  }
+
+  resourcePath(worldId: string, id: string) {
+    return this.first<Resource>('SELECT data FROM core_resources WHERE id=? AND worldId=?', id, worldId)?.path;
+  }
+
+  resourceVersion(worldId: string, id: string, version: number) {
+    this.resource(worldId, id);
+    return this.first<ResourceVersion>('SELECT data FROM core_resource_versions WHERE id=? AND version=?', id, version) ?? notFound('该资源版本不存在。');
+  }
+
+  search(worldId: string, query: string, fieldId?: string): WorldSearch {
+    return this.db.transaction(() => {
+      this.world(worldId);
+      const matches = new Map<string, SearchMatch>();
+      const needle = query.toLowerCase();
+      const record = (kind: SearchMatch['kind'], id: string, title: string, source: string, value: string) => {
+        const position = value.toLowerCase().indexOf(needle);
+        const key = kind + ':' + id;
+        if (position !== -1 && !matches.has(key) && matches.size < 60) {
+          matches.set(key, { kind, id, title, source, excerpt: value.slice(Math.max(0, position - 36), position + query.length + 64) });
+        }
+      };
+      if (fieldId) {
+        const field = this.first<Definition>("SELECT data FROM core_definitions WHERE id=? AND scope IN ('global',?)", fieldId, worldId);
+        if (!field || !['text', 'choice'].includes(field.type)) return { matches: [] };
+        const rows = (indexedField(field)
+          ? this.db.prepare('SELECT d.id,d.title,t.value FROM core_field_search t JOIN core_directory d ON d.id=t.objectId WHERE t.worldId=? AND t.fieldId=? AND t.value=? ORDER BY d.title,d.id LIMIT 60').all(worldId, fieldId, query)
+          : this.db.prepare("SELECT DISTINCT d.id,d.title,v.value FROM core_objects o JOIN core_directory d ON d.id=o.id, json_each(o.data,?) v WHERE o.worldId=? AND d.kind!='world' AND v.type='text' AND v.value=? ORDER BY d.title,d.id LIMIT 60").all('$.fields."' + fieldId + '"', worldId, query)
+        ) as { id: string; title: string; value: string }[];
+        for (const row of rows) record('entry', row.id, row.title, 'Wiki 字段', row.value);
+        return { matches: [...matches.values()] };
+      }
+      const entries = this.directory(worldId).entries.filter(entry => entry.kind !== 'world');
+      for (const entry of entries) record('entry', entry.id, entry.title, 'Wiki 标题', entry.title);
+      const values = this.db.prepare('SELECT d.id,d.title,t.value FROM core_field_search t JOIN core_directory d ON d.id=t.objectId WHERE t.worldId=? ORDER BY d.id').iterate(worldId) as Iterable<{ id: string; title: string; value: string }>;
+      for (const row of values) record('entry', row.id, row.title, 'Wiki 字段', row.value);
+      const definitions = this.rows<Definition>("SELECT data FROM core_definitions WHERE scope IN ('global',?) ORDER BY id", worldId);
+      const scoped = this.rows<ContentObject>("SELECT data FROM core_objects WHERE worldId=? AND json_extract(data,'$.fields.\"sys.kind\"[0]') != 'world'", worldId);
+      const resources = this.rows<Resource>('SELECT data FROM core_resources WHERE worldId=? ORDER BY id', worldId);
+      const state: WorkspaceState = { revision: 0, worlds: [], definitions, objects: scoped, resources, resourceVersions: [] };
+      const currentResources = new Map(resources.map(resource => [resource.id, resource]));
+      const versionType = this.db.prepare('SELECT mime FROM core_version_info WHERE id=? AND version=?');
+      const text = (id: string, version: number, path = '') => {
+        const metadata = versionType.get(id, version) as Pick<VersionInfo, 'mime'> | undefined;
+        if (!metadata || !textResourceKind(path, metadata.mime)) return '';
+        const saved = this.first<ResourceVersion>('SELECT data FROM core_resource_versions WHERE id=? AND version=?', id, version);
+        if (!saved) return '';
+        try { return resourceText({ ...state, resourceVersions: [saved] }, id, version); } catch { return ''; }
+      };
+      for (const object of scoped) {
+        if (matches.size >= 60) break;
+        if (matches.has('entry:' + object.id)) continue;
+        for (const [field, values] of Object.entries(object.fields)) {
+          if (!field.startsWith('sys.')) for (const value of values) if (typeof value === 'string') record('entry', object.id, titleOf(state, object), 'Wiki 字段', value);
+        }
+        for (const ref of bodyRefs(state, object)) {
+          if (!matches.has('entry:' + object.id)) {
+            const resource = currentResources.get(ref.resource) ?? this.first<Resource>('SELECT data FROM core_resources WHERE id=?', ref.resource);
+            record('entry', object.id, titleOf(state, object), 'Wiki 正文', text(ref.resource, ref.version, resource?.path));
+          }
+        }
+      }
+      for (const resource of resources) {
+        if (matches.size >= 60) break;
+        if (!resource.space) continue;
+        record('file', resource.id, resource.path, '空间资料', resource.path);
+        if (!matches.has('file:' + resource.id)) record('file', resource.id, resource.path, '空间原文', text(resource.id, resource.version, resource.path));
+      }
+      return { matches: [...matches.values()] };
+    })();
+  }
+}

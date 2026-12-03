@@ -57,7 +57,7 @@ export function CollaborationPanel({ onClose }: { onClose(): void }) {
     </>}
   </section>;
 }
-const PolicyForm = forwardRef<DirtyHandle, { policy: Policy; busy: boolean; save(policy: Omit<Policy, 'version'>, version: number): Promise<Policy | undefined> }>(function PolicyForm({ policy, busy, save }, ref) {
+export const PolicyForm = forwardRef<DirtyHandle, { policy: Policy; busy: boolean; save(policy: Omit<Policy, 'version'>, version: number): Promise<Policy | undefined> }>(function PolicyForm({ policy, busy, save }, ref) {
   const [draft, setDraft] = useState(policy), [saved, setSaved] = useState(JSON.stringify(policy));
   const dirty = JSON.stringify(draft) !== saved;
   useDirtyGuard(ref, () => dirty);
@@ -69,6 +69,6 @@ const PolicyForm = forwardRef<DirtyHandle, { policy: Policy; busy: boolean; save
     <label>操作权限<select disabled={busy} aria-label="协作操作权限" value={uniform} onChange={e => { if (e.target.value !== 'custom') setDraft({ ...draft, permissions: Object.fromEntries(operations.map(o => [o, e.target.value])) as Policy['permissions'] }); }}><option value="ask">操作前询问</option><option value="allow">允许操作</option><option value="deny">禁止操作</option><option value="custom" disabled>按详细操作分别配置</option></select></label>
     <label>创作参与度<select disabled={busy} aria-label="协作创作参与度" value={draft.contribution} onChange={e => setDraft({ ...draft, contribution: e.target.value as Policy['contribution'] })}><option value="organize">以整理已有内容为主</option><option value="expand">允许补充与完善</option><option value="create">积极参与构思</option></select></label>
     <details><summary>详细操作权限</summary><div className="collaboration-permissions">{operations.map(o => <label key={o}>{labels[o]}<select disabled={busy} aria-label={`${labels[o]}权限`} value={draft.permissions[o]} onChange={e => setDraft({ ...draft, permissions: { ...draft.permissions, [o]: e.target.value } })}><option value="allow">允许</option><option value="ask">询问</option><option value="deny">禁止</option></select></label>)}</div></details>
-    <p>主动性和创作参与度分别保存，供后续真实模型使用；它们不会代替操作授权。已开始任务不因这里改为禁止就自动停止。</p><button disabled={busy} className="button-primary">保存协作设置</button>
+    <p>主动性和创作参与度分别保存。执行仍按操作权限判定，已经开始的任务使用原授权。</p><button disabled={busy} className="button-primary">保存协作设置</button>
   </form>;
 });

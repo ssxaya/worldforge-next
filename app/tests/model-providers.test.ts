@@ -1,0 +1,216 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { CreationModel, type ModelCredentials } from '../backend/server/creation-model.ts';
+import { askCreationModel } from '../backend/server/creation-work.ts';
+import { modelProviders, type ModelProvider } from '../contracts/creation-chat.ts';
+import type { AgentTask } from '../contracts/collaboration.ts';
+
+function sse(...frames: (object | '[DONE]')[]) {
+  return new Response(frames.map(frame => 'data: ' + (typeof frame === 'string' ? frame : JSON.stringify(frame)) + '\n\n').join(''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
+const provided = {
+  deepseek: { path: 'https://api.deepseek.com/chat/completions', model: 'deepseek-fixture' },
+  zhipu: { path: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-fixture' },
+} as const;
+
+const proposal = { message: '建议已准备', blueprint: '星钟指引夜航。' };
+async function runComposition(model: CreationModel) {
+  const request = { worldId: crypto.randomUUID(), prompt: '整理蓝图', mode: 'suggest' as const, quotes: [], expectedModelRevision: 1, modelIdentity: model.identify().identity };
+  const task = { conversation: request } as unknown as AgentTask;
+  return askCreationModel(model.adapter(), task, request, { world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] }, [], new AbortController().signal);
+}
+
+for (const provider of Object.keys(provided) as (keyof typeof provided)[]) {
+  test(`${provider} uses the official Chat Completions endpoint and round-trips the world tool`, async () => {
+    let calls = 0;
+    const { model, path } = provided[provider];
+    const api = new CreationModel(undefined, undefined, async (url, init) => {
+      assert.equal(String(url), path);
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-key');
+      assert.equal(init?.redirect, 'error');
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.model, model);
+      assert.equal(body.tools[0].function.name, 'read_world');
+      calls++;
+      if (calls === 1) return sse({ choices: [{ delta: {
+        reasoning_content: 'private-provider-continuation',
+        tool_calls: [{ id: 'read', function: { name: 'read_world', arguments: '{}' } }],
+      }, finish_reason: 'tool_calls' }] }, '[DONE]');
+      assert.equal(body.messages.at(-1).tool_call_id, 'read');
+      assert.equal(JSON.parse(body.messages.at(-1).content).blueprint, '旧蓝图');
+      assert.equal(body.messages.at(-2).reasoning_content, 'private-provider-continuation');
+      return sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'write', function: { name: 'suggest_blueprint', arguments: JSON.stringify(proposal) } }] }, finish_reason: 'tool_calls' }] }, '[DONE]');
+    });
+    api.update({ provider, model, apiKey: 'fixture-key', expectedRevision: 0 });
+    assert.deepEqual(await runComposition(api), proposal);
+    assert.equal(calls, 2);
+  });
+}
+
+test('OpenAI Responses replays finalized tool and encrypted reasoning items without stored responses', async () => {
+  const reasoning = { type: 'reasoning', id: 'rs_fixture', summary: [], encrypted_content: 'private-fixture-continuation' };
+  const read = { type: 'function_call', id: 'fc_read', call_id: 'call_read', name: 'read_world', arguments: '{}', status: 'completed' };
+  let calls = 0;
+  const api = new CreationModel(undefined, undefined, async (url, init) => {
+    assert.equal(String(url), 'https://api.openai.com/v1/responses');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-key');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.store, false);
+    assert.equal(body.model, 'gpt-fixture');
+    assert.equal(body.tools[0].name, 'read_world');
+    assert.equal(body.tools[0].strict, false);
+    assert.equal(typeof body.instructions, 'string');
+    calls++;
+    if (calls === 1) return sse(
+      { type: 'response.output_item.added', item: { ...reasoning, encrypted_content: 'in-progress' } },
+      { type: 'response.completed', response: { status: 'completed', output: [reasoning, read] } },
+    );
+    assert.deepEqual(body.input.slice(-3, -1), [reasoning, read]);
+    assert.equal(body.input.at(-1).type, 'function_call_output');
+    assert.equal(body.input.at(-1).call_id, 'call_read');
+    assert.equal(JSON.parse(body.input.at(-1).output).blueprint, '旧蓝图');
+    return sse({ type: 'response.completed', response: { status: 'completed', output: [
+      { type: 'function_call', call_id: 'call_write', name: 'suggest_blueprint', arguments: JSON.stringify(proposal), status: 'completed' },
+    ] } });
+  });
+  api.update({ provider: 'openai', model: 'gpt-fixture', apiKey: 'fixture-key', expectedRevision: 0 });
+  assert.deepEqual(await runComposition(api), proposal);
+  assert.equal(calls, 2);
+});
+
+test('Claude Messages sends tool results and preserves the signed block only within its exchange', async () => {
+  const thinking = { type: 'thinking', thinking: 'provider fixture', signature: 'fixture-signature' };
+  let calls = 0;
+  const api = new CreationModel(undefined, undefined, async (url, init) => {
+    assert.equal(String(url), 'https://api.anthropic.com/v1/messages');
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('x-api-key'), 'fixture-key');
+    assert.equal(headers.get('anthropic-version'), '2023-06-01');
+    assert.equal(headers.get('authorization'), null);
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.tools[0].input_schema.type, 'object');
+    assert.equal(typeof body.system, 'string');
+    assert.equal(body.messages[0].role, 'user');
+    calls++;
+    if (calls === 1) return sse(
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: thinking.thinking } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: thinking.signature } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_read', name: 'read_world', input: {} } },
+      { type: 'content_block_stop', index: 1 }, { type: 'message_delta', delta: { stop_reason: 'tool_use' } }, { type: 'message_stop' },
+    );
+    assert.deepEqual(body.messages.at(-2).content[0], thinking);
+    assert.equal(body.messages.at(-1).content[0].tool_use_id, 'toolu_read');
+    assert.match(body.messages.at(-1).content[0].content, /旧蓝图/);
+    const args = JSON.stringify(proposal);
+    return sse(
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'toolu_write', name: 'suggest_blueprint', input: {} } },
+      ...[args.slice(0, 12), args.slice(12)].map(part => ({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: part } })),
+      { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'tool_use' } }, { type: 'message_stop' },
+    );
+  });
+  api.update({ provider: 'anthropic', model: 'claude-fixture', apiKey: 'fixture-key', expectedRevision: 0 });
+  assert.deepEqual(await runComposition(api), proposal);
+  assert.equal(calls, 2);
+});
+
+test('Gemini uses native generation and returns the exact function call signature', async () => {
+  const part = { functionCall: { name: 'read_world', args: {} }, thoughtSignature: 'fixture-thought-signature' };
+  let calls = 0;
+  const api = new CreationModel(undefined, undefined, async (url, init) => {
+    assert.equal(String(url), 'https://generativelanguage.googleapis.com/v1beta/models/gemini-fixture:streamGenerateContent?alt=sse');
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('x-goog-api-key'), 'fixture-key');
+    assert.equal(headers.get('authorization'), null);
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.tools[0].functionDeclarations[0].parametersJsonSchema.type, 'object');
+    assert.equal(typeof body.systemInstruction.parts[0].text, 'string');
+    calls++;
+    if (calls === 1) return sse(
+      { candidates: [{ content: { parts: [{ thought: true, text: '未展示的推理' }, part] } }] },
+      { candidates: [{ finishReason: 'STOP' }] },
+    );
+    assert.deepEqual(body.contents.at(-2).parts[1], part);
+    assert.deepEqual(body.contents.at(-1).parts[0], { functionResponse: {
+      name: 'read_world', response: { result: JSON.stringify({ world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] }) },
+    } });
+    return sse({ candidates: [{ content: { parts: [{ functionCall: { id: 'write-id', name: 'suggest_blueprint', args: proposal } }] }, finishReason: 'STOP' }] });
+  });
+  api.update({ provider: 'google', model: 'models/gemini-fixture', apiKey: 'fixture-key', expectedRevision: 0 });
+  assert.deepEqual(await runComposition(api), proposal);
+  assert.equal(calls, 2);
+});
+
+test('Gemini does not accept a complete-looking tool proposal from a blocked response', async () => {
+  let calls = 0;
+  const api = new CreationModel(undefined, undefined, async () => {
+    calls++;
+    const functionCall = calls === 1 ? { name: 'read_world', args: {} } : { name: 'suggest_blueprint', args: proposal };
+    return sse(
+      { candidates: [{ content: { parts: [{ functionCall }] } }] },
+      { candidates: [{ finishReason: calls === 1 ? 'STOP' : 'PROHIBITED_CONTENT' }] },
+    );
+  });
+  api.update({ provider: 'google', model: 'gemini-fixture', apiKey: 'fixture-key', expectedRevision: 0 });
+  await assert.rejects(() => runComposition(api), { code: 'MODEL_OUTPUT' });
+  assert.equal(calls, 2);
+});
+
+test('an OpenAI-compatible stream cannot apply an incomplete tool turn with only a DONE marker', async () => {
+  let calls = 0;
+  const api = new CreationModel(undefined, undefined, async () => {
+    calls++;
+    const tool = calls === 1 ? { name: 'read_world', arguments: '{}' } : { name: 'suggest_blueprint', arguments: JSON.stringify(proposal) };
+    return sse({ choices: [{
+      delta: { tool_calls: [{ id: 'tool-' + calls, function: tool }] },
+      ...(calls === 1 ? { finish_reason: 'tool_calls' } : {}),
+    }] }, '[DONE]');
+  });
+  api.update({ provider: 'custom', baseUrl: 'http://localhost:9393/v1', model: 'local-fixture', noApiKey: true, expectedRevision: 0 });
+  await assert.rejects(() => runComposition(api), { code: 'MODEL_TRUNCATED' });
+  assert.equal(calls, 2);
+});
+
+test('custom mode supports a complete endpoint and keyless servers while old credentials retain their identity', async () => {
+  const previous = { baseUrl: 'https://gateway.example/v1', model: 'existing-model', apiKey: 'old-fixture' };
+  let record: ReturnType<ModelCredentials['load']> = { config: previous, revision: 1 };
+  const store: ModelCredentials = { load: () => record, save: value => { record = value; } };
+  const api = new CreationModel(store, undefined, async (url, init) => {
+    assert.equal(String(url), 'http://localhost:9393/prefix/chat/completions');
+    assert.equal(new Headers(init?.headers).has('authorization'), false);
+    return sse({ choices: [{ delta: { content: 'OK' }, finish_reason: 'stop' }] }, '[DONE]');
+  });
+  assert.equal(api.read().provider, 'custom');
+  assert.equal(api.identify().identity, createHash('sha256').update(JSON.stringify([previous.baseUrl, previous.model])).digest('hex'));
+  for (const provider of Object.keys(modelProviders).filter(provider => provider !== 'custom') as ModelProvider[]) {
+    assert.throws(() => api.update({ provider, model: 'fixture', expectedRevision: 1 }), /填写模型密钥/);
+  }
+  assert.throws(() => api.update({ provider: 'openai', baseUrl: previous.baseUrl, model: 'fixture', apiKey: 'fixture-key', expectedRevision: 1 }), /固定地址/);
+  const settings = api.update({ provider: 'custom', baseUrl: 'http://localhost:9393/prefix/chat/completions/', model: 'local-fixture', noApiKey: true, expectedRevision: 1 });
+  assert.equal(settings.usesApiKey, false);
+  assert.deepEqual(new CreationModel(store).read(), settings);
+  assert.deepEqual(await api.probe(), { connected: true });
+});
+
+test('a stored official credential is never sent to a changed preset address', () => {
+  const previous = { provider: 'anthropic' as const, baseUrl: 'https://old.example/v1', model: 'claude-fixture', apiKey: 'old-fixture' };
+  const store: ModelCredentials = { load: () => ({ config: previous, revision: 4 }), save: () => {} };
+  const api = new CreationModel(store);
+  assert.equal(api.read().baseUrl, previous.baseUrl);
+  assert.throws(() => api.adapter(), /地址已更新/);
+  assert.throws(() => api.update({ provider: 'anthropic', model: previous.model, expectedRevision: 4 }), /填写模型密钥/);
+});
+
+test('a custom gateway can use CR-only SSE line endings', async () => {
+  const api = new CreationModel(undefined, undefined, async () => new Response(
+    'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\r\rdata: [DONE]\r\r',
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  ));
+  api.update({ provider: 'custom', baseUrl: 'http://localhost:9393', model: 'fixture', noApiKey: true, expectedRevision: 0 });
+  assert.deepEqual(await api.probe(), { connected: true });
+});

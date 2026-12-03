@@ -17,7 +17,6 @@ import {
   Search,
   Settings,
   SquarePen,
-  Star,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/mage-tower/components/ui/button"
@@ -54,7 +53,7 @@ import {
   TooltipTrigger,
 } from "@/mage-tower/components/ui/tooltip"
 import type { NavigationExpansion } from "@/mage-tower/hooks/use-workbench-navigation"
-import { pathFor, sampleWorld, type View, type World } from "@/mage-tower/world"
+import { pathFor, type View, type World } from "@/mage-tower/world"
 
 type NavProps = {
   current: View
@@ -189,6 +188,9 @@ export function WorkspaceNavigation({
             className="min-w-48"
           >
             <DropdownMenuLabel>切换世界</DropdownMenuLabel>
+            <DropdownMenuItem onSelect={() => onNavigate(pathFor("", "home"))}>
+              <House /> 所有世界
+            </DropdownMenuItem>
             {worlds.map((entry) => (
               <DropdownMenuItem
                 key={entry.id}
@@ -198,14 +200,14 @@ export function WorkspaceNavigation({
                 }}
               >
                 <Castle />
-                <span className="truncate">{entry.name}</span>
+                  <span className="truncate">{entry.name}{entry.status === "draft" ? " · 草案" : ""}</span>
                 {entry.id === world.id && (
                   <Check className="ml-auto" aria-label="当前世界" />
                 )}
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => onNavigate(href("create"))}>
+            <DropdownMenuItem onSelect={() => onNavigate(pathFor("", "create"))}>
               <Plus />
               创建世界
             </DropdownMenuItem>
@@ -234,10 +236,10 @@ export function WorkspaceNavigation({
           <SidebarMenu>
             {row("主页", House, href("home"))}
             {row("任务", ClipboardList, href("tasks"))}
-            {row("修改历史", History, href("history"))}
+            {world.id && row("修改历史", History, href("history"))}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        {world.id && <SidebarGroup>
           <SidebarGroupLabel>工作区</SidebarGroupLabel>
           <SidebarMenu>
             <FunctionMenu
@@ -279,26 +281,7 @@ export function WorkspaceNavigation({
               {subRow("检查", ListChecks, href("space", "checks"))}
             </FunctionMenu>
           </SidebarMenu>
-        </SidebarGroup>
-        <SidebarGroup>
-          <SidebarGroupLabel>收藏</SidebarGroupLabel>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton asChild>
-                <a
-                  href={pathFor(sampleWorld.id, "home")}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    onNavigate(pathFor(sampleWorld.id, "home"))
-                  }}
-                >
-                  <Star />
-                  <span>{sampleWorld.name}</span>
-                </a>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroup>
+        </SidebarGroup>}
         {current.area === "create" && (
           <SidebarGroup>
             <SidebarGroupLabel>创作草案</SidebarGroupLabel>

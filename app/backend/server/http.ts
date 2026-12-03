@@ -4,10 +4,12 @@ import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
 import { Store } from './store.ts';
 import { Collaboration } from './collaboration.ts';
+import { CreationModel, modelSettingsInput } from './creation-model.ts';
 import { DemoTasks } from './tasks.ts';
 import { WorkspaceRepository } from './workspace.ts';
+import { readWorkspaceRoute } from './workspace-read-http.ts';
 import { makeExample } from '../core/example.ts';
-import { API_VERSION } from '../../contracts/api.ts';
+import { API, API_VERSION } from '../../contracts/api.ts';
 import { openApiDocument, documentInput as saveSchema, messageInput as messageSchema } from './openapi.ts';
 
 async function body(req: IncomingMessage, limit = 512_000) {
@@ -28,11 +30,13 @@ function json(res: ServerResponse, status: number, value: unknown) {
   res.end(JSON.stringify(value));
 }
 
-export async function createApplication(options: { dataDir: string; tickMs?: number; frontendOrigins?: string[] }) {
+export async function createApplication(options: { dataDir: string; tickMs?: number; frontendOrigins?: string[]; model?: CreationModel }) {
   const store = new Store(options.dataDir);
+  let workspace: WorkspaceRepository;
+  try { workspace = new WorkspaceRepository(store.db); }
+  catch (error) { store.close(); throw error; }
   const tasks = new DemoTasks(store, options.tickMs);
-  const workspace = new WorkspaceRepository(store.db);
-  const collaboration = new Collaboration(store.db, workspace);
+  const collaboration = new Collaboration(store.db, workspace, undefined, options.model);
   const streams = new Set<ServerResponse>();
   let closing = false;
   const allowedOrigins = new Set(options.frontendOrigins ?? []);
@@ -67,6 +71,14 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       if (url.pathname === '/api/health' && req.method === 'GET') { json(res, 200, { status: 'ok', stage: 'S1.3', model: 'demo', apiVersion: API_VERSION }); return; }
       if (url.pathname === '/api/agent/state' && req.method === 'GET') { json(res, 200, collaboration.read()); return; }
       if (url.pathname === '/api/agent/actions' && req.method === 'POST') { json(res, 200, collaboration.action(await body(req, 2_000_000))); return; }
+      if (url.pathname === API.modelSettings && req.method === 'GET') { json(res, 200, collaboration.model.read()); return; }
+      if (url.pathname === API.modelSettings && req.method === 'PUT') { json(res, 200, collaboration.model.update(modelSettingsInput.parse(await body(req, 16_000)))); return; }
+      if (url.pathname === API.modelProbe && req.method === 'POST') {
+        z.strictObject({}).parse(await body(req, 1024));
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        json(res, 200, await collaboration.model.probe(controller.signal)); return;
+      }
       if (url.pathname === '/api/agent/events' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
         const send = () => { if (!res.writableEnded && !res.destroyed) { const state = collaboration.read(); res.write(`id: ${state.eventId}\nevent: collaboration\ndata: ${JSON.stringify(state)}\n\n`); } };
@@ -77,11 +89,15 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       if (url.pathname === '/api/core/snapshot' && req.method === 'GET') {
         json(res, 200, store.db.transaction(() => ({ state: workspace.read(), history: workspace.history(), references: workspace.references() }))()); return;
       }
+      if (req.method === 'GET') {
+        const result = readWorkspaceRoute(url, workspace.queries);
+        if (result !== undefined) { json(res, 200, result); return; }
+      }
       if (url.pathname === '/api/core/commands' && req.method === 'POST') {
         json(res, 200, workspace.execute(await body(req, 2_000_000))); return;
       }
       if (url.pathname === '/api/core/example' && req.method === 'POST') {
-        const example = makeExample(workspace.read().revision);
+        const example = makeExample(workspace.queries.revision());
         json(res, 201, { ...example, receipt: workspace.execute(example.command) }); return;
       }
       if (url.pathname === '/api/snapshot' && req.method === 'GET') { json(res, 200, store.snapshot()); return; }

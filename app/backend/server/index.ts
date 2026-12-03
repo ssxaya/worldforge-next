@@ -1,12 +1,15 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApplication } from './http.ts';
+import { CreationModel } from './creation-model.ts';
+import { windowsModelCredentials } from './model-credentials.ts';
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), import.meta.url.endsWith('.ts') ? '../..' : '../../../..');
 const dataDir = path.resolve(process.env.WORLDFORGE_DATA_DIR ?? path.join(appDir, '../data'));
 const port = Number(process.env.WORLDFORGE_API_PORT ?? process.env.PORT ?? 4318);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须是有效端口号。');
-const app = await createApplication({ dataDir, frontendOrigins: (process.env.WORLDFORGE_FRONTEND_ORIGINS ?? 'http://127.0.0.1:4317,http://localhost:4317').split(',').filter(Boolean), tickMs: Number(process.env.WORLDFORGE_DEMO_TICK_MS ?? 30) });
+const model = process.platform === 'win32' ? new CreationModel(windowsModelCredentials(dataDir)) : undefined;
+const app = await createApplication({ dataDir, model, frontendOrigins: (process.env.WORLDFORGE_FRONTEND_ORIGINS ?? 'http://127.0.0.1:4317,http://localhost:4317').split(',').filter(Boolean), tickMs: Number(process.env.WORLDFORGE_DEMO_TICK_MS ?? 30) });
 app.server.on('error', async (error) => {
   console.error(error instanceof Error ? error.message : '服务启动失败');
   try { await app.close(); }

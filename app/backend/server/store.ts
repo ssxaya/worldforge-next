@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../core/errors.ts';
 import { acquireDataLock } from './data-lock.ts';
+import { WORKSPACE_DB_VERSION } from './workspace-reads.ts';
 import type { DemoDocument, DemoMessage, DemoTask, Snapshot, TaskStatus } from '../../contracts/demo.ts';
 
 export const SAMPLE_MARKDOWN = `# 雾海来信
@@ -57,7 +58,7 @@ export class Store {
 
   private migrate() {
     const version = this.db.pragma('user_version', { simple: true }) as number;
-    if (version > 2) throw new Error('数据版本较新，请使用对应版本的程序。');
+    if (version > WORKSPACE_DB_VERSION) throw new Error('数据版本较新，请使用对应版本的程序。');
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE demo_document (id INTEGER PRIMARY KEY CHECK (id = 1), markdown TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL);

@@ -1,0 +1,81 @@
+import { AppError } from '../core/errors.ts';
+import type { ModelAdapter, ModelEvent, ModelRequest } from '../../contracts/demo.ts';
+import type { ModelConfig } from './model-adapter.ts';
+import { incompleteModelStream, modelFrames } from './model-stream.ts';
+
+type ClaudeBlock = Record<string, unknown> & { type: string; id?: string; name?: string; input?: object; text?: string; thinking?: string; signature?: string };
+type ClaudeFrame = {
+  type: string;
+  index?: number;
+  content_block?: ClaudeBlock;
+  delta?: { type?: string; text?: string; partial_json?: string; thinking?: string; signature?: string; stop_reason?: string };
+};
+
+function messagesFor(request: ModelRequest) {
+  return request.messages.filter(message => message.role !== 'system').map(message => {
+    if (message.role === 'tool') {
+      return { role: 'user', content: [{ type: 'tool_result', tool_use_id: message.toolCallId, content: message.content }] };
+    }
+    if (message.role === 'assistant' && message.continuation?.protocol === 'anthropic') {
+      return { role: 'assistant', content: message.continuation.parts };
+    }
+    return { role: message.role, content: message.content };
+  });
+}
+
+export class ClaudeAdapter implements ModelAdapter {
+  constructor(private config: ModelConfig, private fetcher: typeof fetch = fetch) {}
+
+  async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
+    const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n\n');
+    const body = {
+      model: this.config.model, max_tokens: 16_384, stream: true,
+      ...(system ? { system } : {}), messages: messagesFor(request),
+      ...(request.tools?.length ? { tools: request.tools.map(({ parameters, ...tool }) => ({ ...tool, input_schema: parameters })) } : {}),
+    };
+    const url = new URL(this.config.baseUrl + '/messages');
+    const headers = { 'x-api-key': this.config.apiKey, 'anthropic-version': '2023-06-01' };
+    const blocks = new Map<number, { content: ClaudeBlock; arguments: string }>();
+    let reason: string | undefined;
+    for await (const frame of modelFrames<ClaudeFrame>(url, headers, body, signal, this.fetcher)) {
+      if (frame === '[DONE]') break;
+      if (frame.type === 'error') throw new AppError('MODEL_PROVIDER', '模型服务报告执行失败。', 502);
+      if (frame.type === 'message_delta') reason = frame.delta?.stop_reason ?? reason;
+      if (frame.type === 'message_stop') {
+        if (!reason) incompleteModelStream();
+        if (reason !== 'end_turn' && reason !== 'tool_use' && reason !== 'stop_sequence') {
+          throw new AppError('MODEL_OUTPUT', 'Claude 未完整生成可用回复，未应用任何修改。', 422);
+        }
+        const parts = [...blocks.entries()].sort(([a], [b]) => a - b).map(([, block]) => block.content);
+        yield { type: 'done', reason: reason === 'tool_use' ? 'tool_calls' : 'stop', continuation: { protocol: 'anthropic', parts } };
+        return;
+      }
+      if (typeof frame.index !== 'number') continue;
+      const index = frame.index;
+      if (frame.type === 'content_block_start' && frame.content_block) {
+        const content = { ...frame.content_block };
+        blocks.set(index, { content, arguments: '' });
+        if (content.type === 'text' && content.text) yield { type: 'text', text: content.text };
+      }
+      const block = blocks.get(index);
+      if (!block) continue;
+      if (frame.type === 'content_block_delta' && frame.delta) {
+        const delta = frame.delta;
+        if (delta.type === 'text_delta' && delta.text) {
+          block.content.text = (block.content.text ?? '') + delta.text;
+          yield { type: 'text', text: delta.text };
+        }
+        if (delta.type === 'input_json_delta') block.arguments += delta.partial_json ?? '';
+        if (delta.type === 'thinking_delta') block.content.thinking = (block.content.thinking ?? '') + (delta.thinking ?? '');
+        if (delta.type === 'signature_delta') block.content.signature = (block.content.signature ?? '') + (delta.signature ?? '');
+      }
+      if (frame.type === 'content_block_stop' && block.content.type === 'tool_use') {
+        if (!block.content.id || !block.content.name) throw new AppError('MODEL_PROTOCOL', 'Claude 返回了无效的工具调用。', 502);
+        try { if (block.arguments) block.content.input = JSON.parse(block.arguments) as object; }
+        catch { throw new AppError('MODEL_PROTOCOL', 'Claude 返回的工具参数不完整。', 502); }
+        yield { type: 'tool', index, id: block.content.id, name: block.content.name, arguments: JSON.stringify(block.content.input ?? {}) };
+      }
+    }
+    incompleteModelStream();
+  }
+}

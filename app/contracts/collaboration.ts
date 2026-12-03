@@ -1,4 +1,5 @@
 import type { WorkspaceCommand, Receipt } from './workspace.ts';
+import type { CreationConversation, CreationRequest, CreationStructure } from './creation-chat.ts';
 export const operations = ['read', 'create', 'modify', 'delete', 'save', 'apply'] as const;
 export type Operation = typeof operations[number];
 export type Permission = 'allow' | 'ask' | 'deny';
@@ -17,6 +18,8 @@ export interface AgentTask {
   createdAt: string; updatedAt: string; receipt?: Receipt; result?: { target: Target; value: unknown }[]; error?: string;
   /** Failed tasks may retry their unchanged plan; absent on legacy failures means recheck on resume. */
   retryable?: boolean;
+  conversation?: CreationConversation;
+  adoption?: { proposalId: string; blueprint?: string; structure?: CreationStructure };
 }
 export interface CollaborationView { eventId: number; defaults: Policy; sessions: Session[]; protections: Protection[]; tasks: AgentTask[] }
 export type AgentAction =
@@ -24,4 +27,6 @@ export type AgentAction =
   | { type: 'session.create'; id: string; name: string }
   | { type: 'protection.set'; target: Target; enabled: boolean; expectedVersion: number }
   | { type: 'task.enqueue'; id: string; sessionId: string; title: string; intent: 'read' | 'change'; reads: Target[]; command?: WorkspaceCommand }
+  | { type: 'task.compose'; id: string; sessionId: string; request: CreationRequest }
+  | { type: 'task.adopt'; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number };

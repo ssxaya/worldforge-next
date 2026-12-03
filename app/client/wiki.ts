@@ -19,6 +19,12 @@ export function encodeBytes(bytes: Uint8Array) {
   return btoa(binary);
 }
 export function encodeText(text: string) { return encodeBytes(new TextEncoder().encode(text)); }
+export function textResourceKind(path: string, mime: string) {
+  if (/\.(md|markdown)$/i.test(path)) return 'markdown';
+  if (/\.txt$/i.test(path)) return 'text';
+  if (mime === 'text/markdown' || mime === 'application/markdown') return 'markdown';
+  if (mime.startsWith('text/')) return 'text';
+}
 export function resourceText(state: WorkspaceState, id: string, version: number) {
   const saved = state.resourceVersions.find(r => r.id === id && r.version === version);
   if (!saved) throw new Error('找不到指定资料版本。');
@@ -55,14 +61,14 @@ export function ensureField(state: WorkspaceState, worldId: string, changes: Cha
 }
 const ensure = ensureField;
 export interface SourceFile { name: string; mime: string; content: string }
-export function newWorld(state: WorkspaceState, name: string, idea: string, source?: SourceFile) {
+export function newWorld(state: WorkspaceState, name: string, idea: string, source?: SourceFile, progress: 'draft' | 'created' = 'draft') {
   const worldId = crypto.randomUUID(), changes: Change[] = [{ type: 'world.create', id: worldId }];
   const resource = crypto.randomUUID();
   changes.push({ type: 'resource.put', id: resource, worldId, path: `wiki/${worldId}.md`, mime: 'text/markdown', content: encodeText(idea), space: false });
   const title = ensure(state, worldId, changes, 'title', '名称', 'text', {}, name.trim() ? [name.trim()] : [], worldId, 'world');
   const body = ensure(state, worldId, changes, 'body', '正文', 'resource', {}, [{ resource, version: 1 }], worldId, 'world');
-  const status = ensure(state, worldId, changes, 'world-status', '创建进度', 'choice', { options: ['draft', 'created'], maxCount: 1 }, ['draft'], worldId, 'world');
-  changes.push({ type: 'object.update', id: worldId, set: { ...(name.trim() ? { [title]: [name.trim()] } : {}), [body]: [{ resource, version: 1 }], [status]: ['draft'] } });
+  const status = ensure(state, worldId, changes, 'world-status', '创建进度', 'choice', { options: ['draft', 'created'], maxCount: 1 }, [progress], worldId, 'world');
+  changes.push({ type: 'object.update', id: worldId, set: { ...(name.trim() ? { [title]: [name.trim()] } : {}), [body]: [{ resource, version: 1 }], [status]: [progress] } });
   if (source) changes.push({ type: 'resource.put', id: crypto.randomUUID(), worldId, path: `资料/${source.name}`, mime: source.mime, content: source.content });
   return { worldId, command: command(state, worldId, changes) };
 }
@@ -102,15 +108,19 @@ export function newObject(state: WorkspaceState, worldId: string, name: string, 
   changes.push({ type: 'object.create', id, worldId, kind, fields });
   return { id, command: command(state, worldId, changes) };
 }
-export interface BodyDraft { fieldId?: string; resourceId?: string; text: string }
+export interface BodyDraft { fieldId?: string; resourceId?: string; sourceVersion?: number; sourceHash?: string; text: string }
 export function saveEntry(state: WorkspaceState, object: ContentObject, fields: Record<string, unknown[]>, bodies: BodyDraft[] = []) {
   const changes: Change[] = [], set = structuredClone(fields);
   const resources = new Map<string, { text: string; version: number }>();
   for (const draft of bodies) {
     const id = draft.resourceId ?? crypto.randomUUID(), existing = state.resources.find(r => r.id === id);
-    if (draft.fieldId && draft.resourceId && !(set[draft.fieldId] ?? []).some(v => v && typeof v === 'object' && 'resource' in v && v.resource === id)) throw new Error('编辑过的正文引用已移除，请恢复引用或取消本次编辑后再保存。');
-    const ref = bodyRefs(state, { ...object, fields: { ...object.fields, ...set } }).find(r => r.resource === id && r.fieldId === draft.fieldId);
-    if (ref && existing && ref.version !== existing.version && state.resourceVersions.find(v => v.id === id && v.version === ref.version)?.hash !== state.resourceVersions.find(v => v.id === id && v.version === existing.version)?.hash) throw new Error('正文资源已有更新版本。请核对版本后再编辑，当前文字已保留。');
+    const ref = bodyRefs(state, { ...object, fields: set }).find(r => r.resource === id && r.fieldId === draft.fieldId && (draft.sourceVersion === undefined || r.version === draft.sourceVersion));
+    if (draft.fieldId && draft.resourceId && !ref) throw new Error('编辑过的正文引用已移除或切换版本，请恢复原引用或取消本次编辑后再保存。');
+    if (ref && existing && ref.version !== existing.version) {
+      const sourceHash = draft.sourceHash ?? state.resourceVersions.find(v => v.id === id && v.version === ref.version)?.hash;
+      const latestHash = state.resourceVersions.find(v => v.id === id && v.version === existing.version)?.hash;
+      if (!sourceHash || sourceHash !== latestHash) throw new Error('正文资源已有更新版本。请核对版本后再编辑，当前文字已保留。');
+    }
     const previous = resources.get(id);
     if (previous && previous.text !== draft.text) throw new Error('同一正文资源有两份不同草稿，请先统一内容再保存。');
     const version = previous?.version ?? (existing?.version ?? 0) + 1;
@@ -118,13 +128,40 @@ export function saveEntry(state: WorkspaceState, object: ContentObject, fields: 
     resources.set(id, { text: draft.text, version });
     const fid = draft.fieldId ?? ensure(state, object.worldId, changes, 'body', '正文', 'resource', {}, [{ resource: id, version }], object.id, kindOf(object));
     const old = set[fid] ?? [], value = { resource: id, version };
-    set[fid] = old.some(v => v && typeof v === 'object' && 'resource' in v && v.resource === id) ? old.map(v => v && typeof v === 'object' && 'resource' in v && v.resource === id ? value : v) : [...old, value];
+    const matches = (v: unknown) => v && typeof v === 'object' && 'resource' in v && v.resource === id
+      && (draft.sourceVersion === undefined || ('version' in v && v.version === draft.sourceVersion));
+    set[fid] = old.some(matches) ? old.map(v => matches(v) ? value : v) : [...old, value];
   }
   changes.push({ type: 'object.update', id: object.id, set, unset: Object.keys(object.fields).filter(id => !id.startsWith('sys.') && !(id in set)) });
   return command(state, object.worldId, changes);
 }
 export function saveBody(state: WorkspaceState, object: ContentObject, markdown: string, fieldId?: string, resourceId?: string) {
   return saveEntry(state, object, Object.fromEntries(Object.entries(object.fields).filter(([id]) => !id.startsWith('sys.'))), [{ text: markdown, fieldId, resourceId }]);
+}
+export function editWorld(state: WorkspaceState, object: ContentObject, name: string, notes: string, updateName: boolean, updateNotes: boolean, confirm: boolean) {
+  const changes: Change[] = [];
+  const fields = Object.fromEntries(Object.entries(object.fields).filter(([id]) => !id.startsWith('sys.')));
+  const owner = { id: object.id, worldId: object.worldId, kind: 'world' as const };
+  if (updateName) {
+    const titles = state.definitions.filter(d => !d.system && d.marks.includes('title') && d.id in fields);
+    for (const field of titles) delete fields[field.id];
+    if (name) {
+      const title = titles.find(d => d.type === 'text' && !fieldValuesError(state, d, owner, [name]))?.id
+        ?? ensure(state, object.worldId, changes, 'title', '名称', 'text', {}, [name], object.id, 'world');
+      fields[title] = [name];
+    }
+  }
+  if (confirm) {
+    const values = ['created'];
+    const statuses = state.definitions.filter(d => d.marks.includes('world-status') && d.id in fields);
+    const status = statuses.find(d => !fieldValuesError(state, d, owner, values))?.id
+      ?? ensure(state, object.worldId, changes, 'world-status', '创建进度', 'choice', { options: ['draft', 'created'], maxCount: 1 }, values, object.id, 'world');
+    for (const field of statuses) if (field.id !== status) delete fields[field.id];
+    fields[status] = ['created'];
+  }
+  const body = bodyRefs(state, object)[0];
+  const updated = saveEntry(state, object, fields, updateNotes ? [{ text: notes, fieldId: body?.fieldId, resourceId: body?.resource, sourceVersion: body?.version }] : []);
+  return { ...updated, changes: [...changes, ...updated.changes] };
 }
 export function relationDefinitionCommand(state: WorkspaceState, worldId: string, name: string, configs: RelationField[], existingId?: string) {
   const changes: Change[] = [], id = existingId ?? crypto.randomUUID();

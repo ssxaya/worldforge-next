@@ -5,11 +5,36 @@ import { canonical, commandSchema } from './model.ts';
 export const targetSchema = z.object({ kind: z.enum(['object', 'field', 'resource', 'definition']), id: z.union([z.string().uuid(), z.enum(['sys.id', 'sys.kind', 'sys.created', 'sys.updated', 'sys.version'])]), objectId: z.string().uuid().optional() }).strict().refine(t => !t.objectId || t.kind === 'field', 'objectId仅用于某个条目内的字段。');
 export const policyInput = z.object({ configured: z.literal(true), initiative: z.enum(['respond', 'suggest', 'advance']), contribution: z.enum(['organize', 'expand', 'create']), permissions: z.object({ read: z.enum(['allow', 'ask', 'deny']), create: z.enum(['allow', 'ask', 'deny']), modify: z.enum(['allow', 'ask', 'deny']), delete: z.enum(['allow', 'ask', 'deny']), save: z.enum(['allow', 'ask', 'deny']), apply: z.enum(['allow', 'ask', 'deny']) }).strict() }).strict();
 const control = (type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel') => z.object({ type: z.literal(type), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict().describe(type === 'task.resume' ? '继续暂停、中断或可重试失败的原任务，保留原计划/操作编号/授权；冲突和无效方案不能重试。' : type === 'task.cancel' ? '取消未完成任务，包括失败和冲突；不回滚已提交成果。' : '用户控制指定任务，版本必须匹配。');
+const offset = z.number().int().nonnegative().max(1_000_000);
+const candidateKey = z.string().min(1).max(40).regex(/^[\w-]+$/);
+export const creationStructureSchema = z.object({
+  entries: z.array(z.object({
+    key: candidateKey, title: z.string().trim().min(1).max(120), body: z.string().max(4000).optional(),
+    fields: z.array(z.object({ name: z.string().trim().min(1).max(80), value: z.string().trim().min(1).max(1000) }).strict()).max(6).optional(),
+  }).strict()).max(12),
+  relations: z.array(z.object({ title: z.string().trim().min(1).max(120), source: candidateKey, target: candidateKey }).strict()).max(16),
+  openQuestions: z.array(z.string().trim().min(1).max(300)).max(12).optional(),
+}).strict();
+export const creationAdoptionSchema = z.object({
+  proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: creationStructureSchema.optional(),
+}).strict();
+export const sourceQuoteSchema = z.object({
+  worldId: z.string().uuid(), resourceId: z.string().uuid(), version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  start: offset.optional(), end: offset.optional(),
+}).strict().refine(item => item.start === undefined && item.end === undefined ||
+  item.start !== undefined && item.end !== undefined && item.end > item.start, '引用需要有效的起止位置。');
+export const creationRequestSchema = z.object({
+  worldId: z.string().uuid(), prompt: z.string().trim().min(1).max(4000),
+  quotes: z.array(sourceQuoteSchema).max(12), mode: z.enum(['suggest', 'apply']),
+  expectedModelRevision: z.number().int().nonnegative(),
+}).strict();
 export const agentActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('policy.update'), sessionId: z.string().uuid().optional(), expectedVersion: z.number().int().nonnegative(), policy: policyInput }).strict(),
   z.object({ type: z.literal('session.create'), id: z.string().uuid(), name: z.string().trim().min(1).max(100) }).strict(),
   z.object({ type: z.literal('protection.set'), target: targetSchema, enabled: z.boolean(), expectedVersion: z.number().int().nonnegative() }).strict(),
   z.object({ type: z.literal('task.enqueue'), id: z.string().uuid(), sessionId: z.string().uuid(), title: z.string().trim().min(1).max(200), intent: z.enum(['read', 'change']), reads: z.array(targetSchema).max(1000), command: commandSchema.optional() }).strict(),
+  z.object({ type: z.literal('task.compose'), id: z.string().uuid(), sessionId: z.string().uuid(), request: creationRequestSchema }).strict(),
+  creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),
   control('task.approve'), control('task.pause'), control('task.resume'), control('task.cancel'),
 ]);
 export function initialPolicy(): Policy { return { configured: false, initiative: 'respond', contribution: 'organize', permissions: Object.fromEntries(operations.map(o => [o, 'ask'])) as Policy['permissions'], version: 0 }; }

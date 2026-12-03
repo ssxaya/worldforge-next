@@ -340,6 +340,9 @@ a:focus-visible {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .workbench-page :is([data-slot="dialog-content"], [data-slot="dialog-overlay"]) {
+    animation: none;
+  }
   .dark {
     --control-transition: 0s;
   }

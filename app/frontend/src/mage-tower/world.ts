@@ -1,94 +1,4 @@
-export const worldTitle = "法师塔"
-export type World = { id: string; name: string; notes: string }
-export const sampleWorld: World = {
-  id: "tower",
-  name: worldTitle,
-  notes: "围绕星钟、夜课与巡值展开的世界。",
-}
-
-export const articles = {
-  clock: {
-    name: "星钟室",
-    section: "塔内设施",
-    kind: "设施",
-    location: "法师塔上层",
-    related: ["greenhouse", "watch"],
-    text: `星钟室悬在法师塔上层的拱廊尽头。室中央没有钟针，只有一圈刻着星名的铜环。入夜之后，铜环会循着当晚第一颗升起的星转动，塔中的夜课和巡值都以它为准。
-
-## 报时与校准
-
-银砂漏完时，星钟低鸣一次。值夜人记下鸣响的刻数，对照窗边的观测刻度。遇到连续阴天，暂时使用上一晚的校准记录。
-
-## 借用规则
-
-外来研究者可在夜课结束后申请观测。铜环开始转动时，室内只保留窗边一盏灯，避免遮住观测刻度。登塔登记由[夜巡会](#wiki/watch)负责。`,
-  },
-  greenhouse: {
-    name: "露台温室",
-    section: "塔内设施",
-    kind: "设施",
-    location: "法师塔南露台",
-    related: ["clock"],
-    text: `南露台的温室收集屋檐滴下的夜露。靠东的玻璃下放着一排月苔，天色暗下来后才会慢慢舒展。
-
-## 开放时段
-
-学徒可以在第一声星钟后进入温室。露盆由昨夜的值夜人更换。`,
-  },
-  watch: {
-    name: "夜巡会",
-    section: "组织",
-    kind: "组织",
-    location: "法师塔一层",
-    related: ["clock"],
-    text: `夜巡会负责夜间登记和轮值。成员由留塔学徒与两名常驻导师组成。
-
-## 交接
-
-下一班在一层收齐钥匙与观测记录，随后到[星钟室](#wiki/clock)确认当夜读数。`,
-  },
-} as const
-
-export type ArticleId = keyof typeof articles
-
-export const sources = {
-  night: {
-    name: "星钟值夜手记.md",
-    folder: "观测记录",
-    text: `## 第十三夜
-
-夜课之后雾气渐重。铜环转过半格后停住，值夜人改用昨夜的校准记录。
-
-## 值夜交接
-
-- 阴天若看不到第一颗星，先核对上一晚的校准记录。
-- 铜环停转或读数异常时，在一层值夜簿写明刻数与天气。
-- 其他观测者可以继续记录时间，暂缓重新校准星钟。
-
-> 待补：把异常读数的处理步骤写进星钟室 Wiki。`,
-  },
-  schedule: {
-    name: "夜巡轮值表.md",
-    folder: "观测记录",
-    text: `## 今晚轮值
-
-- 上半夜：莱因，负责一层登记。
-- 下半夜：缇娅，负责抄录星钟读数。`,
-  },
-  inventory: {
-    name: "温室露盆清单.md",
-    folder: "设施资料",
-    text: `## 南露台
-
-为月苔保留三只浅露盆。上层露盆在第一声星钟后更换。`,
-  },
-} as const
-
-export type SourceId = keyof typeof sources
-export const articleIds = Object.keys(articles) as ArticleId[]
-export const sourceIds = Object.keys(sources) as SourceId[]
-export const proposedText =
-  "银砂漏完后，值夜人记下星钟刻数并校对观测标记。阴天没有观测到第一颗星时，沿用上一晚的校准记录。若铜环停转或读数异常，将刻数与天气登记在一层值夜簿，暂缓重新校准。"
+export type World = { id: string; name: string; status?: 'draft' | 'created' }
 
 export const areas = {
   home: "主页",
@@ -110,7 +20,8 @@ export const initialItems: Record<Area, string> = {
   settings: "collaboration",
 }
 
-export type View = { world: string; area: Area; item: string }
+export type SourceSelection = { start: number; end: number }
+export type View = { world: string; area: Area; item: string; expiredLink?: boolean; version?: number; selection?: SourceSelection }
 
 export function directoryFor({ area, item }: View) {
   if (area === "wiki" && item !== "overview" && item !== "timeline")
@@ -120,19 +31,21 @@ export function directoryFor({ area, item }: View) {
   return null
 }
 
-export function pathFor(world: string, area: Area, item = initialItems[area]) {
-  return `#${world === sampleWorld.id ? "" : `world/${world}/`}${area}/${item}`
+export function pathFor(world: string, area: Area, item = initialItems[area], version?: number, selection?: SourceSelection) {
+  return '#' + (world ? 'world/' + world + '/' : '') + area + '/' + item + (version ? '/v' + version : '') + (version && selection ? '-' + selection.start + '-' + selection.end : '')
 }
 
-export function routeFor(hash: string, worlds: World[]): View {
+const realId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+export function routeFor(hash: string): View {
   const segments = hash.slice(1).split("/")
   const [prefix, worldId] = segments
   const nested = prefix === "world"
-  const world =
-    nested && worldId && worlds.some((entry) => entry.id === worldId)
-      ? worldId
-      : sampleWorld.id
-  const [section, item] = nested ? segments.slice(2) : segments
+  if (prefix === 'wiki' && worldId && realId.test(worldId)) {
+    return { world: worldId, area: 'wiki', item: segments[2] && realId.test(segments[2]) ? segments[2] : 'index' }
+  }
+  const world = nested && worldId && realId.test(worldId) ? worldId : ''
+  const [section, item, versionPart] = nested ? segments.slice(2) : segments
   if (!section || !Object.hasOwn(areas, section))
     return { world, area: "home", item: "worlds" }
   const area = section as Area
@@ -141,31 +54,28 @@ export function routeFor(hash: string, worlds: World[]): View {
     tasks: ["queue"],
     history: ["changes"],
     create: ["draft", "notes", "outline"],
-    wiki: ["overview", "index", ...articleIds, "timeline"],
-    space: ["overview", "files", "checks", ...sourceIds],
+    wiki: ["overview", "index", "timeline", "definitions"],
+    space: ["overview", "files", "checks"],
     settings: ["collaboration"],
   }
+  if (item && (area === 'wiki' || area === 'space') && !world && !items[area].includes(item))
+    return { world: '', area: 'home', item: 'worlds', expiredLink: true }
+  const fileLink = area === 'space' && item && realId.test(item) && versionPart ? /^v([1-9][0-9]*)(?:-([0-9]+)-([0-9]+))?$/.exec(versionPart) : undefined
+  const version = Number(fileLink?.[1])
+  const start = Number(fileLink?.[2]), end = Number(fileLink?.[3])
   return {
     world,
     area,
-    item: item && items[area].includes(item) ? item : initialItems[area],
+    item: item && (items[area].includes(item) || (['wiki', 'space', 'history', 'tasks'].includes(area) && realId.test(item) && (world || area === 'tasks'))) ? item : initialItems[area],
+    version: Number.isSafeInteger(version) ? version : undefined,
+    selection: Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start ? { start, end } : undefined,
   }
 }
 
 export function viewTitle(view: View) {
   if (view.item === "overview") return areas[view.area]
-  if (view.area === "wiki")
-    return view.item === "timeline"
-      ? "时间线"
-      : view.item === "index" || view.world !== sampleWorld.id
-        ? "Wiki"
-        : articles[view.item as ArticleId].name
-  if (view.area === "space") {
-    if (view.item === "checks") return "检查"
-    return view.item === "files" || view.world !== sampleWorld.id
-      ? "资料"
-      : sources[view.item as SourceId].name
-  }
+  if (view.area === "wiki") return view.item === "timeline" ? "时间线" : "Wiki"
+  if (view.area === "space") return view.item === "checks" ? "检查" : "资料"
   if (view.area === "home" && view.item === "drafts") return "草案"
   if (view.area === "create")
     return (
@@ -174,28 +84,4 @@ export function viewTitle(view: View) {
       ] ?? "创建世界"
     )
   return areas[view.area]
-}
-
-export type Change = {
-  article: ArticleId
-  before: string
-  after: string
-  at: string
-}
-
-export function readSession<T>(key: string, fallback: T): T {
-  try {
-    return JSON.parse(sessionStorage.getItem(key) ?? "null") ?? fallback
-  } catch {
-    return fallback
-  }
-}
-
-export function writeSession<T>(key: string, value: T) {
-  try {
-    sessionStorage.setItem(key, JSON.stringify(value))
-    return true
-  } catch {
-    return false
-  }
 }

@@ -4,13 +4,22 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom';
 import type { WorkspaceState } from '../../contracts/workspace.ts';
 import { bodyRefs, resourceText, titleOf } from '../../client/wiki.ts';
+import { useWorkspaceRead } from './mage-tower/workspace-data.ts';
 
 export type OpenEntry = (id: string, newTab?: boolean) => void;
 export const WikiPreviewContext = createContext<((id: string) => void) | undefined>(undefined);
+export const WikiPreviewLoader = createContext<((id: string) => Promise<string>) | undefined>(undefined);
 function excerpt(state: WorkspaceState, id: string) {
   const object = state.objects.find(o => o.id === id), body = object && bodyRefs(state, object)[0];
   try { return body ? resourceText(state, body.resource, body.version) : '还没有正文，可打开查看字段。'; }
   catch { return '正文资源暂不可读，可打开查看字段或下载原件。'; }
+}
+function PreviewText({ state, id, onOpen }: { state: WorkspaceState; id: string; onOpen: OpenEntry }) {
+  const loader = useContext(WikiPreviewLoader);
+  const preview = useWorkspaceRead(loader ? id : '', () => loader!(id));
+  if (preview.loading) return <p>正在读取预览…</p>;
+  if (preview.error) return <button type="button" onClick={preview.retry}>重新读取预览</button>;
+  return <WikiMarkdown text={preview.data ?? excerpt(state, id)} state={state} onOpen={onOpen} />;
 }
 function WikiLink({ id, state, onOpen, children }: { id: string; state: WorkspaceState; onOpen: OpenEntry; children: ReactNode }) {
   const [hover, setHover] = useState(false), anchor = useRef<HTMLButtonElement>(null), card = useRef<HTMLElement>(null);
@@ -26,7 +35,7 @@ function WikiLink({ id, state, onOpen, children }: { id: string; state: Workspac
   }, [hover]);
   const object = state.objects.find(o => o.id === id)!;
   return <><button ref={anchor} type="button" className="wiki-inline-link" title={titleOf(state, object)} onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onClick={e => { setHover(false); onOpen(id, e.ctrlKey || e.metaKey); }} onPointerDown={e => { if (e.button === 1) { e.preventDefault(); setHover(false); onOpen(id, true); } }} onAuxClick={e => { if (e.button === 1) e.preventDefault(); }}>{children}</button>
-    {hover && createPortal(<aside ref={card} className="wiki-hover-preview" aria-label="条目悬停预览" onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onKeyDown={e => { if (e.key === 'Escape') setHover(false); }}><div className="wiki-preview-heading"><button onClick={() => { setHover(false); onOpen(id); }}>{titleOf(state, object)}</button>{pin && <button onClick={() => { pin(id); setHover(false); }}>固定预览</button>}</div><WikiMarkdown text={excerpt(state, id)} state={state} onOpen={onOpen} /></aside>, document.body)}
+    {hover && createPortal(<aside ref={card} className="wiki-hover-preview" aria-label="条目悬停预览" onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onKeyDown={e => { if (e.key === 'Escape') setHover(false); }}><div className="wiki-preview-heading"><button onClick={() => { setHover(false); onOpen(id); }}>{titleOf(state, object)}</button>{pin && <button onClick={() => { pin(id); setHover(false); }}>固定预览</button>}</div><PreviewText id={id} state={state} onOpen={onOpen} /></aside>, document.body)}
   </>;
 }
 export function WikiPreviewCard({ id, index, state, onOpen, onClose }: { id: string; index: number; state: WorkspaceState; onOpen: OpenEntry; onClose(): void }) {
@@ -44,7 +53,7 @@ export function WikiPreviewCard({ id, index, state, onOpen, onClose }: { id: str
     if (!drag.current || !card.current) return;
     card.current.style.left = `${Math.max(0, Math.min(innerWidth - card.current.offsetWidth, drag.current.left + e.clientX - drag.current.x))}px`;
     card.current.style.top = `${Math.max(0, Math.min(innerHeight - 50, drag.current.top + e.clientY - drag.current.y))}px`;
-  }} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}><span>拖动</span><button onClick={() => onOpen(id)}>{titleOf(state, object)}</button><button aria-label={`取消预览${titleOf(state, object)}`} onClick={onClose}>×</button></div><WikiMarkdown text={excerpt(state, id)} state={state} onOpen={onOpen} /></aside>;
+  }} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}><span>拖动</span><button onClick={() => onOpen(id)}>{titleOf(state, object)}</button><button aria-label={`取消预览${titleOf(state, object)}`} onClick={onClose}>×</button></div><PreviewText id={id} state={state} onOpen={onOpen} /></aside>;
 }
 
 interface Node { type: string; value?: string; url?: string; children?: Node[] }

@@ -1,15 +1,5 @@
 import { useEffect, useState } from "react"
-import {
-  articles,
-  pathFor,
-  routeFor,
-  sampleWorld,
-  sources,
-  type ArticleId,
-  type SourceId,
-  type View,
-  type World,
-} from "@/mage-tower/world"
+import { pathFor, routeFor, type View } from "@/mage-tower/world"
 
 export type NavigationExpansion = {
   isOpen: (
@@ -24,31 +14,23 @@ function revealNavigation(expanded: Record<string, boolean>, view: View) {
   if (view.area !== "wiki" && view.area !== "space") return expanded
 
   const menu = pathFor(view.world, view.area)
-  const group =
-    view.world === sampleWorld.id
-      ? view.area === "wiki"
-        ? articles[view.item as ArticleId]?.section
-        : sources[view.item as SourceId]?.folder
-      : undefined
-  const folder = group && pathFor(view.world, view.area, group)
   const opened = { ...expanded }
   opened[menu] ??= true
-  if (folder) opened[folder] ??= true
   return opened
 }
 
 export function viewKey(view: View) {
-  return pathFor(view.world, view.area, view.item)
+  return pathFor(view.world, view.area, view.item, view.version, view.selection)
 }
 
-export function useWorkbenchNavigation(worlds: World[]) {
-  const [current, setCurrent] = useState(() => routeFor(location.hash, worlds))
+export function useWorkbenchNavigation() {
+  const [current, setCurrent] = useState(() => routeFor(location.hash))
   const [openTabs, setOpenTabs] = useState<View[]>([current])
   const [expanded, setExpanded] = useState(() => revealNavigation({}, current))
 
   useEffect(() => {
     function follow() {
-      const view = routeFor(location.hash, worlds)
+      const view = routeFor(location.hash)
       setCurrent(view)
       setExpanded((state) => revealNavigation(state, view))
       setOpenTabs((tabs) =>
@@ -59,7 +41,7 @@ export function useWorkbenchNavigation(worlds: World[]) {
     }
     window.addEventListener("hashchange", follow)
     return () => window.removeEventListener("hashchange", follow)
-  }, [worlds])
+  }, [])
 
   const tabs = openTabs.filter((view) => view.world === current.world)
   const expansion: NavigationExpansion = {
@@ -72,8 +54,20 @@ export function useWorkbenchNavigation(worlds: World[]) {
     },
   }
 
-  function open(path: string) {
-    location.hash = path
+  function open(path: string, replace = false) {
+    if (!replace) {
+      location.hash = path
+      return
+    }
+    const previous = viewKey(current)
+    const next = routeFor(path)
+    const key = viewKey(next)
+    history.pushState(null, '', path)
+    setCurrent(next)
+    setExpanded(state => revealNavigation(state, next))
+    setOpenTabs(views => views.some(view => viewKey(view) === key)
+      ? views.filter(view => viewKey(view) !== previous || previous === key)
+      : views.map(view => viewKey(view) === previous ? next : view))
   }
 
   function close(path: string) {
@@ -104,5 +98,5 @@ export function useWorkbenchNavigation(worlds: World[]) {
     })
   }
 
-  return { current, tabs, open, close, move, expansion }
+  return { current, openTabs, tabs, open, close, move, expansion }
 }

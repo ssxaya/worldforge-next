@@ -2,7 +2,9 @@ import type { AgentAction, CollaborationView } from '../contracts/collaboration.
 import { API } from '../contracts/api.ts';
 import type { Health, TaskAccepted } from '../contracts/api.ts';
 import type { ApiErrorBody, DemoDocument, Snapshot } from '../contracts/demo.ts';
-import type { ExampleResponse, Receipt, WorkspaceCommand, WorkspaceView } from '../contracts/workspace.ts';
+import type { ExampleResponse, Receipt, ResourceVersion, WorkspaceCommand, WorkspaceView } from '../contracts/workspace.ts';
+import type { EntryDetail, EntryHistory, FileVersions, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../contracts/workspace-read.ts';
+import type { ModelSettings, ModelSettingsInput } from '../contracts/creation-chat.ts';
 
 export class ApiClientError extends Error {
   constructor(message: string, public status: number, public code: string, public requestId?: string) { super(message); }
@@ -12,6 +14,7 @@ export class ApiClientError extends Error {
 export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = globalThis.fetch) {
   const base = baseUrl.replace(/\/$/, '');
   const url = (path: string) => base + path;
+  const worldPath = (template: string, worldId: string) => template.replace('{worldId}', encodeURIComponent(worldId));
   async function request<T>(path: string, method = 'GET', value?: unknown): Promise<T> {
     const response = await fetcher(url(path), { method, headers: value === undefined ? undefined : { 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value) });
     const result = await response.json().catch(() => undefined);
@@ -19,11 +22,15 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
       const error = (result as ApiErrorBody | undefined)?.error;
       throw new ApiClientError(error?.message ?? `请求失败 (${response.status})`, response.status, error?.code ?? 'HTTP_ERROR', error?.requestId);
     }
+    if (result === undefined) throw new ApiClientError('服务未返回可读取的数据。', response.status, 'INVALID_RESPONSE');
     return result as T;
   }
   return {
     collaboration: () => request<CollaborationView>(API.collaboration),
     agentAction: (action: AgentAction) => request<CollaborationView>(API.agentActions, 'POST', action),
+    modelSettings: () => request<ModelSettings>(API.modelSettings),
+    saveModelSettings: (settings: ModelSettingsInput) => request<ModelSettings>(API.modelSettings, 'PUT', settings),
+    probeModel: () => request<{ connected: true }>(API.modelProbe, 'POST', {}),
     subscribeCollaboration(onState: (view: CollaborationView) => void, onConnection: (connected: boolean) => void = () => {}) {
       const events = new EventSource(url(API.agentEvents));
       events.addEventListener('collaboration', event => { onState(JSON.parse(event.data)); onConnection(true); }); events.onerror = () => onConnection(false); return () => events.close();
@@ -34,6 +41,14 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     send: (text: string) => request<TaskAccepted>(API.messages, 'POST', { text }),
     resume: (id: string) => request<TaskAccepted>(API.resume(id), 'POST'),
     workspace: () => request<WorkspaceView>(API.workspace),
+    worlds: () => request<WorldList>(API.worlds),
+    directory: (worldId: string) => request<WorldDirectory>(worldPath(API.worldDirectory, worldId)),
+    files: (worldId: string) => request<WorldFiles>(worldPath(API.worldFiles, worldId)),
+    entry: (worldId: string, entryId: string) => request<EntryDetail>(worldPath(API.worldEntry, worldId).replace('{entryId}', encodeURIComponent(entryId))),
+    history: (worldId: string, entryId: string) => request<EntryHistory>(worldPath(API.entryHistory, worldId).replace('{entryId}', encodeURIComponent(entryId))),
+    versions: (worldId: string, resourceId: string) => request<FileVersions>(worldPath(API.fileVersions, worldId).replace('{resourceId}', encodeURIComponent(resourceId))),
+    resourceVersion: (worldId: string, resourceId: string, version: number) => request<ResourceVersion>(worldPath(API.fileVersion, worldId).replace('{resourceId}', encodeURIComponent(resourceId)).replace('{version}', String(version))),
+    search: (worldId: string, q: string, field?: string) => request<WorldSearch>(worldPath(API.worldSearch, worldId) + '?' + new URLSearchParams({ q, ...(field ? { field } : {}) })),
     execute: (command: WorkspaceCommand) => request<Receipt>(API.commands, 'POST', command),
     example: () => request<ExampleResponse>(API.example, 'POST', {}),
     subscribe(onSnapshot: (snapshot: Snapshot) => void, onConnection: (connected: boolean) => void) {
