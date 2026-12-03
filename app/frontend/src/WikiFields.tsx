@@ -32,7 +32,7 @@ function ResourcePicker({ label, resources, value, change, load }: { label: stri
   </div>;
 }
 
-export function WikiFields({ object, state, fields, setFields, editing, loadVersions }: { object: ContentObject; state: WorkspaceState; fields: Record<string, unknown[]>; setFields: Dispatch<SetStateAction<Record<string, unknown[]>>>; editing: boolean; loadVersions?: LoadVersions }) {
+export function WikiFields({ object, state, fields, setFields, editing, workbench, loadVersions }: { object: ContentObject; state: WorkspaceState; fields: Record<string, unknown[]>; setFields: Dispatch<SetStateAction<Record<string, unknown[]>>>; editing: boolean; workbench?: boolean; loadVersions?: LoadVersions }) {
   const [attach, setAttach] = useState('');
   const definitions = state.definitions.filter(d => !d.system && (d.scope === 'global' || d.scope === object.worldId));
   const set = (id: string, index: number, value: unknown) => setFields(current => ({ ...current, [id]: current[id]!.map((v, i) => i === index ? value : v) }));
@@ -46,16 +46,29 @@ export function WikiFields({ object, state, fields, setFields, editing, loadVers
     if (d.type === 'json') return <textarea aria-label={label} value={String(value)} onChange={e => set(d.id, index, e.target.value)} />;
     return <input aria-label={label} type={d.type === 'number' ? 'number' : 'text'} value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={e => set(d.id, index, d.type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)} />;
   };
+  const display = (d: Definition, value: unknown) => d.type === 'reference'
+    ? titleOf(state, state.objects.find(o => o.id === (value as { ref?: string })?.ref) ?? object)
+    : d.type === 'resource' ? JSON.stringify(value) : String(value);
+  const system = <details><summary>系统维护信息</summary><dl>{state.definitions.filter(d => d.system && d.id.startsWith('sys.')).map(d => <div key={d.id}><dt>{d.name}</dt><dd>{JSON.stringify(object.fields[d.id])}</dd></div>)}</dl></details>;
+  if (workbench && !editing) return <section className="workbench-entry-fields" aria-label="条目字段">
+    {Object.keys(fields).length === 0 ? <p className="reading-description">暂无字段。</p> : <dl className="property-list">
+      {definitions.filter(definition => Object.hasOwn(fields, definition.id)).flatMap(definition => [
+        <dt key={definition.id + ':name'}>{definition.name}</dt>,
+        <dd key={definition.id + ':value'}>{fields[definition.id]!.map(value => display(definition, value)).join(' · ') || '—'}</dd>,
+      ])}
+    </dl>}
+    {system}
+  </section>;
   return <section className="wiki-fields" aria-label="条目字段">
     <h3>字段</h3><p className="wiki-note">每项由同一个字段定义解释。修改类型或约束仍由服务端整体检查，不会静默丢值。</p>
     {Object.entries(fields).map(([id, values]) => {
       const d = state.definitions.find(d => d.id === id); if (!d) return null;
       return <fieldset key={id}><legend>{d.name} <small>{d.type} · {d.scope === 'global' ? '全局' : '当前世界'}</small></legend>
-        {values.map((value, index) => <div className="wiki-field-value" key={index}>{editing ? input(d, value, index) : <span>{d.type === 'reference' ? titleOf(state, state.objects.find(o => o.id === (value as { ref?: string })?.ref) ?? object) : d.type === 'resource' ? JSON.stringify(value) : String(value)}</span>}{editing && <button type="button" aria-label={`移除${d.name}第${index + 1}项`} onClick={() => setFields(current => ({ ...current, [id]: current[id]!.filter((_, i) => i !== index) }))}>移除值</button>}</div>)}
+        {values.map((value, index) => <div className="wiki-field-value" key={index}>{editing ? input(d, value, index) : <span>{display(d, value)}</span>}{editing && <button type="button" aria-label={`移除${d.name}第${index + 1}项`} onClick={() => setFields(current => ({ ...current, [id]: current[id]!.filter((_, i) => i !== index) }))}>移除值</button>}</div>)}
         {editing && <div className="wiki-toolbar"><button type="button" onClick={() => setFields(current => ({ ...current, [id]: [...current[id]!, d.type === 'boolean' ? false : d.type === 'number' ? 0 : d.type === 'reference' ? { ref: '' } : d.type === 'resource' ? { resource: '', version: 1 } : d.type === 'json' ? '{}' : d.type === 'choice' ? d.constraints.options?.[0] ?? '' : ''] }))}>添加值</button><button type="button" onClick={() => setFields(current => { const next = { ...current }; delete next[id]; return next; })}>移除此字段</button></div>}
       </fieldset>;
     })}
     {editing && <div className="wiki-toolbar"><select aria-label="附加已有字段" value={attach} onChange={e => setAttach(e.target.value)}><option value="">选择已有字段</option>{definitions.filter(d => !(d.id in fields)).map(d => <option key={d.id} value={d.id}>{d.name} · {d.scope === 'global' ? '全局' : '本世界'}</option>)}</select><button type="button" disabled={!attach} onClick={() => { setFields(current => ({ ...current, [attach]: [] })); setAttach(''); }}>附加字段</button></div>}
-    <details><summary>系统维护信息</summary><dl>{state.definitions.filter(d => d.system && d.id.startsWith('sys.')).map(d => <div key={d.id}><dt>{d.name}</dt><dd>{JSON.stringify(object.fields[d.id])}</dd></div>)}</dl></details>
+    {system}
   </section>;
 }

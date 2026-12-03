@@ -1,13 +1,13 @@
-.wiki-workbench { padding: 28px 34px 60px; color: var(--color-text); }
-.wiki-workbench h1 { margin: 6px 0 20px; font-size: 28px; font-weight: 500; }
-.wiki-workbench h2 { font-size: 20px; font-weight: 500; }
-.wiki-workbench h3 { font-size: 16px; }
-.wiki-workbench p { line-height: 1.8; }
+:where(html:not(.workbench-page)) .wiki-workbench { padding: 28px 34px 60px; color: var(--color-text); }
+:where(html:not(.workbench-page)) .wiki-workbench h1 { margin: 6px 0 20px; font-size: 28px; font-weight: 500; }
+:where(html:not(.workbench-page)) .wiki-workbench h2 { font-size: 20px; font-weight: 500; }
+:where(html:not(.workbench-page)) .wiki-workbench h3 { font-size: 16px; }
+:where(html:not(.workbench-page)) .wiki-workbench p { line-height: 1.8; }
 .wiki-heading, .wiki-world-heading, .wiki-toolbar, .wiki-link-insert { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .wiki-heading { justify-content: space-between; }
-.wiki-workbench button { padding: 8px 12px; border-radius: 4px; color: var(--color-accent); background: #e8ecdf; }
-.wiki-workbench button.button-primary { background: var(--color-accent); color: white; }
-.wiki-workbench button[aria-pressed="true"], .wiki-workbench button[aria-selected="true"], .wiki-world-list .selected { box-shadow: inset 0 -2px var(--color-accent); background: #dce6d7; }
+:where(html:not(.workbench-page)) .wiki-workbench button { padding: 8px 12px; border-radius: 4px; color: var(--color-accent); background: #e8ecdf; }
+:where(html:not(.workbench-page)) .wiki-workbench button.button-primary { background: var(--color-accent); color: white; }
+:where(html:not(.workbench-page)) .wiki-workbench button:is([aria-pressed="true"], [aria-selected="true"]), .wiki-world-list .selected { box-shadow: inset 0 -2px var(--color-accent); background: #dce6d7; }
 .wiki-workbench label { display: block; margin: 12px 0; font-size: 13px; }
 .wiki-workbench input:not([type="checkbox"]), .wiki-workbench textarea, .wiki-workbench select { display: block; width: 100%; padding: 9px 10px; border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-paper); color: inherit; font: inherit; min-width: 0; margin-top: 6px; }
 .wiki-workbench textarea { min-height: 100px; resize: vertical; line-height: 1.7; }
@@ -49,7 +49,7 @@
 .wiki-paper .source-editor { width: 100%; min-height: 300px; border: 0; background: transparent; }
 .wiki-paper .milkdown .ProseMirror { min-height: 260px; outline: none; line-height: 1.9; }
 .wiki-paper .milkdown { padding: 0; }
-.wiki-workbench .wiki-inline-link { padding: 0 3px; background: #e6ebdd; color: var(--color-accent); text-decoration: underline; font: inherit; }
+:where(html:not(.workbench-page)) .wiki-workbench .wiki-inline-link { padding: 0 3px; background: #e6ebdd; color: var(--color-accent); text-decoration: underline; font: inherit; }
 .wiki-missing-link { color: #96795e; border-bottom: 1px dashed; }
 .wiki-fields { margin: 25px 0; padding-top: 18px; border-top: 1px solid var(--color-border); }
 .wiki-workbench fieldset { border: 1px solid var(--color-border); padding: 12px; margin: 12px 0; min-width: 0; border-radius: 4px; }
@@ -86,14 +86,14 @@
 .wiki-file-operations button { margin-right: 8px; }
 @media (max-width: 1000px) {
   .wiki-layout { grid-template-columns: 210px minmax(0, 1fr); gap: 14px; }
-  .wiki-workbench { padding: 22px 18px; }
+  :where(html:not(.workbench-page)) .wiki-workbench { padding: 22px 18px; }
   .wiki-definition-layout, .wiki-file-grid { grid-template-columns: 1fr; }
   .wiki-definition-list, .wiki-file-list { max-height: 200px; }
 }
 @media (max-width: 680px) {
   .wiki-layout { grid-template-columns: 1fr; }
   .wiki-sidebar { max-height: 430px; overflow: auto; }
-  .wiki-workbench { padding: 18px 12px 40px; }
+  :where(html:not(.workbench-page)) .wiki-workbench { padding: 18px 12px 40px; }
   .wiki-world-list button { min-width: 120px; flex: 1; }
   .wiki-world-heading > button { flex: 1; }
   .wiki-paper { padding: 14px; }

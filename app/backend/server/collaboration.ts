@@ -99,6 +99,7 @@ export class Collaboration {
         }
         case 'task.enqueue': {
           if (action.intent === 'read' && action.command || action.intent === 'change' && !action.command) fail('MODEL_INVALID', '检查/读取任务不能携带修改，修改任务必须有明确命令。', 422);
+          if (action.command?.changes.some(change => change.type === 'world.set-deleted')) fail('MODEL_INVALID', '删除或恢复世界必须由用户单独确认。', 422);
           this.session(action.sessionId); for (const target of action.reads) this.targetExists(target);
           const existing = this.tasks().find(t => t.id === action.id);
           if (existing) { const plan = (t: typeof action | AgentTask) => ({ id: t.id, sessionId: t.sessionId, title: t.title, intent: t.intent, reads: t.reads, command: t.command }); if (canonical(plan(existing)) !== canonical(plan(action))) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。'); return; }
@@ -214,6 +215,7 @@ export class Collaboration {
       if (controller.signal.aborted) throw new AppError('MODEL_ABORTED', '模型请求已停止。', 502);
       let command: AgentTask['command'];
       try {
+        this.workspace.queries.assertEditableWorld(request.worldId);
         if (request.mode === 'apply' && reply.blueprint && !context.canEdit) throw new AppError('MODEL_SOURCE_FORMAT', '当前蓝图必须保留原件，可以改用仅建议。', 422);
         if (request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply);
       } catch (error) {

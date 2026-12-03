@@ -9,6 +9,32 @@ import { WorkspaceRepository } from '../backend/server/workspace.ts';
 import { bodyRefs, command, editWorld, encodeText, newObject, newWorld, relocate, resourceText, saveBody, worldStatus } from '../client/wiki.ts';
 import type { ContentObject, Definition, HistoryRecord, Resource, ResourceVersion } from '../contracts/workspace.ts';
 
+test('deleting and restoring a world preserves IDs, content, references and refuses new writes while deleted', () => {
+  const db = new Database(':memory:');
+  try {
+    const repo = new WorkspaceRepository(db);
+    const { worldId, command: create } = newWorld(repo.read(), '待恢复世界', '原世界蓝图', undefined, 'created');
+    repo.execute(create);
+    const { id, command: add } = newObject(repo.read(), worldId, '已存条目', 'entry');
+    repo.execute(add);
+    const deletion = command(repo.read(), worldId, [{ type: 'world.set-deleted', id: worldId, deleted: true }]);
+    assert.throws(() => repo.prepare(deletion, { actor: 'agent', taskId: crypto.randomUUID() }), /必须由用户/);
+    const references = repo.references();
+    const receipt = repo.execute(deletion);
+    assert.deepEqual(repo.execute(deletion), receipt);
+    assert.deepEqual(repo.references(), references);
+    assert.deepEqual(repo.queries.worlds().worlds, []);
+    assert.equal(repo.queries.worlds().deletedWorlds?.[0]?.id, worldId);
+    assert.equal(repo.queries.entry(worldId, id).object.id, id);
+    assert.throws(() => repo.queries.assertEditableWorld(worldId), /此世界已删除/);
+    assert.throws(() => repo.execute({ operationId: crypto.randomUUID(), baseRevision: receipt.revision, changes: [{ type: 'object.delete', id }] }), /此世界已删除/);
+    repo.execute(command(repo.read(), worldId, [{ type: 'world.set-deleted', id: worldId, deleted: false }]));
+    assert.equal(repo.queries.worlds().worlds[0]?.id, worldId);
+    assert.equal(repo.queries.worlds().deletedWorlds, undefined);
+    assert.deepEqual(repo.references(), references);
+  } finally { db.close(); }
+});
+
 test('directory and entry reads skip raw versions and history, while ordinary saves validate the affected entry', () => {
   const queries: string[] = [];
   const db = new Database(':memory:', { verbose: sql => { queries.push(String(sql)); } });

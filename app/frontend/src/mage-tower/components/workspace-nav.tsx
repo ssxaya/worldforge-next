@@ -1,9 +1,6 @@
 import type { ReactNode } from "react"
 import {
   BookOpen,
-  Castle,
-  Check,
-  ChevronDown,
   ChevronRight,
   ClipboardList,
   Clock3,
@@ -13,7 +10,6 @@ import {
   History,
   House,
   ListChecks,
-  Plus,
   Search,
   Settings,
   SquarePen,
@@ -25,14 +21,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/mage-tower/components/ui/collapsible"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/mage-tower/components/ui/dropdown-menu"
+import type { WorldSummary } from "../../../../contracts/workspace-read.ts"
+import { WorldSwitch } from "./world-switch.tsx"
 import {
   SidebarContent,
   SidebarFooter,
@@ -58,7 +48,9 @@ import { pathFor, type View, type World } from "@/mage-tower/world"
 type NavProps = {
   current: View
   world: World
-  worlds: World[]
+  worlds: WorldSummary[]
+  deletedWorlds: WorldSummary[]
+  setDeleted(world: WorldSummary, deleted: boolean): Promise<void>
   onNavigate: (path: string) => void
   onSearch: () => void
   expansion: NavigationExpansion
@@ -120,6 +112,8 @@ export function WorkspaceNavigation({
   current,
   world,
   worlds,
+  deletedWorlds,
+  setDeleted,
   onNavigate,
   onSearch,
   expansion,
@@ -170,49 +164,7 @@ export function WorkspaceNavigation({
   return (
     <>
       <SidebarHeader className="world-header">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              className="world-switch"
-              aria-label={`选择世界 · ${world.name}`}
-            >
-              <Castle />
-              <span title={world.name}>{world.name}</span>
-              <ChevronDown className="world-chevron" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            sideOffset={6}
-            className="min-w-48"
-          >
-            <DropdownMenuLabel>切换世界</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => onNavigate(pathFor("", "home"))}>
-              <House /> 所有世界
-            </DropdownMenuItem>
-            {worlds.map((entry) => (
-              <DropdownMenuItem
-                key={entry.id}
-                onSelect={() => {
-                  if (entry.id !== world.id)
-                    onNavigate(pathFor(entry.id, "home"))
-                }}
-              >
-                <Castle />
-                  <span className="truncate">{entry.name}{entry.status === "draft" ? " · 草案" : ""}</span>
-                {entry.id === world.id && (
-                  <Check className="ml-auto" aria-label="当前世界" />
-                )}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => onNavigate(pathFor("", "create"))}>
-              <Plus />
-              创建世界
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <WorldSwitch world={world} worlds={worlds} deletedWorlds={deletedWorlds} onNavigate={onNavigate} setDeleted={setDeleted} />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -294,7 +246,7 @@ export function WorkspaceNavigation({
         )}
       </SidebarContent>
       <SidebarFooter className="world-footer">
-        <SidebarMenu>{row("设置", Settings, href("settings"))}</SidebarMenu>
+        <SidebarMenu>{row("设置", Settings, current.area === "settings" ? href("settings", current.item) : href("settings"))}</SidebarMenu>
       </SidebarFooter>
     </>
   )

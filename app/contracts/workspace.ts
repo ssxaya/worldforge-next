@@ -13,7 +13,7 @@ export interface DefinitionInput {
   marks: typeof marks[number][]; constraints: Constraints; comment?: string; system?: SystemRole;
 }
 export interface Definition extends DefinitionInput { version: number }
-export interface World { id: string; rootId: string }
+export interface World { id: string; rootId: string; deleted?: true }
 export interface ContentObject { id: string; worldId: string; fields: Record<string, unknown[]> }
 export interface Resource { id: string; worldId: string; path: string; version: number; space?: boolean }
 /** Stored as values of a JSON field marked relation-fields on an ordinary entry. */
@@ -22,6 +22,7 @@ export interface ResourceVersion { id: string; version: number; mime: string; co
 export interface WorkspaceState { revision: number; worlds: World[]; definitions: Definition[]; objects: ContentObject[]; resources: Resource[]; resourceVersions: ResourceVersion[] }
 export type Change =
   | { type: 'world.create'; id: string }
+  | { type: 'world.set-deleted'; id: string; deleted: boolean }
   | { type: 'definition.put'; definition: Omit<DefinitionInput, 'scope'> & { scope?: string } }
   | { type: 'definition.delete'; id: string }
   | { type: 'object.create'; id: string; worldId: string; kind: ObjectKind; fields: Record<string, unknown[]> }

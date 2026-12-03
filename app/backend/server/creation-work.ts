@@ -18,6 +18,7 @@ const blueprintTools = [
 ];
 
 function current(queries: WorkspaceReads, request: CreationRequest) {
+  queries.assertEditableWorld(request.worldId);
   const detail = queries.entry(request.worldId, request.worldId);
   const state: WorkspaceState = {
     revision: detail.revision, worlds: [], objects: [detail.object], definitions: detail.definitions,

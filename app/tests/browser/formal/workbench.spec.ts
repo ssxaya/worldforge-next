@@ -1,29 +1,8 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { bodyRefs, command, editWorld, encodeText, newObject, newWorld, resourceText, saveBody } from '../../../client/wiki.ts';
-import type { WorkspaceState } from '../../../contracts/workspace.ts';
+import { bodyRefs, command, editWorld, encodeText, resourceText, saveBody } from '../../../client/wiki.ts';
+import { commit, editEntry, pageFor, seedEntry, seedWorld, state, tab } from './workbench-fixtures.ts';
 
-const pageFor = (worldId: string, area: string, item: string) => '/#world/' + worldId + '/' + area + '/' + item;
-async function state(request: APIRequestContext): Promise<WorkspaceState> {
-  const response = await request.get('/api/core/snapshot');
-  expect(response.ok()).toBe(true);
-  return (await response.json()).state as WorkspaceState;
-}
-async function commit(request: APIRequestContext, prepared: ReturnType<typeof command>) {
-  const response = await request.post('/api/core/commands', { data: prepared });
-  expect(response.status(), await response.text()).toBe(200);
-}
-async function seedWorld(request: APIRequestContext, name: string) {
-  const fresh = newWorld(await state(request), name, '', undefined, 'created');
-  await commit(request, fresh.command);
-  return fresh.worldId;
-}
-async function seedEntry(request: APIRequestContext, worldId: string, name: string, folder = false) {
-  const fresh = newObject(await state(request), worldId, name, 'entry', [], [], folder);
-  await commit(request, fresh.command);
-  return fresh.id;
-}
-const tab = (page: Page) => page.getByRole('tabpanel').filter({ visible: true });
 function gate() {
   let release = () => {};
   const wait = new Promise<void>(resolve => { release = resolve; });
@@ -198,6 +177,7 @@ test('editing a Wiki atomically saves title, Markdown and a field, and retry reu
   const faction = crypto.randomUUID();
   await commit(request, command(await state(request), world, [{ type: 'definition.put', definition: { id: faction, scope: world, name: '阵营', type: 'text', marks: [], constraints: {} } }]));
   await page.goto(pageFor(world, 'wiki', entry));
+  await editEntry(page);
   await tab(page).getByRole('button', { name: '正文源码', exact: true }).click();
   await tab(page).getByRole('textbox', { name: '条目Markdown源码' }).fill('正文最后一字是亮');
   await tab(page).getByRole('textbox', { name: '名称 第1项' }).fill('新名称');
@@ -220,8 +200,12 @@ test('editing a Wiki atomically saves title, Markdown and a field, and retry reu
   expect(attempts[1]).toBe(attempts[0]);
   await page.reload();
   await expect(tab(page).getByRole('heading', { name: '新名称' })).toBeVisible();
+  await expect(tab(page).getByRole('heading', { name: '新名称' })).toHaveCSS('font-size', '20px');
+  await expect(tab(page).getByRole('tab', { name: '正文' })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(tab(page).getByText('正文最后一字是亮')).toBeVisible();
+  await tab(page).getByRole('tab', { name: '字段' }).click();
   await expect(tab(page).getByText('巡值组', { exact: true })).toBeVisible();
+  await tab(page).getByRole('tab', { name: '关系' }).click();
   await tab(page).getByRole('link', { name: '查看修改历史' }).click();
   await expect(tab(page).locator('summary')).toHaveCount(2);
   await tab(page).locator('summary').first().click();
@@ -237,6 +221,7 @@ test('edits from two windows preserve the second draft on a version conflict', a
     const other = await context.newPage();
     for (const [view, value] of [[page, '第一份'], [other, '第二份未提交']] as const) {
       await view.goto(address);
+      await editEntry(view);
       await tab(view).getByRole('button', { name: '正文源码', exact: true }).click();
       await tab(view).getByRole('textbox', { name: '条目Markdown源码' }).fill(value);
     }
@@ -254,6 +239,7 @@ test('multiple directory positions point to the same Wiki and search returns jus
   const first = await seedEntry(request, world, '人物', true);
   const second = await seedEntry(request, world, '法师协会', true);
   await page.goto(pageFor(world, 'wiki', person));
+  await tab(page).getByRole('tab', { name: '关系' }).click();
   await tab(page).locator('summary').filter({ hasText: '目录位置' }).click();
   for (const location of [first, second]) {
     await tab(page).getByRole('combobox', { name: '添加到' }).selectOption(location);
@@ -348,6 +334,7 @@ test('switching Markdown versions waits for the selected body before allowing ed
   await page.route('**/files/' + second + '/versions/1', async route => { await wait; await route.continue(); });
   try {
     await page.goto(pageFor(world, 'wiki', id));
+    await editEntry(page);
     await tab(page).getByRole('button', { name: '正文源码', exact: true }).click();
     await tab(page).getByRole('textbox', { name: '条目Markdown源码' }).fill('第一篇草案');
     await tab(page).getByLabel('选择正文资源').selectOption(first.fieldId + ':' + second + ':1');
@@ -378,6 +365,7 @@ test('Wiki links load and pin real previews, while switching tabs retains edits'
   await hover.getByRole('button', { name: '固定预览' }).click();
   const pinned = page.getByRole('complementary', { name: '固定预览星窗' });
   await expect(pinned.getByText('第二篇的实际预览文字')).toBeVisible();
+  await editEntry(page);
   await tab(page).getByRole('button', { name: '正文源码', exact: true }).click();
   await tab(page).getByRole('textbox', { name: '条目Markdown源码' }).fill('未提交的城门内容');
   await page.getByRole('complementary', { name: '功能目录' }).getByRole('link', { name: '星窗', exact: true }).click();
@@ -401,6 +389,7 @@ test('Wiki links resolve when the directory arrives after the entry without rese
   try {
     await page.goto(pageFor(world, 'wiki', source));
     await expect(tab(page).getByText('前往下一扇门（缺失）')).toBeVisible();
+    await editEntry(page);
     await tab(page).getByRole('button', { name: '正文源码', exact: true }).click();
     await tab(page).getByRole('textbox', { name: '条目Markdown源码' }).fill(markdown + '\n继续保留草稿');
   } finally { directory.release(); }
@@ -423,7 +412,7 @@ test('Wiki can attach an older version of a previously unreferenced resource', a
   ]));
   await commit(request, command(await state(request), world, [{ ...resource, content: encodeText('新版资料') }]));
   await page.goto(pageFor(world, 'wiki', id));
-  await tab(page).getByRole('button', { name: '编辑条目' }).click();
+  await editEntry(page);
   await tab(page).getByRole('combobox', { name: '附加已有字段' }).selectOption(field);
   await tab(page).getByRole('button', { name: '附加字段', exact: true }).click();
   await tab(page).getByRole('group', { name: /相关资料/ }).getByRole('button', { name: '添加值' }).click();

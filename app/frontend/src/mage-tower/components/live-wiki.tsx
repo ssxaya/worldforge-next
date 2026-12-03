@@ -1,4 +1,5 @@
 import { forwardRef, useRef, useState } from 'react';
+import { BookOpenText, ChevronRight, Folder, History, Link2 } from 'lucide-react';
 import { newObject, relocate, resourceText, titleOf } from '../../../../client/wiki.ts';
 import type { DirectoryEntry, EntryHistoryRecord, HistoricalEntry } from '../../../../contracts/workspace-read.ts';
 import type { ContentObject, WorkspaceCommand } from '../../../../contracts/workspace.ts';
@@ -9,8 +10,11 @@ import { WikiEntry } from '../../WikiEntry.tsx';
 import { WikiPreviewContext, WikiPreviewLoader } from '../../WikiMarkdown.tsx';
 import { emptyState, entryNotes, entryVersion, errorText, saveWorkspace, UncertainWorkspaceSave, useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
+import type { NavigationExpansion } from '../hooks/use-workbench-navigation.ts';
 import { ReadStatus } from './live-world.tsx';
+import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx';
 
 type WikiProps = {
   worldId: string;
@@ -21,16 +25,28 @@ type WikiProps = {
   navigate(path: string, replace?: boolean): void;
 };
 
-export function EntryLinks({ worldId, entries, selected }: { worldId: string; entries: DirectoryEntry[]; selected?: string }) {
+export function EntryLinks({ worldId, entries, selected, expansion, navigate }: {
+  worldId: string; entries: DirectoryEntry[]; selected?: string; expansion?: NavigationExpansion; navigate?(path: string): void;
+}) {
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   const children = (parent: string) => entries.filter(entry => entry.kind !== 'world' && (
     parent ? entry.locations.includes(parent) : !entry.locations.some(id => byId.get(id)?.folder)
   ));
   const branch = (rows: DirectoryEntry[], seen: Set<string>) => <ul>{rows.map(row => {
     if (seen.has(row.id)) return null;
-    const link = <a href={pathFor(worldId, 'wiki', row.id)} aria-current={row.id === selected ? 'page' : undefined}>{row.title}</a>;
-    const descendants = row.folder ? children(row.id) : [];
-    return <li key={row.id}>{row.folder ? <details open><summary>{link}</summary>{branch(descendants, new Set([...seen, row.id]))}</details> : link}</li>;
+    const href = pathFor(worldId, 'wiki', row.id);
+    const Icon = row.folder ? Folder : BookOpenText;
+    const link = <a href={href} aria-current={row.id === selected ? 'page' : undefined} onClick={event => {
+      if (navigate) { event.preventDefault(); navigate(href); }
+    }}><Icon aria-hidden /><span title={row.title}>{row.title}</span></a>;
+    if (!row.folder) return <li key={row.id}>{link}</li>;
+    return <li key={row.id}><Collapsible defaultOpen open={expansion?.isOpen('wiki', 'folder:' + row.id, true)}
+      onOpenChange={open => expansion?.setOpen('wiki', open, 'folder:' + row.id)}>
+      <div className="entry-tree-folder">{link}
+        <CollapsibleTrigger asChild><Button size="icon-xs" variant="ghost" aria-label={'展开或收起 ' + row.title}><ChevronRight /></Button></CollapsibleTrigger>
+      </div>
+      <CollapsibleContent>{branch(children(row.id), new Set([...seen, row.id]))}</CollapsibleContent>
+    </Collapsible></li>;
   })}</ul>;
   const roots = children('');
   const reached = new Set<string>();
@@ -38,7 +54,7 @@ export function EntryLinks({ worldId, entries, selected }: { worldId: string; en
     for (const row of rows) if (!reached.has(row.id)) { reached.add(row.id); if (row.folder) mark(children(row.id)); }
   };
   mark(roots);
-  return <div className="live-directory">{branch(roots, new Set())}{entries.some(entry => entry.kind !== 'world' && !reached.has(entry.id)) && <details><summary>其他位置</summary>{branch(entries.filter(entry => entry.kind !== 'world' && !reached.has(entry.id)), new Set())}</details>}</div>;
+  return <div className="live-directory entry-tree">{branch(roots, new Set())}{entries.some(entry => entry.kind !== 'world' && !reached.has(entry.id)) && <details><summary>其他位置</summary>{branch(entries.filter(entry => entry.kind !== 'world' && !reached.has(entry.id)), new Set())}</details>}</div>;
 }
 
 export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWikiIndex(props, ref) {
@@ -81,7 +97,7 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
   </section>;
 });
 
-export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; pin(entry: DirectoryEntry): void }>(function LiveEntry({ worldId, id, revision, entries, active, changed, navigate, pin }, ref) {
+export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolbar: HTMLElement | null; pin(entry: DirectoryEntry): void }>(function LiveEntry({ worldId, id, revision, entries, active, changed, navigate, toolbar, pin }, ref) {
   const item = useWorkspaceRead(worldId + ':' + id, () => api.entry(worldId, id), active, revision);
   const [destination, setDestination] = useState('');
   const [source, setSource] = useState('');
@@ -117,29 +133,39 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; pin(e
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
-  return <section className="reading-page live-panel wiki-workbench">
-    <header className="reading-header"><h1>{summary?.title ?? 'Wiki 条目'}</h1></header>
-    <ReadStatus {...item} />
-    <WikiPreviewContext.Provider value={target => { const summary = summaries.find(entry => entry.id === target); if (summary) pin(summary); }}>
-      <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
-        <WikiEntry ref={editor} object={detail.object} state={state} execute={execute} onOpen={open} loadVersion={entryVersion} loadVersions={api.versions} />
-      </WikiPreviewLoader.Provider>
-    </WikiPreviewContext.Provider>
-    <section className="live-box"><h2>关系</h2>
-      {detail.linked.length ? <div className="live-links">{detail.linked.map(link => <a href={pathFor(link.worldId, 'wiki', link.id)} key={link.id}>{link.title}</a>)}</div> : <p>暂无结构化关系。</p>}
-    </section>
-    <details className="live-box"><summary>目录位置</summary>
+  const locations = summary?.locations.map(parent => entries.find(entry => entry.id === parent)?.title).filter(Boolean) ?? [];
+  const relatedLinks = <div className="entry-links">{detail.linked.map(link => <Button asChild variant="outline" size="sm" key={link.id}>
+    <a href={pathFor(link.worldId, 'wiki', link.id)}><BookOpenText />{link.title}</a>
+  </Button>)}</div>;
+  const details = <>
+    <details className="entry-directory-details"><summary>目录位置</summary>
       <label>添加到<select value={destination} onChange={event => setDestination(event.target.value)} disabled={busy || Boolean(pending)}>
         <option value="">选择文件夹</option>{entries.filter(entry => entry.folder && entry.id !== id).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
       </select></label>
-      <button disabled={busy || (!destination && !pending)} onClick={() => void updatePosition(false)}>{pending ? '核对并重试原保存' : '添加位置'}</button>
+      <Button size="sm" variant="outline" disabled={busy || (!destination && !pending)} onClick={() => void updatePosition(false)}>{pending ? '核对并重试原保存' : '添加位置'}</Button>
       <label>已有位置<select value={source} onChange={event => setSource(event.target.value)} disabled={busy || Boolean(pending)}>
         <option value="">选择要移除的位置</option>{summary?.locations.map(parent => <option key={parent} value={parent}>{entries.find(entry => entry.id === parent)?.title ?? parent}</option>)}
       </select></label>
-      <button disabled={busy || !source || Boolean(pending)} onClick={() => void updatePosition(true)}>移除此位置</button>
+      <Button size="sm" variant="outline" disabled={busy || !source || Boolean(pending)} onClick={() => void updatePosition(true)}>移除此位置</Button>
       {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     </details>
-    <Button asChild variant="outline"><a href={pathFor(worldId, 'history', id)}>查看修改历史</a></Button>
+    <Button asChild variant="outline" size="sm"><a href={pathFor(worldId, 'history', id)}><History />查看修改历史</a></Button>
+  </>;
+  return <section className="reading-page entry-page wiki-workbench">
+    <header className="reading-header">
+      <div className="reading-kicker"><BookOpenText />{locations[0] ?? 'Wiki'}</div>
+      <h1>{summary?.title ?? titleOf(state, detail.object)}</h1>
+      {(summary?.folder || locations.length > 1) && <div className="entry-meta">{summary?.folder && <Badge variant="secondary">文件夹</Badge>}
+        {locations.length > 1 && <span>另见 {locations.slice(1).join('、')}</span>}</div>}
+    </header>
+    <ReadStatus {...item} />
+    <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
+      <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
+        <WikiEntry ref={editor} object={detail.object} state={state} execute={execute} onOpen={open} loadVersion={entryVersion} loadVersions={api.versions}
+          workbench={{ toolbar, active, blocked: busy || Boolean(pending), details, relations: detail.linked.length ? relatedLinks : <p className="reading-description">暂无结构化关系。</p>,
+            related: detail.linked.length > 0 && <section className="entry-related"><h2><Link2 className="size-4" />关联条目</h2>{relatedLinks}</section> }} />
+      </WikiPreviewLoader.Provider>
+    </WikiPreviewContext.Provider>
   </section>;
 });
 

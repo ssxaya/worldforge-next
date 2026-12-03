@@ -1,4 +1,4 @@
-import { forwardRef, useRef, useState } from 'react';
+import { forwardRef, useId, useRef, useState } from 'react';
 import type { AgentAction, AgentTask, Target } from '../../../../contracts/collaboration.ts';
 import { PolicyForm } from '../../CollaborationPanel.tsx';
 import { useDirtyGuard, type DirtyHandle } from '../../hooks/useDirtyGuard.ts';
@@ -7,8 +7,12 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
 import { ReadStatus } from './live-world.tsx';
 import { ModelSettingsPanel } from './live-model-settings.tsx';
-import { pathFor } from '../world.ts';
+import { pathFor, settingSections, type SettingSection } from '../world.ts';
 import { CreationProposal, ProposedStructure } from './creation-proposal.tsx';
+import { SettingsSelect } from './settings-select.tsx';
+import { Button } from './ui/button.tsx';
+import { Input } from './ui/input.tsx';
+import { Label } from './ui/label.tsx';
 
 const statuses: Record<AgentTask['status'], string> = {
   queued: '排队中', running: '执行中', waiting: '等待授权', blocked: '权限禁止',
@@ -22,8 +26,9 @@ export function CollaborationStatus() {
   return <ReadStatus loading={!view && connection === 'opening'} error={error || (connection === 'offline' ? '协作连接暂时中断。' : undefined)} retry={retry} />;
 }
 
-export const LiveCollaborationSettings = forwardRef<DirtyHandle, { worldId?: string; revision: number; active: boolean; changed(): void }>(function LiveCollaborationSettings({ worldId, revision, active, changed }, ref) {
+export const LiveCollaborationSettings = forwardRef<DirtyHandle, { section: SettingSection; worldId?: string; revision: number; active: boolean; changed(): void }>(function LiveCollaborationSettings({ section, worldId, revision, active, changed }, ref) {
   const { view, act } = useLiveCollaboration();
+  const nameId = useId();
   const [scope, setScope] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,8 +41,9 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, { worldId?: str
   const policyForm = useRef<DirtyHandle>(null);
   const modelForm = useRef<DirtyHandle>(null);
   useDirtyGuard(ref, () => busy || Boolean(name || policyForm.current?.dirty() || modelForm.current?.dirty() || targetId));
-  const directory = useWorkspaceRead(worldId ?? '', () => api.directory(worldId!), active, revision);
-  const root = useWorkspaceRead(worldId ?? '', () => api.entry(worldId!, worldId!), active, revision);
+  const protectionWorld = section === 'protection' ? worldId ?? '' : '';
+  const directory = useWorkspaceRead(protectionWorld, () => api.directory(protectionWorld), active, revision);
+  const root = useWorkspaceRead(protectionWorld, () => api.entry(protectionWorld, protectionWorld), active, revision);
   const policy = scope ? view?.sessions.find(session => session.id === scope)?.policy : view?.defaults;
   const entries = directory.data?.entries ?? [];
   const definitions = (root.data?.definitions ?? []).filter(definition => !definition.system);
@@ -53,30 +59,32 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, { worldId?: str
     try { return await act(action); } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  return <section className="reading-page live-panel collaboration-panel" aria-label="协作设置">
-    <header className="reading-header"><h1>协作设置</h1></header>
-    <CollaborationStatus />
+  const title = settingSections.find(([key]) => key === section)?.[1];
+  return <section className="reading-page form-page settings-page" aria-label={title}>
+    <header className="reading-header"><h1>{title}</h1></header>
+    {section === 'model' ? <ModelSettingsPanel active={active} ref={modelForm} changed={changed} /> : <CollaborationStatus />}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    <ModelSettingsPanel active={active} ref={modelForm} changed={changed} />
-    {view && <>
-      <label>设置范围<select aria-label="协作设置范围" disabled={busy} value={scope} onChange={event => {
-        if (!policyForm.current?.dirty() || window.confirm('放弃尚未保存的协作设置？')) setScope(event.target.value);
-      }}><option value="">新会话默认设置</option>{view.sessions.map(session => <option key={session.id} value={session.id}>{session.name}</option>)}</select></label>
-      {policy && <PolicyForm ref={policyForm} key={scope} busy={busy} policy={policy} save={async (input, expectedVersion) => {
+    {view && section === 'collaboration' && <>
+      <SettingsSelect label="设置范围" accessibleLabel="协作设置范围" disabled={busy} value={scope}
+        onChange={value => { if (!policyForm.current?.dirty() || window.confirm('放弃尚未保存的协作设置？')) setScope(value); }}
+        options={[{ value: '', label: '新会话默认设置' }, ...view.sessions.map(session => ({ value: session.id, label: session.name }))]} />
+      {policy && <PolicyForm workbench ref={policyForm} key={scope} busy={busy} policy={policy} save={async (input, expectedVersion) => {
         const updated = await save({ type: 'policy.update', ...(scope ? { sessionId: scope } : {}), policy: input, expectedVersion });
         if (!updated) return;
         setNotice('协作设置已保存。');
         return scope ? updated.sessions.find(session => session.id === scope)?.policy : updated.defaults;
       }} />}
-      <form className="live-box" onSubmit={async event => {
+      <form className="settings-section" onSubmit={async event => {
         event.preventDefault();
         if (!name.trim() || policyForm.current?.dirty() && !window.confirm('放弃尚未保存的协作设置并新建会话？')) return;
         const id = sessionId.current ?? crypto.randomUUID();
         sessionId.current = id;
         if (await save({ type: 'session.create', id, name: name.trim() })) { sessionId.current = undefined; setName(''); setScope(id); }
-      }}><label>新协作会话名称<input required value={name} maxLength={100} disabled={busy} onChange={event => { setName(event.target.value); sessionId.current = undefined; }} /></label><button disabled={busy || !name.trim()}>新建协作会话</button></form>
-      {worldId && <section className="live-box">
-        <h2>内容保护</h2><p>保护跨会话生效。AI 修改受保护内容需要本任务的明确授权。</p>
+      }}><div className="preference-row"><Label htmlFor={nameId}>新协作会话名称</Label><Input className="settings-control" id={nameId} required value={name} maxLength={100} disabled={busy} onChange={event => { setName(event.target.value); sessionId.current = undefined; }} /></div>
+        <div className="settings-actions"><Button size="sm" variant="outline" disabled={busy || !name.trim()}>新建协作会话</Button></div></form>
+    </>}
+    {section === 'protection' && (!worldId ? <p className="reading-description">选择一个世界后，可以设置它的内容保护。</p> : view && <section>
+        <p className="reading-description">保护跨会话生效。AI 修改受保护内容需要本任务的明确授权。</p>
         <ReadStatus {...directory} /><ReadStatus {...root} />
         <form onSubmit={async event => {
           event.preventDefault();
@@ -85,21 +93,19 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, { worldId?: str
           const previous = view.protections.find(item => item.target.kind === target.kind && item.target.id === target.id && item.target.objectId === target.objectId);
           if (await save({ type: 'protection.set', target, enabled: true, expectedVersion: previous?.version ?? 0 })) { setTargetId(''); setNotice('内容保护已保存。'); }
         }}>
-          <label>保护范围<select disabled={busy} value={protectionKind} onChange={event => { setProtectionKind(event.target.value as Target['kind']); setTargetId(''); setObjectId(''); }}>
-            <option value="object">条目或世界蓝图</option><option value="field">字段值</option><option value="definition">字段定义及其值</option><option value="resource">资料或正文文件</option>
-          </select></label>
-          <label>保护内容<select required disabled={busy} value={targetId} onChange={event => setTargetId(event.target.value)}><option value="">请选择</option>
-            {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>
-          {protectionKind === 'field' && <label>字段所在条目<select disabled={busy} value={objectId} onChange={event => setObjectId(event.target.value)}><option value="">所有采用此字段的条目</option>
-            {entries.map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>}
-          <button disabled={busy || !targetId}>保护所选内容</button>
+          <SettingsSelect label="保护范围" disabled={busy} value={protectionKind} onChange={next => { setProtectionKind(next as Target['kind']); setTargetId(''); setObjectId(''); }}
+            options={[{ value: 'object', label: '条目或世界蓝图' }, { value: 'field', label: '字段值' }, { value: 'definition', label: '字段定义及其值' }, { value: 'resource', label: '资料或正文文件' }]} />
+          <SettingsSelect label="保护内容" disabled={busy} value={targetId} onChange={setTargetId}
+            options={[{ value: '', label: '请选择' }, ...options.map(option => ({ value: option.id, label: option.name }))]} />
+          {protectionKind === 'field' && <SettingsSelect label="字段所在条目" disabled={busy} value={objectId} onChange={setObjectId}
+            options={[{ value: '', label: '所有采用此字段的条目' }, ...entries.map(entry => ({ value: entry.id, label: entry.title }))]} />}
+          <div className="settings-actions"><Button size="sm" disabled={busy || !targetId}>保护所选内容</Button></div>
         </form>
-        <ul className="collaboration-protections">{protectedTargets.map(item => <li key={item.key}>
+        <ul>{protectedTargets.map(item => <li className="preference-row" key={item.key}>
           <span>{targetName(item.target)}{item.target.objectId && ' · ' + targetName({ kind: 'object', id: item.target.objectId })}</span>
-          <button disabled={busy} onClick={() => void save({ type: 'protection.set', target: item.target, enabled: false, expectedVersion: item.version })}>取消保护</button>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void save({ type: 'protection.set', target: item.target, enabled: false, expectedVersion: item.version })}>取消保护</Button>
         </li>)}</ul>
-      </section>}
-    </>}
+      </section>)}
   </section>;
 });
 
@@ -124,10 +130,10 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
     <CreationProposal task={task} />
     {task.needed.length > 0 && <ul>{task.needed.map(item => <li key={item.key}>{operationLabels[item.operation]}{item.target && ' · ' + item.target.id} · {item.reason}</li>)}</ul>}
     <div className="live-actions">
-      {['waiting', 'blocked'].includes(task.status) && <button disabled={busy} onClick={() => void control('task.approve')}>仅授权本任务列出的操作</button>}
-      {['running', 'queued', 'waiting', 'blocked'].includes(task.status) && <button disabled={busy} onClick={() => void control('task.pause')}>暂停任务</button>}
-      {(['paused', 'interrupted'].includes(task.status) || task.status === 'failed' && task.retryable !== false) && <button disabled={busy} onClick={() => void control('task.resume')}>继续原任务</button>}
-      {!['completed', 'cancelled'].includes(task.status) && <button disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</button>}
+      {['waiting', 'blocked'].includes(task.status) && <Button size="sm" disabled={busy} onClick={() => void control('task.approve')}>仅授权本任务列出的操作</Button>}
+      {['running', 'queued', 'waiting', 'blocked'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.pause')}>暂停任务</Button>}
+      {(['paused', 'interrupted'].includes(task.status) || task.status === 'failed' && task.retryable !== false) && <Button size="sm" disabled={busy} onClick={() => void control('task.resume')}>继续原任务</Button>}
+      {!['completed', 'cancelled'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</Button>}
     </div>
   </article>;
 }

@@ -1,4 +1,6 @@
-import { forwardRef, useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Pencil } from 'lucide-react';
 import type { ContentObject, ResourceVersion, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
 import type { FileVersions } from '../../contracts/workspace-read.ts';
 import { isFolder, locationsOf, saveEntry, titleOf } from '../../client/wiki.ts';
@@ -7,12 +9,17 @@ import { WikiFields, writableFields, decodeFields } from './WikiFields.tsx';
 import { useDirtyGuard, type DirtyHandle } from './hooks/useDirtyGuard.ts';
 import type { OpenEntry } from './WikiMarkdown.tsx';
 import { UncertainWorkspaceSave } from './mage-tower/workspace-data.ts';
+import { Button } from './mage-tower/components/ui/button.tsx';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './mage-tower/components/ui/tabs.tsx';
 
-export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state: WorkspaceState; execute(c: WorkspaceCommand): Promise<WorkspaceState>; onOpen: OpenEntry; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion>; loadVersions?(worldId: string, id: string): Promise<FileVersions> }>(function WikiEntry({ object, state, execute, onOpen, loadVersion, loadVersions }, ref) {
+type WorkbenchEntry = { toolbar: HTMLElement | null; active: boolean; blocked: boolean; related: ReactNode; relations: ReactNode; details: ReactNode };
+
+export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state: WorkspaceState; execute(c: WorkspaceCommand): Promise<WorkspaceState>; onOpen: OpenEntry; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion>; loadVersions?(worldId: string, id: string): Promise<FileVersions>; workbench?: WorkbenchEntry }>(function WikiEntry({ object, state, execute, onOpen, loadVersion, loadVersions, workbench }, ref) {
   const [base, setBase] = useState(state), [fields, setFields] = useState(() => writableFields(state, object));
   const [editing, setEditing] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [generation, setGeneration] = useState(0);
   const document = useRef<DocumentHandle>(null);
   const [pending, setPending] = useState<WorkspaceCommand>();
+  const [readingTab, setReadingTab] = useState('text');
   const original = base.objects.find(o => o.id === object.id)!;
   const visible = { ...base, objects: state.objects.map(entry => entry.id === original.id ? original : entry) };
   const systemFields = Object.fromEntries(Object.entries(original.fields).filter(([id]) => id.startsWith('sys.')));
@@ -21,28 +28,64 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
   const reset = (next: WorkspaceState) => { setBase(next); setFields(writableFields(next, next.objects.find(o => o.id === object.id)!)); setGeneration(n => n + 1); };
   useEffect(() => { if (!editing && !busy) reset(state); }, [state.revision]);
   const begin = () => { if (!editing) { setEditing(true); setError(''); setNotice(''); } };
+  function cancel() {
+    if (!dirty() || window.confirm('放弃此条目尚未保存的正文和字段修改？')) {
+      reset(state); setEditing(false); setError('');
+    }
+  }
+  async function save() {
+    const bodies = document.current?.collect() ?? [];
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const encoded = decodeFields(base, fields), candidate = { ...original, fields: { ...systemFields, ...encoded } };
+      if (isFolder(visible, candidate) && visible.objects.some(o => o.id !== object.id && o.worldId === object.worldId && isFolder(visible, o) && titleOf(visible, o) === titleOf(visible, candidate) && (locationsOf(visible, candidate).length ? locationsOf(visible, candidate).some(id => locationsOf(visible, o).includes(id)) : !locationsOf(visible, o).length))) throw new Error('此位置已有同名文件夹，请改名或取消，不会自动合并。');
+      const next = await execute(pending ?? saveEntry(base, original, encoded, bodies));
+      setPending(undefined); reset(next); setEditing(false); setNotice('条目已保存，正文和字段一起生效');
+    } catch (e) {
+      setPending(e instanceof UncertainWorkspaceSave ? e.command : undefined);
+      setError((e as Error).message);
+    } finally { setBusy(false); }
+  }
+  const saveLabel = busy ? '正在保存…' : pending ? '核对并重试原保存' : '保存条目';
+  const article = <WikiDocument key={generation} ref={document} state={visible}
+    object={{ ...original, fields: { ...systemFields, ...Object.fromEntries(Object.entries(fields).filter(([id]) => base.definitions.find(d => d.id === id)?.type !== 'json')) } }}
+    editing={editing} workbench={Boolean(workbench)} onEdit={begin} onOpen={onOpen} loadVersion={loadVersion} />;
+  const fieldList = <WikiFields state={visible} object={original} fields={fields} editing={editing} workbench={Boolean(workbench)}
+    setFields={next => { document.current?.flush(); setFields(next); }} loadVersions={loadVersions} />;
+  const editAction = <Button variant="outline" size="sm" aria-label="编辑条目" disabled={workbench?.blocked} onClick={begin}><Pencil />编辑</Button>;
+  const status = <>
+    {error && <p role="alert" className="inline-error">未保存：{error} 正文和字段输入均已保留。版本冲突时请先复制本地内容，再重新读取。</p>}
+    {(busy || notice) && <p role="status" className="wiki-note">{busy ? '正在保存' : notice}</p>}
+  </>;
+  if (workbench && !editing) return <>
+    {workbench.active && (workbench.toolbar ? createPortal(editAction, workbench.toolbar) : editAction)}
+    {status}
+    <Tabs value={readingTab} onValueChange={setReadingTab} className="gap-0">
+      <TabsList variant="line" aria-label="条目视图" className="entry-tabs">
+        <TabsTrigger value="text">正文</TabsTrigger>
+        <TabsTrigger value="fields">字段</TabsTrigger>
+        <TabsTrigger value="relations">关系</TabsTrigger>
+      </TabsList>
+      <TabsContent value="text">{article}{workbench.related}</TabsContent>
+      <TabsContent value="fields">{fieldList}</TabsContent>
+      <TabsContent value="relations" className="workbench-entry-relations">{workbench.relations}{workbench.details}</TabsContent>
+    </Tabs>
+  </>;
   return <section className="wiki-entry-editor" aria-label="条目阅读与编辑">
-    <div className="wiki-toolbar"><button aria-pressed={!editing} onClick={() => { if (!dirty() || window.confirm('此条目有未保存修改，确定放弃并返回阅读吗？')) { reset(state); setEditing(false); setError(''); } }} disabled={busy || Boolean(pending)}>阅读条目</button><button aria-pressed={editing} onClick={begin} disabled={busy}>编辑条目</button>
-      {editing && <><button className="button-primary" disabled={busy} onClick={async () => {
-        const bodies = document.current?.collect() ?? [];
-        setBusy(true); setError(''); setNotice('');
-        try {
-          const encoded = decodeFields(base, fields), candidate = { ...original, fields: { ...systemFields, ...encoded } };
-          if (isFolder(visible, candidate) && visible.objects.some(o => o.id !== object.id && o.worldId === object.worldId && isFolder(visible, o) && titleOf(visible, o) === titleOf(visible, candidate) && (locationsOf(visible, candidate).length ? locationsOf(visible, candidate).some(id => locationsOf(visible, o).includes(id)) : !locationsOf(visible, o).length))) throw new Error('此位置已有同名文件夹，请改名或取消，不会自动合并。');
-          const next = await execute(pending ?? saveEntry(base, original, encoded, bodies)); setPending(undefined); reset(next); setEditing(false); setNotice('条目已保存，正文和字段一起生效');
-        } catch (e) {
-          setPending(e instanceof UncertainWorkspaceSave ? e.command : undefined);
-          setError((e as Error).message);
-        } finally { setBusy(false); }
-      }}>{busy ? '正在保存…' : pending ? '核对并重试原保存' : '保存条目'}</button><button disabled={busy || Boolean(pending)} onClick={() => { if (!dirty() || window.confirm('放弃此条目尚未保存的正文和字段修改？')) { reset(state); setEditing(false); setError(''); } }}>取消编辑</button></>}
-    </div>
+    {workbench ? <div className="wiki-toolbar entry-edit-actions">
+      <Button size="sm" onClick={() => void save()} disabled={busy}>{saveLabel}</Button>
+      <Button size="sm" variant="outline" disabled={busy || Boolean(pending)} onClick={cancel}>取消编辑</Button>
+    </div> : <div className="wiki-toolbar">
+      <button aria-pressed={!editing} onClick={cancel} disabled={busy || Boolean(pending)}>阅读条目</button>
+      <button aria-pressed={editing} onClick={begin} disabled={busy}>编辑条目</button>
+      {editing && <><button className="button-primary" disabled={busy} onClick={() => void save()}>{saveLabel}</button>
+        <button disabled={busy || Boolean(pending)} onClick={cancel}>取消编辑</button></>}
+    </div>}
     {editing && <p className="wiki-note">正文和字段共同保存。切换正文显示方式不会丢掉草稿。</p>}
     {editing && base.revision !== state.revision && <p className="wiki-note">资料版本已变化；本地输入保留，保存时会核对冲突。</p>}
-    {error && <p role="alert" className="inline-error">未保存：{error} 正文和字段输入均已保留。版本冲突时请先复制本地内容，再重新读取。</p>}
-    <p role="status">{busy ? '正在保存' : notice}</p>
+    {status}
     <div inert={busy || Boolean(pending)}>
-      <WikiDocument key={generation} ref={document} state={visible} object={{ ...original, fields: { ...systemFields, ...Object.fromEntries(Object.entries(fields).filter(([id]) => base.definitions.find(d => d.id === id)?.type !== 'json')) } }} editing={editing} onEdit={begin} onOpen={onOpen} loadVersion={loadVersion} />
-      <WikiFields state={visible} object={original} fields={fields} setFields={next => { document.current?.flush(); setFields(next); }} editing={editing} loadVersions={loadVersions} />
+      {article}{fieldList}
     </div>
   </section>;
 });

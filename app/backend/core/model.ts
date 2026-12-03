@@ -23,6 +23,7 @@ export const commandSchema = z.object({
   worldId: id.optional(),
   changes: z.array(z.discriminatedUnion('type', [
     z.object({ type: z.literal('world.create'), id }).strict(),
+    z.object({ type: z.literal('world.set-deleted'), id, deleted: z.boolean() }).strict(),
     z.object({ type: z.literal('definition.put'), definition: definitionSchema.omit({ scope: true }).extend({ scope: z.union([z.literal('global'), id]).optional() }) }).strict(),
     z.object({ type: z.literal('definition.delete'), id: fieldId }).strict(),
     z.object({ type: z.literal('object.create'), id, worldId: id, kind: z.enum(objectKinds), fields }).strict(),

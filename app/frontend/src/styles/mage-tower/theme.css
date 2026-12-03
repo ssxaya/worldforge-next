@@ -4,6 +4,9 @@
 @import "@fontsource-variable/geist";
 
 @source "../../App.tsx";
+@source "../../CollaborationPanel.tsx";
+@source "../../WikiEntry.tsx";
+@source "../../WikiDocument.tsx";
 @source "../../mage-tower";
 
 @custom-variant dark (&:is(.dark *));

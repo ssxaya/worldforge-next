@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
+import { ChevronRight, FileText, Folder, ListChecks } from 'lucide-react';
 import { command, encodeBytes, encodeText, moveResources, resourceChange, resourceText, textResourceKind } from '../../../../client/wiki.ts';
 import type { Resource, WorkspaceCommand, WorkspaceState } from '../../../../contracts/workspace.ts';
 import { api } from '../../api.ts';
@@ -8,13 +9,16 @@ import { pathFor, type SourceSelection } from '../world.ts';
 import type { Quote } from './assistant-dock.tsx';
 import { ReadStatus } from './live-world.tsx';
 import { Button } from './ui/button.tsx';
+import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx';
+import type { NavigationExpansion } from '../hooks/use-workbench-navigation.ts';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu.tsx';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 type SpaceProps = { worldId: string; active: boolean; revision: number; changed(): void };
 
-export const LiveSpace = forwardRef<DirtyHandle, SpaceProps>(function LiveSpace({ worldId, active, revision, changed }, ref) {
+export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolean }>(function LiveSpace({ worldId, active, revision, changed, overview }, ref) {
   const files = useWorkspaceRead(worldId, () => api.files(worldId), active, revision);
   const [path, setPath] = useState('资料/笔记.md');
   const [text, setText] = useState('');
@@ -46,11 +50,24 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps>(function LiveSpace(
     } finally { setBusy(false); }
   }
   return <section className="reading-page live-panel wiki-workbench">
-    <header className="reading-header"><h1>世界空间</h1></header>
+    <header className="reading-header"><h1>{overview ? '空间总览' : '资料'}</h1>
+      {overview && <p className="reading-description">查阅资料、引用原稿和查看检查。</p>}</header>
     <ReadStatus {...files} />
-    {files.data?.files.length === 0 && <p>这个空间还没有资料。</p>}
-    <FileLinks worldId={worldId} files={files.data?.files ?? []} />
-    <form className="live-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
+    {files.data && <Card className="workspace-section" size="sm">
+      {overview && <CardHeader><CardTitle>资料</CardTitle></CardHeader>}
+      <CardContent className="asset-list">
+        {files.data.files.length === 0 && <p className="panel-empty">这个空间还没有资料。</p>}
+        {files.data.files.map(file =>
+      <Button key={file.id} asChild variant="ghost" className="asset-row"><a href={pathFor(worldId, 'space', file.id)}>
+        <FileText /><span className="min-w-0 flex-1 truncate" title={file.path}>{file.path.split('/').at(-1)}</span>
+        <small className="asset-folder max-w-[35%] truncate">{file.path.split('/').slice(0, -1).join('/')}</small><ChevronRight />
+      </a></Button>,
+        )}
+        {overview && <Button asChild variant="ghost" className="asset-row"><a href={pathFor(worldId, 'space', 'files')}><Folder />打开资料目录</a></Button>}
+      </CardContent></Card>}
+    {overview ? <Card className="workspace-section" size="sm"><CardHeader><CardTitle>检查</CardTitle></CardHeader>
+      <CardContent><Button asChild variant="outline" size="sm"><a href={pathFor(worldId, 'space', 'checks')}><ListChecks />查看检查</a></Button></CardContent>
+    </Card> : <form className="live-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <fieldset disabled={busy || Boolean(pending)}>
         <label>保存路径<input aria-label="资料保存路径" required value={path} onChange={event => setPath(event.target.value)} /></label>
         <label>上传文件<input aria-label="上传资料文件" ref={input} type="file" onChange={event => {
@@ -62,21 +79,34 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps>(function LiveSpace(
         }} /></label>
       </fieldset>
       <Button disabled={busy || !files.data || (!file && !text && !pending)}>{pending && !busy ? '核对并重试原保存' : '保存资料'}</Button>
-    </form>
+    </form>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">未保存。{error}</p>}
   </section>;
 });
 
-export function FileLinks({ worldId, files, selected }: { worldId: string; files: Resource[]; selected?: string }) {
+export function FileLinks({ worldId, files, selected, expansion, navigate }: {
+  worldId: string; files: Resource[]; selected?: string; expansion: NavigationExpansion; navigate(path: string): void;
+}) {
   const folders = new Map<string, Resource[]>();
   for (const file of files) {
     const folder = file.path.split('/').slice(0, -1).join('/');
     folders.set(folder, [...(folders.get(folder) ?? []), file]);
   }
-  return <div className="live-directory">{[...folders].map(([folder, contents]) => <div key={folder}>
-    {folder && <p>{folder}</p>}
-    <ul>{contents.map(file => <li key={file.id}><a href={pathFor(worldId, 'space', file.id)} aria-current={selected === file.id ? 'page' : undefined}>{file.path.split('/').at(-1)}</a> <small>v{file.version}</small></li>)}</ul>
-  </div>)}</div>;
+  return <div className="live-directory entry-tree">{[...folders].map(([folder, contents]) => {
+    const links = <ul>{contents.map(file => {
+      const href = pathFor(worldId, 'space', file.id);
+      return <li key={file.id}><a href={href} aria-current={selected === file.id ? 'page' : undefined}
+        onClick={event => { event.preventDefault(); navigate(href); }}><FileText /><span title={file.path}>{file.path.split('/').at(-1)}</span></a></li>;
+    })}</ul>;
+    if (!folder) return <div key={folder}>{links}</div>;
+    return <Collapsible key={folder} open={expansion.isOpen('space', 'folder:' + folder, true)}
+      onOpenChange={open => expansion.setOpen('space', open, 'folder:' + folder)}>
+      <CollapsibleTrigger asChild><Button variant="ghost" size="sm" className="asset-folder-toggle">
+        <Folder /><span title={folder}>{folder}</span><ChevronRight />
+      </Button></CollapsibleTrigger>
+      <CollapsibleContent className="asset-folder-contents">{links}</CollapsibleContent>
+    </Collapsible>;
+  })}</div>;
 }
 
 export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initialVersion?: number; focus?: SourceSelection; quote(value: Quote): void }>(function LiveFile({ worldId, id, active, revision, changed, quote, initialVersion, focus }, ref) {

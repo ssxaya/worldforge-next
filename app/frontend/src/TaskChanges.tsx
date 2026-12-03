@@ -46,6 +46,7 @@ export function TaskChanges({ command, workspace }: { command: WorkspaceCommand;
     if (change.type === 'resource.delete') return `删除文件 · ${workspace.resources.find(r => r.id === change.id)?.path ?? change.id}`;
     if (change.type === 'object.delete') return `删除条目内容 · ${objectName(change.id)}`;
     if (change.type === 'world.create') return '创建新世界';
+    if (change.type === 'world.set-deleted') return `${change.deleted ? '删除世界' : '恢复世界'} · ${objectName(change.id)}`;
     const values = change.type === 'object.create' ? change.fields : change.set ?? {};
     return `${change.type === 'object.create' ? '创建内容' : `修改 · ${objectName(change.id)}`}\n${Object.entries(values).map(([id, values]) => `${fieldName(id)}：${values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join('、') || '空值'}`).join('\n')}${change.type === 'object.update' && change.unset?.length ? `\n移除字段：${change.unset.map(fieldName).join('、')}` : ''}`;
   };

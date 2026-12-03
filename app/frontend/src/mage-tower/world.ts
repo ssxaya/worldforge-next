@@ -10,6 +10,12 @@ export const areas = {
   settings: "设置",
 } as const
 export type Area = keyof typeof areas
+export const settingSections = [
+  ["collaboration", "协作设置"],
+  ["model", "模型连接"],
+  ["protection", "内容保护"],
+] as const
+export type SettingSection = (typeof settingSections)[number][0]
 export const initialItems: Record<Area, string> = {
   home: "worlds",
   tasks: "queue",
@@ -24,6 +30,7 @@ export type SourceSelection = { start: number; end: number }
 export type View = { world: string; area: Area; item: string; expiredLink?: boolean; version?: number; selection?: SourceSelection }
 
 export function directoryFor({ area, item }: View) {
+  if (area === "settings") return "settings"
   if (area === "wiki" && item !== "overview" && item !== "timeline")
     return "wiki"
   if (area === "space" && item !== "overview" && item !== "checks")
@@ -56,7 +63,7 @@ export function routeFor(hash: string): View {
     create: ["draft", "notes", "outline"],
     wiki: ["overview", "index", "timeline", "definitions"],
     space: ["overview", "files", "checks"],
-    settings: ["collaboration"],
+    settings: settingSections.map(([key]) => key),
   }
   if (item && (area === 'wiki' || area === 'space') && !world && !items[area].includes(item))
     return { world: '', area: 'home', item: 'worlds', expiredLink: true }
@@ -73,6 +80,7 @@ export function routeFor(hash: string): View {
 }
 
 export function viewTitle(view: View) {
+  if (view.area === "settings") return settingSections.find(([key]) => key === view.item)?.[1] ?? areas.settings
   if (view.item === "overview") return areas[view.area]
   if (view.area === "wiki") return view.item === "timeline" ? "时间线" : "Wiki"
   if (view.area === "space") return view.item === "checks" ? "检查" : "资料"

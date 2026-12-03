@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
+import { ArrowUpRight, BookOpenText, Castle, ChevronRight, FileText, Folder, Pencil, Plus } from 'lucide-react';
 import { editWorld, encodeBytes, newWorld, titleOf } from '../../../../client/wiki.ts';
 import { ApiClientError } from '../../../../client/index.ts';
 import type { EntryDetail, WorldList, WorldSummary } from '../../../../contracts/workspace-read.ts';
@@ -9,6 +10,7 @@ import { useDirtyGuard, type DirtyHandle } from '../../hooks/useDirtyGuard.ts';
 import { emptyState, entryNotes, errorText, readEntryNotes, saveWorkspace, UncertainWorkspaceSave, useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
 import { Button } from './ui/button.tsx';
+import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
 import { Input } from './ui/input.tsx';
 import { Textarea } from './ui/textarea.tsx';
 
@@ -18,27 +20,41 @@ export function ReadStatus({ error, loading, retry }: { error?: string; loading:
 }
 
 export function WorldLanding({ worlds, loading, error, retry, expired }: { worlds: WorldSummary[]; loading: boolean; error?: string; retry(): void; expired?: boolean }) {
-  return <section className="reading-page live-panel">
+  return <section className="reading-page">
     <header className="reading-header"><h1>我的世界</h1></header>
     {expired && <p role="status">这个链接来自独立法师塔 Demo，请在原 Demo 中打开。</p>}
     <ReadStatus loading={loading} error={error} retry={retry} />
     {!loading && !error && worlds.length === 0 && <p className="reading-description">这里还没有世界。从一个名字或一段想法开始。</p>}
-    <div className="live-links">{worlds.map(world => <a key={world.id} href={pathFor(world.id, 'home')}>{world.name}<small>{world.status === 'draft' ? '草案' : '已创建'}</small></a>)}</div>
-    <Button asChild><a href={pathFor('', 'create')}>创建世界</a></Button>
+    {worlds.length > 0 && <Card className="workspace-section" size="sm"><CardContent className="asset-list">
+      {worlds.map(world => <Button variant="ghost" asChild key={world.id} className="asset-row">
+        <a href={pathFor(world.id, 'home')}><Castle /><span className="min-w-0 flex-1 truncate" title={world.name}>{world.name}</span>
+          <small className="asset-folder">{world.status === 'draft' ? '草案' : '已创建'}</small><ChevronRight /></a>
+      </Button>)}
+    </CardContent></Card>}
+    <div className="settings-actions"><Button asChild size="sm" variant="outline"><a href={pathFor('', 'create')}><Plus />创建世界</a></Button></div>
   </section>;
 }
 
 export function WorldOverview({ world, overview, active, revision }: { world: WorldSummary; overview: boolean; active: boolean; revision: number }) {
   const root = useWorkspaceRead(world.id, async () => entryNotes(await api.entry(world.id, world.id)), active, revision);
-  return <section className="reading-page live-panel">
-    <header className="reading-header">{overview && <p className="reading-kicker">世界总览</p>}<h1>{world.name}</h1></header>
+  const directory = useWorkspaceRead(world.id, () => api.directory(world.id), active, revision);
+  const files = useWorkspaceRead(world.id, () => api.files(world.id), active, revision);
+  const sections = [
+    { name: 'Wiki 条目', icon: BookOpenText, href: pathFor(world.id, 'wiki', 'index'), total: directory.data?.entries.filter(item => item.kind !== 'world').length },
+    { name: '空间资料', icon: Folder, href: pathFor(world.id, 'space', 'files'), total: files.data?.files.length },
+  ];
+  return <section className="reading-page dashboard-page">
+    <header className="reading-header"><p className="reading-kicker"><Castle />{overview ? '世界总览' : '工作台概览'}</p><h1>{world.name}</h1></header>
     <ReadStatus {...root} />
-    {root.data && <p className="live-notes">{root.data}</p>}
-    <div className="live-actions">
-      <Button asChild variant="outline"><a href={pathFor(world.id, 'create')}>{world.status === 'draft' ? '继续世界草案' : '编辑世界蓝图'}</a></Button>
-      <Button asChild variant="outline"><a href={pathFor(world.id, 'wiki', 'index')}>打开 Wiki</a></Button>
-      <Button asChild variant="outline"><a href={pathFor(world.id, 'space', 'files')}>打开空间</a></Button>
-    </div>
+    <div className="overview-grid world-summary-grid">{sections.map(({ name, icon: Icon, href, total }) => <a className="overview-link" href={href} key={href}>
+      <Card size="sm"><CardHeader><CardTitle><Icon />{name}<ArrowUpRight /></CardTitle></CardHeader><CardContent>{total ?? '—'}</CardContent></Card>
+    </a>)}</div>
+    <Card className="workspace-section world-blueprint" size="sm">
+      <CardHeader><CardTitle><FileText />世界蓝图</CardTitle></CardHeader>
+      <CardContent>{root.data ? <p className="reading-description live-notes">{root.data}</p> : !root.loading && !root.error && <p className="panel-empty">还没有蓝图内容。</p>}
+        <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, 'create')}><Pencil />{world.status === 'draft' ? '继续世界草案' : '编辑世界蓝图'}</a></Button>
+      </CardContent>
+    </Card>
   </section>;
 }
 

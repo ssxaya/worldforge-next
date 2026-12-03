@@ -259,7 +259,7 @@ export function AssistantDock({
         <div className="model-state">
           <span />
           {model.data?.configured ? <>{modelProviders[model.data.provider].label} · {model.data.model} · {model.data.baseUrl}</> : '模型未配置'}
-          <button type="button" onClick={() => navigate(pathFor(worldId, 'settings'))}>模型与授权设置</button>
+          <Button variant="ghost" size="xs" type="button" onClick={() => navigate(pathFor(worldId, 'settings', 'model'))}>模型连接</Button>
         </div>
         {worldId && model.data?.configured && <p className="wiki-note">发送后，获准读取的蓝图、部分 Wiki 结构、本次引用和近期对话会交给所配置的模型。</p>}
         {model.error && <p role="alert">{model.error} <button type="button" onClick={model.retry}>重新读取</button></p>}

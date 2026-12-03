@@ -80,7 +80,13 @@ export class WorkspaceRepository {
     if (prior) return prior;
     const before = this.read(false);
     if (before.revision !== command.baseRevision) throw new AppError('VERSION_CONFLICT', '资料已改变，请读取当前版本后重新准备修改。', 409);
-    const scoped = isOrdinaryUpdate(command, before);
+    const visibility = command.changes.length === 1 && command.changes[0]?.type === 'world.set-deleted';
+    const deleted = new Set(before.worlds.filter(world => world.deleted).map(world => world.id));
+    const checkOwner = (owner: string | undefined) => {
+      if (owner && deleted.has(owner)) throw new AppError('WORLD_DELETED', '此世界已删除。请先恢复再编辑。', 409);
+    };
+    if (!visibility) checkOwner(command.worldId);
+    const scoped = visibility || isOrdinaryUpdate(command, before);
     const state = structuredClone(before);
     const now = new Date().toISOString();
     const touch = new Set<string>();
@@ -103,6 +109,15 @@ export class WorkspaceRepository {
           state.worlds.push({ id: change.id, rootId: change.id });
           state.objects.push({ id: change.id, worldId: change.id, fields: { 'sys.kind': ['world'] } });
           touch.add(change.id); break;
+        }
+        case 'world.set-deleted': {
+          if (identity || command.worldId !== change.id || command.changes.length !== 1)
+            invalid('删除或恢复世界必须由用户单独确认。');
+          const world = state.worlds.find(item => item.id === change.id);
+          if (!world) throw new AppError('NOT_FOUND', '没有找到此世界。', 404);
+          if (change.deleted) world.deleted = true;
+          else delete world.deleted;
+          break;
         }
         case 'definition.put': {
           const previous = state.definitions.find(d => d.id === change.definition.id);
@@ -169,7 +184,13 @@ export class WorkspaceRepository {
       const next = new Map<string, unknown>(state[collection].map(row => [row.id, row]));
       for (const id of new Set([...previous.keys(), ...next.keys()])) {
         const a = previous.get(id) ?? null, b = next.get(id) ?? null;
-        if (canonical(a) !== canonical(b)) changes.push({ collection, id, before: a, after: b });
+        if (canonical(a) === canonical(b)) continue;
+        if (deleted.size && collection !== 'worlds') {
+          const owner = (row: unknown) => (row as { worldId?: string; scope?: string } | null)?.[collection === 'definitions' ? 'scope' : 'worldId'];
+          checkOwner(owner(a));
+          checkOwner(owner(b));
+        }
+        changes.push({ collection, id, before: a, after: b });
       }
     }
     for (const change of changes) if (change.before === null && change.collection !== 'worlds' && this.db.prepare('SELECT 1 FROM core_identities WHERE id=?').get(change.id)) invalid('历史身份不可重新使用。');

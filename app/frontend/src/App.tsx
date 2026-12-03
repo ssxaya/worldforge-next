@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ListTree, PanelLeft, Sparkles } from 'lucide-react';
-import type { DirectoryEntry, WorldList } from '../../contracts/workspace-read.ts';
+import { BookOpen, Cable, FileText, ListTree, PanelLeft, Shield, SlidersHorizontal, Sparkles } from 'lucide-react';
+import type { DirectoryEntry, WorldList, WorldSummary } from '../../contracts/workspace-read.ts';
 import { api } from './api.ts';
 import { useDirtyGuard, type DirtyHandle } from './hooks/useDirtyGuard.ts';
 import { useWebUpdate } from './hooks/useWebUpdate.ts';
@@ -16,14 +16,16 @@ import { NavigationSheet } from './mage-tower/components/navigation-sheet.tsx';
 import { OpenTabs } from './mage-tower/components/open-tabs.tsx';
 import { WorkspaceNavigation } from './mage-tower/components/workspace-nav.tsx';
 import { Button } from './mage-tower/components/ui/button.tsx';
-import { Sidebar, SidebarProvider } from './mage-tower/components/ui/sidebar.tsx';
+import { Sidebar, SidebarContent, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider } from './mage-tower/components/ui/sidebar.tsx';
 import { Tabs, TabsContent } from './mage-tower/components/ui/tabs.tsx';
 import { TooltipProvider } from './mage-tower/components/ui/tooltip.tsx';
 import { useWorkbenchNavigation, viewKey } from './mage-tower/hooks/use-workbench-navigation.ts';
 import { CollaborationContext, useCollaboration } from './mage-tower/hooks/use-collaboration.ts';
 import { useCreationChat } from './mage-tower/hooks/use-creation-chat.ts';
 import { emptyState, entryNotes, useWorkspaceRead, workspaceState } from './mage-tower/workspace-data.ts';
-import { directoryFor, pathFor, routeFor, viewTitle, type View } from './mage-tower/world.ts';
+import { directoryFor, pathFor, routeFor, settingSections, viewTitle, type View } from './mage-tower/world.ts';
+
+const settingIcons = { collaboration: SlidersHorizontal, model: Cable, protection: Shield };
 
 export default function App() {
   const { current, openTabs, tabs, open, close, move, expansion } = useWorkbenchNavigation();
@@ -34,6 +36,7 @@ export default function App() {
   const [drawer, setDrawer] = useState<'main' | 'directory' | null>(null);
   const [search, setSearch] = useState(false);
   const [assistant, setAssistant] = useState<'closed' | 'docked' | 'floating'>('closed');
+  const [articleActions, setArticleActions] = useState<HTMLDivElement | null>(null);
   const [collaborationOpened, setCollaborationOpened] = useState(false);
   const chat = useCreationChat();
   const [pinned, setPinned] = useState<DirectoryEntry[]>([]);
@@ -44,9 +47,10 @@ export default function App() {
   const worlds = useWorkspaceRead('worlds', api.worlds, true, revision);
   const list = confirmed && confirmed.revision >= (worlds.data?.revision ?? -1) ? confirmed : worlds.data;
   const world = list?.worlds.find(entry => entry.id === current.world);
-  const selectedWorld = world ?? { id: current.world, name: current.world ? '世界' : '选择世界' };
+  const deletedWorld = list?.deletedWorlds?.find(entry => entry.id === current.world);
+  const selectedWorld = world ?? { id: deletedWorld ? '' : current.world, name: deletedWorld?.name ?? (current.world ? '世界' : '选择世界') };
   const activeTab = viewKey(current);
-  const tree = world ? directoryFor(current) : null;
+  const tree = world || !current.world ? directoryFor(current) : null;
   const needEntries = current.area === 'wiki' && current.item !== 'overview' && current.item !== 'timeline' || current.area === 'history';
   const index = useWorkspaceRead(needEntries && world ? world.id : '', () => api.directory(current.world), true, revision);
   const files = useWorkspaceRead(tree === 'space' ? current.world : '', () => api.files(current.world), true, revision);
@@ -55,6 +59,22 @@ export default function App() {
   const showCollaboration = assistant !== 'closed' || Boolean(world && current.area === 'create') || openTabs.some(tab => tab.area === 'settings' || tab.area === 'tasks');
   const collaboration = useCollaboration(showCollaboration || collaborationOpened, changed);
   const refresh = (next: WorldList) => { setConfirmed(old => !old || next.revision >= old.revision ? next : old); changed(); };
+
+  async function setWorldDeleted(entry: WorldSummary, deleted: boolean) {
+    const draft = chat.draft(entry.id);
+    if (deleted && (draft.message.trim() || draft.quotes.length || draft.pending || openTabs.some(tab => tab.world === entry.id && handles.current[viewKey(tab)]?.dirty())))
+      throw new Error('这个世界有未保存内容。请保存或清空草稿后再删除。');
+    const currentList = await api.worlds();
+    const source = deleted ? currentList.worlds : currentList.deletedWorlds ?? [];
+    if (source.some(world => world.id === entry.id)) {
+      await api.execute({
+        operationId: crypto.randomUUID(), baseRevision: currentList.revision, worldId: entry.id,
+        changes: [{ type: 'world.set-deleted', id: entry.id, deleted }],
+      });
+    }
+    refresh(await api.worlds());
+    if (deleted && routeFor(location.hash).world === entry.id) open(pathFor('', 'home'));
+  }
 
   useEffect(() => { if (showCollaboration) setCollaborationOpened(true); }, [showCollaboration]);
   useEffect(() => { if (index.data) setDirectories(previous => ({ ...previous, [current.world]: index.data!.entries })); }, [index.data]);
@@ -101,13 +121,34 @@ export default function App() {
       || (tab.area === 'wiki' && tab.item === 'definitions' ? '字段定义' : viewTitle(tab));
   }
 
-  const navigation = <WorkspaceNavigation current={current} world={selectedWorld} worlds={list?.worlds ?? []} onNavigate={navigate} onSearch={() => { setDrawer(null); setSearch(true); }} expansion={expansion} />;
-  const treeTitle = tree === 'wiki' ? 'Wiki 目录' : '资料目录';
-  const directory = tree && <div className="live-context"><h2>{treeTitle}</h2>
-    <ReadStatus {...(tree === 'wiki' ? index : files)} />
-    {tree === 'wiki' ? <EntryLinks worldId={current.world} entries={currentEntries} selected={current.item} />
-      : <FileLinks worldId={current.world} files={files.data?.files ?? []} selected={current.item} />}
-  </div>;
+  const navigation = <WorkspaceNavigation current={current} world={selectedWorld} worlds={list?.worlds ?? []} deletedWorlds={list?.deletedWorlds ?? []}
+    setDeleted={setWorldDeleted} onNavigate={navigate} onSearch={() => { setDrawer(null); setSearch(true); }} expansion={expansion} />;
+  const treeTitle = tree === 'settings' ? '设置' : tree === 'wiki' ? 'Wiki 目录' : '资料目录';
+  const directory = tree && <>
+    <SidebarHeader className="tree-header"><h2>{treeTitle}</h2></SidebarHeader>
+    <SidebarContent className="navigation-scroll tree-scroll">
+      {tree === 'settings' ? <SidebarMenu aria-label="设置分类">{settingSections.map(([key, name]) => {
+        const Icon = settingIcons[key];
+        const href = pathFor(current.world, 'settings', key);
+        return <SidebarMenuItem key={key}><SidebarMenuButton asChild isActive={current.item === key}>
+          <a href={href} aria-current={current.item === key ? 'page' : undefined} onClick={event => { event.preventDefault(); navigate(href); }}><Icon />{name}</a>
+        </SidebarMenuButton></SidebarMenuItem>;
+      })}</SidebarMenu> : <>
+        <ReadStatus {...(tree === 'wiki' ? index : files)} />
+        {tree === 'wiki' ? <>
+          <SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={current.item === 'index'}>
+            <a href={pathFor(current.world, 'wiki', 'index')} aria-current={current.item === 'index' ? 'page' : undefined}><BookOpen />全部条目</a>
+          </SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+          <EntryLinks worldId={current.world} entries={currentEntries} selected={current.item} expansion={expansion} navigate={navigate} />
+        </> : <>
+          <SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={current.item === 'files'}>
+            <a href={pathFor(current.world, 'space', 'files')} aria-current={current.item === 'files' ? 'page' : undefined}><FileText />全部资料</a>
+          </SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+          <FileLinks worldId={current.world} files={files.data?.files ?? []} selected={current.item} expansion={expansion} navigate={navigate} />
+        </>}
+      </>}
+    </SidebarContent>
+  </>;
 
   const visiblePins = pinned.filter(entry => entry.worldId === current.world);
   const previewState = workspaceState({
@@ -127,18 +168,25 @@ export default function App() {
           <OpenTabs tabs={tabs} current={activeTab} select={navigate} close={key => {
             if (!handles.current[key]?.dirty() || window.confirm('关闭此页签会放弃尚未保存的内容。确定关闭吗？')) close(key);
           }} move={move} labelFor={label} />
-          <div className="workspace-actions">{assistant === 'closed' && <Button ref={assistantToggle} variant="outline" size="sm" onClick={() => setAssistant('docked')}><Sparkles /> AI</Button>}</div>
+          <div className="workspace-actions"><div className="article-toolbar-slot" ref={setArticleActions} />{assistant === 'closed' && <Button ref={assistantToggle} variant="outline" size="sm" onClick={() => setAssistant('docked')}><Sparkles /> AI</Button>}</div>
         </header>
         {updateAvailable && <div className="workspace-update" role="status"><span>页面已有新版本。请先保存草稿，再刷新。</span><Button size="sm" variant="outline" onClick={() => location.reload()}>刷新使用新版</Button></div>}
         {openTabs.map(tab => {
           const key = viewKey(tab);
           const active = key === activeTab;
+          const deleted = list?.deletedWorlds?.find(entry => entry.id === tab.world);
           return <TabsContent forceMount key={key} value={key} className="workspace-scroll live-tab" hidden={!active}>
-            <LiveTab ref={handle => { handles.current[key] = handle; }} tab={active ? current : tab}
-              world={list?.worlds.find(entry => entry.id === tab.world)} list={list} loading={worlds.loading || !list && !worlds.error} error={worlds.error}
-              retry={worlds.retry} active={active} entries={tab.world === current.world ? currentEntries : directories[tab.world] ?? []}
-              revision={revision} changed={changed} refresh={refresh} navigate={navigate} pin={pin} quote={quote}
-              begin={attachment => attachment ? quote(attachment) : setAssistant(mode => mode === 'closed' ? 'docked' : mode)} />
+            {deleted && <section className="reading-page"><header className="reading-header"><h1>{deleted.name}</h1>
+              <p className="reading-description">此世界已删除。可以在世界下拉菜单的「管理世界」中恢复。</p>
+              <Button asChild variant="outline" size="sm"><a href={pathFor('', 'home')}>返回所有世界</a></Button>
+            </header></section>}
+            <div hidden={Boolean(deleted)} inert={Boolean(deleted)}>
+              <LiveTab ref={handle => { handles.current[key] = handle; }} tab={active ? current : tab}
+                world={list?.worlds.find(entry => entry.id === tab.world) ?? deleted} list={list} loading={worlds.loading || !list && !worlds.error} error={worlds.error}
+                retry={worlds.retry} active={active && !deleted} entries={tab.world === current.world ? currentEntries : directories[tab.world] ?? []}
+                revision={revision} changed={changed} refresh={refresh} navigate={navigate} pin={pin} quote={quote} articleActions={articleActions}
+                begin={attachment => attachment ? quote(attachment) : setAssistant(mode => mode === 'closed' ? 'docked' : mode)} />
+            </div>
           </TabsContent>;
         })}
       </Tabs></main>
@@ -149,7 +197,7 @@ export default function App() {
         send={(sessionId, modelRevision, mode) => { if (world) void chat.send(world.id, world.name, sessionId, modelRevision, collaboration.act, mode); }}
         openFile={item => navigate(pathFor(item.worldId, 'space', item.resourceId, item.version, item.start !== undefined && item.end !== undefined ? { start: item.start, end: item.end } : undefined))} />}
       <LiveSearch key={'search:' + current.world} worldId={world?.id ?? ''} open={search} close={() => setSearch(false)} navigate={navigate} />
-      {visiblePins.length > 0 && createPortal(<div className="wiki-previews"><WikiPreviewLoader.Provider value={readPreview}>{visiblePins.map((entry, position) =>
+      {world && visiblePins.length > 0 && createPortal(<div className="wiki-previews"><WikiPreviewLoader.Provider value={readPreview}>{visiblePins.map((entry, position) =>
         <WikiPreviewCard key={entry.id} id={entry.id} index={position} state={previewState}
           onOpen={id => navigate(pathFor(currentEntries.find(item => item.id === id)?.worldId ?? entry.worldId, 'wiki', id))}
           onClose={() => setPinned(previous => previous.filter(item => item.id !== entry.id))} />)}

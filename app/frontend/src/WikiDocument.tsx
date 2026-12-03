@@ -5,11 +5,12 @@ import type { EditorHandle } from './MarkdownEditor.tsx';
 import { WikiMarkdown, type OpenEntry } from './WikiMarkdown.tsx';
 import type { DirtyHandle } from './hooks/useDirtyGuard.ts';
 import { useWorkspaceRead } from './mage-tower/workspace-data.ts';
+import { Button } from './mage-tower/components/ui/button.tsx';
 export interface DocumentHandle extends DirtyHandle { collect(): BodyDraft[]; flush(): void }
 const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx').then(module => ({ default: module.MarkdownEditor })));
 const bodyKey = (ref: ReturnType<typeof bodyRefs>[number]) => `${ref.fieldId}:${ref.resource}:${ref.version}`;
 
-export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; state: WorkspaceState; editing: boolean; onEdit(): void; onOpen: OpenEntry; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion> }>(function WikiDocument({ object, state, editing, onEdit, onOpen, loadVersion }, ref) {
+export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; state: WorkspaceState; editing: boolean; workbench?: boolean; onEdit(): void; onOpen: OpenEntry; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion> }>(function WikiDocument({ object, state, editing, workbench, onEdit, onOpen, loadVersion }, ref) {
   const refs = bodyRefs(state, object);
   const [selected, setSelected] = useState(refs[0] ? bodyKey(refs[0]) : 'new');
   const drafts = useRef(new Map<string, BodyDraft & { original: string }>());
@@ -42,6 +43,13 @@ export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; 
     flush,
   }));
   const changeMode = (next: typeof mode) => { flush(); if (next !== 'read') onEdit(); setMode(next); };
+  if (workbench && !editing) return <section className="rich-text workbench-entry-body" aria-label="条目正文">
+    {refs.length > 1 && <label className="entry-resource">正文资源<select aria-label="选择正文资源" value={active} onChange={event => setSelected(event.target.value)}>
+      {refs.map(ref => <option key={bodyKey(ref)} value={bodyKey(ref)}>{ref.fieldName} · v{ref.version}</option>)}
+    </select></label>}
+    {readError ? <p role={loaded.loading ? 'status' : 'alert'}>{readError}{loaded.error && <Button className="ml-2" size="sm" variant="outline" onClick={loaded.retry}>重新读取正文</Button>}</p>
+      : text.trim() ? <WikiMarkdown text={text} state={state} onOpen={onOpen} /> : <p className="reading-description">还没有正文。</p>}
+  </section>;
   return <section className="wiki-document" aria-label="条目正文">
     {loaded.error && <button type="button" onClick={loaded.retry}>重新读取正文</button>}
     <div className="wiki-toolbar"><div className="view-tabs"><button aria-pressed={mode === 'read' || !editing} onClick={() => changeMode('read')}>阅读正文</button><button disabled={Boolean(readError)} aria-pressed={editing && mode === 'edit'} onClick={() => changeMode('edit')}>编辑正文</button><button disabled={Boolean(readError)} aria-pressed={editing && mode === 'source'} onClick={() => changeMode('source')}>正文源码</button></div></div>

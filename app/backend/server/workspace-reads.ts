@@ -126,11 +126,20 @@ export class WorkspaceReads {
     if (!this.db.prepare('SELECT 1 FROM core_worlds WHERE id=?').get(worldId)) notFound('没有找到此世界。');
   }
 
+  assertEditableWorld(worldId: string) {
+    const world = this.db.prepare("SELECT json_extract(data, '$.deleted') AS deleted FROM core_worlds WHERE id=?").get(worldId) as { deleted: number | null } | undefined;
+    if (!world) notFound('没有找到此世界。');
+    if (world?.deleted) throw new AppError('WORLD_DELETED', '此世界已删除。请先恢复再编辑。', 409);
+  }
+
   worlds(): WorldList {
-    return this.db.transaction(() => ({
-      revision: this.revision(),
-      worlds: this.db.prepare('SELECT w.id, d.title AS name, d.status FROM core_worlds w JOIN core_directory d ON d.id=w.id ORDER BY d.title,w.id').all() as WorldList['worlds'],
-    }))();
+    return this.db.transaction(() => {
+      const rows = this.db.prepare("SELECT w.id, d.title AS name, d.status, json_extract(w.data, '$.deleted') AS deleted FROM core_worlds w JOIN core_directory d ON d.id=w.id ORDER BY d.title,w.id")
+        .all() as (WorldList['worlds'][number] & { deleted: number | null })[];
+      const worlds: WorldList['worlds'] = [], deletedWorlds: WorldList['worlds'] = [];
+      for (const { deleted, ...world } of rows) (deleted ? deletedWorlds : worlds).push(world);
+      return { revision: this.revision(), worlds, ...(deletedWorlds.length ? { deletedWorlds } : {}) };
+    })();
   }
 
   directory(worldId: string): WorldDirectory {

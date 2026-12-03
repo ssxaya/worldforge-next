@@ -11,7 +11,7 @@ const snapshot = z.object({ eventId: z.number().int(), document, messages: z.arr
 const receipt = z.object({ operationId: z.string().uuid(), revision: z.number().int() });
 const difference = z.object({ collection: z.enum(['worlds', 'definitions', 'objects', 'resources']), id: z.string(), before: z.unknown(), after: z.unknown() });
 const workspace = z.object({
-  state: z.object({ revision: z.number().int(), worlds: z.array(z.object({ id: z.string(), rootId: z.string() })), definitions: z.array(definitionSchema.extend({ version: z.number().int() })), objects: z.array(z.object({ id: z.string(), worldId: z.string(), fields: z.record(z.string(), z.array(z.unknown())) })), resources: z.array(z.object({ id: z.string(), worldId: z.string(), path: z.string(), version: z.number().int(), space: z.boolean().optional() })), resourceVersions: z.array(z.object({ id: z.string(), version: z.number().int(), mime: z.string(), content: z.string(), hash: z.string() })) }),
+  state: z.object({ revision: z.number().int(), worlds: z.array(z.object({ id: z.string(), rootId: z.string(), deleted: z.literal(true).optional() })), definitions: z.array(definitionSchema.extend({ version: z.number().int() })), objects: z.array(z.object({ id: z.string(), worldId: z.string(), fields: z.record(z.string(), z.array(z.unknown())) })), resources: z.array(z.object({ id: z.string(), worldId: z.string(), path: z.string(), version: z.number().int(), space: z.boolean().optional() })), resourceVersions: z.array(z.object({ id: z.string(), version: z.number().int(), mime: z.string(), content: z.string(), hash: z.string() })) }),
   history: z.array(receipt.extend({ baseRevision: z.number().int(), actor: z.enum(['user', 'agent']), taskId: z.string().uuid().optional(), createdAt: z.string(), changes: z.array(difference) })), references: z.array(z.object({ ownerId: z.string(), fieldId: z.string(), targetId: z.string(), kind: z.enum(['object', 'resource', 'definition']) })),
 });
 const schema = (value: z.ZodType) => z.toJSONSchema(value, { target: 'draft-2020-12' });
@@ -20,6 +20,7 @@ const errors = Object.fromEntries([400, 403, 404, 409, 413, 415, 422, 500, 503].
 const endpoint = (summary: string, output: z.ZodType, input?: z.ZodType, status = 200) => ({ summary, ...(input ? { requestBody: { required: true, content: content(input) } } : {}), responses: { [status]: { description: '成功', content: content(output) }, ...errors } });
 const revision = z.number().int().nonnegative();
 const id = z.string().uuid();
+const worldSummary = z.object({ id, name: z.string(), status: z.enum(['draft', 'created']) });
 const directoryEntry = z.object({ id, worldId: id, title: z.string(), kind: z.enum(['world', 'entry', 'relation']), folder: z.boolean(), relationDefinition: z.boolean(), locations: z.array(id) });
 const resource = workspace.shape.state.shape.resources.element;
 const definition = workspace.shape.state.shape.definitions.element;
@@ -50,7 +51,7 @@ export const openApiDocument = {
     [API.modelProbe]: { post: endpoint('发送不含项目资料的测试消息', z.object({ connected: z.literal(true) }), z.strictObject({})) },
     [API.agentEvents]: { get: { summary: 'SSE协作完整快照；事件collaboration，重连核对当前状态，不承诺历史重放', responses: { 200: { description: '当前协作状态', content: { 'text/event-stream': { schema: { type: 'string' } } } }, ...errors } } },
     [API.workspace]: { get: endpoint('一致读取定义、对象、资源、历史与引用', workspace) },
-    [API.worlds]: { get: endpoint('读取真实世界列表、草案状态和工作区版本', z.object({ revision, worlds: z.array(z.object({ id, name: z.string(), status: z.enum(['draft', 'created']) })) })) },
+    [API.worlds]: { get: endpoint('读取可用世界及可恢复的已删除世界', z.object({ revision, worlds: z.array(worldSummary), deletedWorlds: z.array(worldSummary).optional() })) },
     [API.worldDirectory]: { get: scopedRead(API.worldDirectory, '按世界读取条目标题、身份和所有目录位置', z.object({ revision, entries: z.array(directoryEntry) })) },
     [API.worldFiles]: { get: scopedRead(API.worldFiles, '按世界读取空间文件元数据', z.object({ revision, files: z.array(resource) })) },
     [API.worldEntry]: { get: scopedRead(API.worldEntry, '读取单条目完整字段、适用定义和资源元数据', z.object({

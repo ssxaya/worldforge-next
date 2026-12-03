@@ -1,7 +1,7 @@
 import type { ContentObject, Definition, HistoryRecord, ObjectKind, Resource, ResourceVersion } from './workspace.ts';
 
 export interface WorldSummary { id: string; name: string; status: 'draft' | 'created' }
-export interface WorldList { revision: number; worlds: WorldSummary[] }
+export interface WorldList { revision: number; worlds: WorldSummary[]; deletedWorlds?: WorldSummary[] }
 export interface DirectoryEntry {
   id: string;
   worldId: string;
