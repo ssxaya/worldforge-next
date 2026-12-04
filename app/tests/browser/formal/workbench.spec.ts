@@ -178,6 +178,7 @@ test('editing a Wiki atomically saves title, Markdown and a field, and retry reu
   await commit(request, command(await state(request), world, [{ type: 'definition.put', definition: { id: faction, scope: world, name: '阵营', type: 'text', marks: [], constraints: {} } }]));
   await page.goto(pageFor(world, 'wiki', entry));
   await editEntry(page);
+  await expect(tab(page).getByRole('heading', { name: '编辑条目' })).toBeFocused();
   await tab(page).getByRole('button', { name: '正文源码', exact: true }).click();
   await tab(page).getByRole('textbox', { name: '条目Markdown源码' }).fill('正文最后一字是亮');
   await tab(page).getByRole('textbox', { name: '名称 第1项' }).fill('新名称');
@@ -192,10 +193,11 @@ test('editing a Wiki atomically saves title, Markdown and a field, and retry reu
     if (attempts.length === 1) { expect((await route.fetch()).ok()).toBe(true); await route.abort(); }
     else await route.continue();
   });
-  await tab(page).getByRole('button', { name: '保存条目' }).click();
+  await page.getByRole('button', { name: '保存条目' }).click();
   await expect(tab(page).getByRole('alert')).toContainText('保存结果待核对');
-  await tab(page).getByRole('button', { name: '核对并重试原保存' }).click();
+  await page.getByRole('button', { name: '核对并重试原保存' }).click();
   await expect(tab(page).getByText('条目已保存，正文和字段一起生效')).toBeVisible();
+  await expect(page.getByRole('button', { name: '编辑条目' })).toBeFocused();
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toBe(attempts[0]);
   await page.reload();
@@ -225,9 +227,9 @@ test('edits from two windows preserve the second draft on a version conflict', a
       await tab(view).getByRole('button', { name: '正文源码', exact: true }).click();
       await tab(view).getByRole('textbox', { name: '条目Markdown源码' }).fill(value);
     }
-    await tab(page).getByRole('button', { name: '保存条目' }).click();
+    await page.getByRole('button', { name: '保存条目' }).click();
     await expect(tab(page).getByText('条目已保存，正文和字段一起生效')).toBeVisible();
-    await tab(other).getByRole('button', { name: '保存条目' }).click();
+    await other.getByRole('button', { name: '保存条目' }).click();
     await expect(tab(other).getByRole('alert')).toContainText('资料已改变');
     await expect(tab(other).getByRole('textbox', { name: '条目Markdown源码' })).toHaveValue('第二份未提交');
   } finally { await context.close(); }
@@ -344,7 +346,7 @@ test('switching Markdown versions waits for the selected body before allowing ed
   await expect(tab(page).getByText('第二篇已有内容')).toBeVisible();
   await tab(page).getByRole('button', { name: '正文源码', exact: true }).click();
   await expect(tab(page).getByRole('textbox', { name: '条目Markdown源码' })).toHaveValue('第二篇已有内容');
-  await tab(page).getByRole('button', { name: '保存条目' }).click();
+  await page.getByRole('button', { name: '保存条目' }).click();
   await expect(tab(page).getByText('条目已保存，正文和字段一起生效')).toBeVisible();
 });
 
@@ -420,7 +422,7 @@ test('Wiki can attach an older version of a previously unreferenced resource', a
   await tab(page).getByLabel('相关资料 第1项资源').selectOption(file);
   await versions;
   await tab(page).getByLabel('相关资料 第1项版本').selectOption('1');
-  await tab(page).getByRole('button', { name: '保存条目' }).click();
+  await page.getByRole('button', { name: '保存条目' }).click();
   await expect(tab(page).getByText('条目已保存，正文和字段一起生效')).toBeVisible();
   expect((await state(request)).objects.find(object => object.id === id)?.fields[field]).toEqual([{ resource: file, version: 1 }]);
 });

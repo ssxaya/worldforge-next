@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Castle, Check, ChevronDown, House, Plus, Settings2, Trash2 } from 'lucide-react';
+import { Castle, Check, ChevronDown, House, Plus, Settings2, Star, StarOff, Trash2 } from 'lucide-react';
 import type { WorldSummary } from '../../../../contracts/workspace-read.ts';
 import { errorText } from '../workspace-data.ts';
 import { pathFor, type World } from '../world.ts';
@@ -13,13 +13,15 @@ type Props = {
   deletedWorlds: WorldSummary[];
   onNavigate(path: string): void;
   setDeleted(world: WorldSummary, deleted: boolean): Promise<void>;
+  favorite: boolean;
+  toggleFavorite(): void;
 };
 
 function WorldLabel({ world }: { world: WorldSummary }) {
   return <span className="truncate" title={world.name}>{world.name}{world.status === 'draft' ? ' · 草案' : ''}</span>;
 }
 
-export function WorldSwitch({ world, worlds, deletedWorlds, onNavigate, setDeleted }: Props) {
+export function WorldSwitch({ world, worlds, deletedWorlds, onNavigate, setDeleted, favorite, toggleFavorite }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const afterMenu = useRef<'manage' | WorldSummary>(undefined);
   const [menu, setMenu] = useState(false);
@@ -70,6 +72,9 @@ export function WorldSwitch({ world, worlds, deletedWorlds, onNavigate, setDelet
         </DropdownMenuItem>)}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => onNavigate(pathFor('', 'create'))}><Plus />创建世界</DropdownMenuItem>
+        {worlds.some(entry => entry.id === world.id) && <DropdownMenuItem onSelect={toggleFavorite}>
+          {favorite ? <StarOff /> : <Star />}{favorite ? '取消收藏当前世界' : '收藏当前世界'}
+        </DropdownMenuItem>}
         <DropdownMenuItem onSelect={event => { event.preventDefault(); openDialog('manage'); }}><Settings2 />管理世界</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -340,9 +340,6 @@ a:focus-visible {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workbench-page :is([data-slot="dialog-content"], [data-slot="dialog-overlay"]) {
-    animation: none;
-  }
   .dark {
     --control-transition: 0s;
   }
@@ -356,19 +353,4 @@ a:focus-visible {
     :is([role="tab"], button, a) {
     transition-duration: 0s;
   }
-}
-
-.workspace-layout:has(.workspace-update) {
-  grid-template-rows: var(--toolbar-height) auto minmax(0, 1fr);
-}
-.workspace-update {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: 13px;
 }

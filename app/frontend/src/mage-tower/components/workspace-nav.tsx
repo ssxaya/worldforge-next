@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useLayoutEffect, useRef, type ReactNode } from "react"
 import {
   BookOpen,
   ChevronRight,
@@ -13,6 +13,7 @@ import {
   Search,
   Settings,
   SquarePen,
+  Star,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/mage-tower/components/ui/button"
@@ -51,6 +52,8 @@ type NavProps = {
   worlds: WorldSummary[]
   deletedWorlds: WorldSummary[]
   setDeleted(world: WorldSummary, deleted: boolean): Promise<void>
+  favorites: string[]
+  toggleFavorite(worldId: string): void
   onNavigate: (path: string) => void
   onSearch: () => void
   expansion: NavigationExpansion
@@ -114,10 +117,20 @@ export function WorkspaceNavigation({
   worlds,
   deletedWorlds,
   setDeleted,
+  favorites,
+  toggleFavorite,
   onNavigate,
   onSearch,
   expansion,
 }: NavProps) {
+  const addedFavorite = useRef<string | null>(null)
+  const favoriteLink = useRef<HTMLAnchorElement>(null)
+  useLayoutEffect(() => {
+    if (addedFavorite.current === world.id && favorites.includes(world.id)) {
+      addedFavorite.current = null
+      favoriteLink.current?.focus()
+    }
+  }, [favorites, world.id])
   const href = (area: View["area"], item?: string) =>
     pathFor(world.id, area, item)
   const selected = (path: string) => path === href(current.area, current.item)
@@ -164,7 +177,8 @@ export function WorkspaceNavigation({
   return (
     <>
       <SidebarHeader className="world-header">
-        <WorldSwitch world={world} worlds={worlds} deletedWorlds={deletedWorlds} onNavigate={onNavigate} setDeleted={setDeleted} />
+        <WorldSwitch world={world} worlds={worlds} deletedWorlds={deletedWorlds} onNavigate={onNavigate} setDeleted={setDeleted}
+          favorite={favorites.includes(world.id)} toggleFavorite={() => toggleFavorite(world.id)} />
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -234,6 +248,32 @@ export function WorkspaceNavigation({
             </FunctionMenu>
           </SidebarMenu>
         </SidebarGroup>}
+        <SidebarGroup>
+          <SidebarGroupLabel>收藏</SidebarGroupLabel>
+          <SidebarMenu>
+            {worlds.filter(entry => favorites.includes(entry.id)).map(entry => (
+              <SidebarMenuItem key={entry.id}>
+                <SidebarMenuButton asChild>
+                  <a ref={entry.id === world.id ? favoriteLink : undefined} href={pathFor(entry.id, "home")} title={entry.name} onClick={event => {
+                    event.preventDefault()
+                    onNavigate(pathFor(entry.id, "home"))
+                  }}>
+                    <Star />
+                    <span>{entry.name}</span>
+                  </a>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+            {worlds.some(entry => entry.id === world.id) && !favorites.includes(world.id) && (
+              <SidebarMenuItem>
+                <SidebarMenuButton onClick={() => {
+                  addedFavorite.current = world.id
+                  toggleFavorite(world.id)
+                }}><Star /><span>收藏当前世界</span></SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+          </SidebarMenu>
+        </SidebarGroup>
         {current.area === "create" && (
           <SidebarGroup>
             <SidebarGroupLabel>创作草案</SidebarGroupLabel>

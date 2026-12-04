@@ -1,5 +1,46 @@
 import { expect, test } from '@playwright/test';
-import { editEntry, pageFor, seedEntry, seedWorld, tab } from './workbench-fixtures.ts';
+import { command, encodeText } from '../../../client/wiki.ts';
+import { commit, editEntry, pageFor, seedEntry, seedWorld, state, tab } from './workbench-fixtures.ts';
+
+test('copied dashboard reads real Wiki data and the favorite restores after reload', async ({ page, request }) => {
+  const world = await seedWorld(request, '仪表盘验收');
+  const entry = await seedEntry(request, world, '继续阅读的真实条目');
+  await page.goto(pageFor(world, 'home', 'worlds'));
+  const dashboard = tab(page);
+  await expect(dashboard.locator('.overview-grid a')).toHaveCount(4);
+  await expect(dashboard.getByRole('link', { name: /Wiki 条目 1/ })).toBeVisible();
+  await expect(dashboard.getByRole('link', { name: '继续阅读的真实条目' })).toHaveAttribute('href', pageFor(world, 'wiki', entry).slice(1));
+  await expect(dashboard.getByText('任务动态')).toBeVisible();
+  await page.getByRole('button', { name: '收藏当前世界' }).press('Enter');
+  const favorite = page.getByRole('navigation', { name: '工作台导航' }).getByRole('link', { name: '仪表盘验收' });
+  await expect(favorite).toBeFocused();
+  await page.reload();
+  await expect(favorite).toBeVisible();
+  await page.getByRole('button', { name: '选择世界 · 仪表盘验收' }).click();
+  await page.getByRole('menuitem', { name: '取消收藏当前世界' }).click();
+  await expect(favorite).toHaveCount(0);
+});
+
+test('nested file folders support the keyboard and keep their state across views', async ({ page, request }) => {
+  const world = await seedWorld(request, '资料目录验收');
+  await commit(request, command(await state(request), world, [{
+    type: 'resource.put', id: crypto.randomUUID(), worldId: world, path: '资料/观测/星光.md',
+    mime: 'text/markdown', content: encodeText('实际观测记录'),
+  }]));
+  await page.goto(pageFor(world, 'space', 'files'));
+  const tree = page.getByRole('navigation', { name: '资料目录', exact: true });
+  const folder = tree.getByRole('button', { name: '观测', exact: true });
+  await expect(folder).toHaveAttribute('aria-expanded', 'true');
+  await folder.focus();
+  await page.keyboard.press('Space');
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await expect(tree.getByRole('link', { name: '星光.md' })).not.toBeVisible();
+  await page.getByRole('link', { name: '主页', exact: true }).click();
+  await page.getByRole('tab', { name: '资料', exact: true }).click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await folder.press('Enter');
+  await expect(tree.getByRole('link', { name: '星光.md' })).toBeVisible();
+});
 
 test('right-click confirms recoverable world deletion and keeps another tab’s Wiki draft', async ({ page, browser, baseURL, request }) => {
   const world = await seedWorld(request, '临时恢复验收');

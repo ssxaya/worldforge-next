@@ -14,7 +14,7 @@ import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { Label } from './ui/label.tsx';
 
-const statuses: Record<AgentTask['status'], string> = {
+export const statuses: Record<AgentTask['status'], string> = {
   queued: '排队中', running: '执行中', waiting: '等待授权', blocked: '权限禁止',
   paused: '已暂停', interrupted: '等待继续', conflict: '资料有冲突',
   failed: '执行失败', completed: '已完成', cancelled: '已取消',

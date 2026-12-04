@@ -1,5 +1,5 @@
-import { forwardRef, useEffect, useId, useRef, useState } from 'react';
-import { ArrowUpRight, BookOpenText, Castle, ChevronRight, FileText, Folder, Pencil, Plus } from 'lucide-react';
+import { forwardRef, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Castle, ChevronRight, Pencil, Plus } from 'lucide-react';
 import { editWorld, encodeBytes, newWorld, titleOf } from '../../../../client/wiki.ts';
 import { ApiClientError } from '../../../../client/index.ts';
 import type { EntryDetail, WorldList, WorldSummary } from '../../../../contracts/workspace-read.ts';
@@ -8,11 +8,12 @@ import type { Quote } from '../hooks/use-creation-chat.ts';
 import { api } from '../../api.ts';
 import { useDirtyGuard, type DirtyHandle } from '../../hooks/useDirtyGuard.ts';
 import { emptyState, entryNotes, errorText, readEntryNotes, saveWorkspace, UncertainWorkspaceSave, useWorkspaceRead, workspaceState } from '../workspace-data.ts';
-import { pathFor } from '../world.ts';
+import { pathFor, type View } from '../world.ts';
 import { Button } from './ui/button.tsx';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
+import { Card, CardContent } from './ui/card.tsx';
 import { Input } from './ui/input.tsx';
 import { Textarea } from './ui/textarea.tsx';
+import { HomeDashboard, ResourceRow, WorkspacePage } from './workspace-pages.tsx';
 
 export function ReadStatus({ error, loading, retry }: { error?: string; loading: boolean; retry(): void }) {
   if (error) return <div className="live-notice" role="alert"><p>读取失败。{error}</p><Button variant="outline" onClick={retry}>重新读取</Button></div>;
@@ -35,27 +36,44 @@ export function WorldLanding({ worlds, loading, error, retry, expired }: { world
   </section>;
 }
 
-export function WorldOverview({ world, overview, active, revision }: { world: WorldSummary; overview: boolean; active: boolean; revision: number }) {
+export function WorldOverview({ world, overview, active, revision, recent, taskCount, task, taskStatus }: {
+  world: WorldSummary; overview: boolean; active: boolean; revision: number; recent: View[];
+  taskCount?: number; task?: { id: string; title: string; status: string }; taskStatus: ReactNode;
+}) {
   const root = useWorkspaceRead(world.id, async () => entryNotes(await api.entry(world.id, world.id)), active, revision);
-  const directory = useWorkspaceRead(world.id, () => api.directory(world.id), active, revision);
-  const files = useWorkspaceRead(world.id, () => api.files(world.id), active, revision);
-  const sections = [
-    { name: 'Wiki 条目', icon: BookOpenText, href: pathFor(world.id, 'wiki', 'index'), total: directory.data?.entries.filter(item => item.kind !== 'world').length },
-    { name: '空间资料', icon: Folder, href: pathFor(world.id, 'space', 'files'), total: files.data?.files.length },
-  ];
-  return <section className="reading-page dashboard-page">
-    <header className="reading-header"><p className="reading-kicker"><Castle />{overview ? '世界总览' : '工作台概览'}</p><h1>{world.name}</h1></header>
-    <ReadStatus {...root} />
-    <div className="overview-grid world-summary-grid">{sections.map(({ name, icon: Icon, href, total }) => <a className="overview-link" href={href} key={href}>
-      <Card size="sm"><CardHeader><CardTitle><Icon />{name}<ArrowUpRight /></CardTitle></CardHeader><CardContent>{total ?? '—'}</CardContent></Card>
-    </a>)}</div>
-    <Card className="workspace-section world-blueprint" size="sm">
-      <CardHeader><CardTitle><FileText />世界蓝图</CardTitle></CardHeader>
-      <CardContent>{root.data ? <p className="reading-description live-notes">{root.data}</p> : !root.loading && !root.error && <p className="panel-empty">还没有蓝图内容。</p>}
-        <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, 'create')}><Pencil />{world.status === 'draft' ? '继续世界草案' : '编辑世界蓝图'}</a></Button>
-      </CardContent>
-    </Card>
-  </section>;
+  const directory = useWorkspaceRead(overview ? '' : world.id, () => api.directory(world.id), active, revision);
+  const files = useWorkspaceRead(overview ? '' : world.id, () => api.files(world.id), active, revision);
+  const history = useWorkspaceRead(overview ? '' : world.id, () => api.history(world.id, world.id), active, revision);
+  const blueprint = <div className="dashboard-actions"><ReadStatus {...root} />
+    <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, 'create')}><Pencil />{world.status === 'draft' ? '继续世界草案' : '编辑世界蓝图'}</a></Button>
+  </div>;
+  if (overview) return <WorkspacePage title={world.name} description={root.data}>
+    <Card size="sm" className="workspace-section"><CardContent className="asset-list">
+      <ResourceRow href={pathFor(world.id, 'wiki', 'index')} title="Wiki" />
+      <ResourceRow href={pathFor(world.id, 'wiki', 'timeline')} title="时间线" description="待接入" />
+      <ResourceRow href={pathFor(world.id, 'space')} title="空间" file />
+    </CardContent></Card>
+    {blueprint}
+  </WorkspacePage>;
+  const entries = directory.data?.entries.filter(entry => entry.kind !== 'world');
+  const latest = [...recent].reverse().filter(tab => tab.world === world.id);
+  const article = latest.filter(tab => tab.area === 'wiki').map(tab => entries?.find(entry => entry.id === tab.item)).find(Boolean) ?? entries?.find(entry => !entry.folder);
+  const file = latest.filter(tab => tab.area === 'space').map(tab => files.data?.files.find(file => file.id === tab.item)).find(Boolean) ?? files.data?.files[0];
+  return <HomeDashboard world={world} notes={root.data}
+    counts={{ entries: entries?.length, files: files.data?.files.length, tasks: taskCount, blueprintEdits: history.data?.history.length }}
+    reading={[
+      ...(article ? [{ href: pathFor(world.id, 'wiki', article.id), title: article.title, description: 'Wiki' }] : []),
+      ...(file ? [{ href: pathFor(world.id, 'space', file.id), title: file.path.split('/').at(-1) ?? file.path, description: '资料', file: true }] : []),
+    ]}
+    readingStatus={<>
+      <ReadStatus {...directory} />
+      <ReadStatus {...files} />
+    </>}
+    readingLoaded={Boolean(directory.data && files.data && !directory.error && !files.error)}
+    task={task && { ...task, href: pathFor(world.id, 'tasks', task.id) }}
+    taskStatus={taskStatus}
+    blueprint={<>{blueprint}{history.error && <ReadStatus {...history} />}</>}
+  />;
 }
 
 type WorldFormProps = {
