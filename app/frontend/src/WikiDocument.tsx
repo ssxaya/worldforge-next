@@ -43,12 +43,12 @@ export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; 
     flush,
   }));
   const changeMode = (next: typeof mode) => { flush(); if (next !== 'read') onEdit(); setMode(next); };
-  if (workbench && !editing) return <section className="rich-text workbench-entry-body" aria-label="条目正文">
+  if (workbench && !editing) return <section className="workbench-entry-body" aria-label="条目正文">
     {refs.length > 1 && <label className="entry-resource">正文资源<select aria-label="选择正文资源" value={active} onChange={event => setSelected(event.target.value)}>
       {refs.map(ref => <option key={bodyKey(ref)} value={bodyKey(ref)}>{ref.fieldName} · v{ref.version}</option>)}
     </select></label>}
     {readError ? <p role={loaded.loading ? 'status' : 'alert'}>{readError}{loaded.error && <Button className="ml-2" size="sm" variant="outline" onClick={loaded.retry}>重新读取正文</Button>}</p>
-      : text.trim() ? <WikiMarkdown text={text} state={state} onOpen={onOpen} /> : <p className="reading-description">还没有正文。</p>}
+      : text.trim() ? <WikiMarkdown text={text} state={state} onOpen={onOpen} unstyled /> : <p className="reading-description">还没有正文。</p>}
   </section>;
   return <section className="wiki-document" aria-label="条目正文">
     {loaded.error && <button type="button" onClick={loaded.retry}>重新读取正文</button>}

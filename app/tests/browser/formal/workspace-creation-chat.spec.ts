@@ -70,12 +70,12 @@ test('formal creation starts with an old manuscript, adopts a structure and ente
     await dock.getByRole('button', { name: '发送给 AI' }).click();
     await page.getByRole('dialog').getByRole('button', { name: '仅生成建议' }).click();
     const card = dock.locator('[data-task-id]');
-    await expect(card.getByRole('heading')).toContainText('等待授权');
+    await expect(card.getByText('等待授权', { exact: true })).toBeVisible();
     const id = await card.getAttribute('data-task-id');
     await expect(tab().getByRole('link', { name: '查看蓝图协作任务' })).toHaveAttribute('href', '#world/' + worldId + '/tasks/' + id);
     expect(recorded).toHaveLength(1);
     await card.getByRole('button', { name: '仅授权本任务列出的操作' }).click();
-    await expect(card.getByRole('heading')).toContainText('已完成');
+    await expect(card.getByText('已完成', { exact: true })).toBeVisible();
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
     await dock.getByRole('button', { name: '收起 AI' }).click();
     const before = await (await request.get('/api/core/snapshot')).json() as WorkspaceView;
@@ -85,10 +85,10 @@ test('formal creation starts with an old manuscript, adopts a structure and ente
     await tab().getByRole('button', { name: '采纳并申请写入' }).click();
     await tab().getByRole('link', { name: '查看采纳任务' }).click();
     const adoption = tab().locator('[data-task-id]').first();
-    await expect(adoption.getByRole('heading')).toContainText('等待授权');
+    await expect(adoption.getByText('等待授权', { exact: true })).toBeVisible();
     const adoptionId = await adoption.getAttribute('data-task-id');
     await adoption.getByRole('button', { name: '仅授权本任务列出的操作' }).click();
-    await expect(adoption.getByRole('heading')).toContainText('已完成');
+    await expect(adoption.getByText('已完成', { exact: true })).toBeVisible();
     await page.getByRole('tab', { name: '创建世界' }).click();
     await expect(tab().getByRole('textbox', { name: '灵感描述' })).toHaveValue('灯塔照亮整个星湾');
     await expect(tab().getByRole('list', { name: '已写入条目' })).toContainText('新月潮塔');

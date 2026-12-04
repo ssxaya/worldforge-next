@@ -1,5 +1,5 @@
-import { forwardRef, useRef, useState } from 'react';
-import { BookOpenText, History } from 'lucide-react';
+import { Fragment, forwardRef, useRef, useState } from 'react';
+import { History } from 'lucide-react';
 import { newObject, relocate, resourceText, titleOf, valuesFor } from '../../../../client/wiki.ts';
 import type { DirectoryEntry, EntryHistoryRecord, HistoricalEntry } from '../../../../contracts/workspace-read.ts';
 import type { ContentObject, WorkspaceCommand } from '../../../../contracts/workspace.ts';
@@ -10,9 +10,8 @@ import { WikiEntry } from '../../WikiEntry.tsx';
 import { WikiPreviewContext, WikiPreviewLoader } from '../../WikiMarkdown.tsx';
 import { emptyState, entryNotes, entryVersion, errorText, saveWorkspace, UncertainWorkspaceSave, useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
-import { ResourceRow, WorkspacePage } from './workspace-pages.tsx';
+import { ChangeHistory, ChangeRecord, ResourceRow, WikiIndex } from './workspace-pages.tsx';
 import { ReadStatus } from './live-world.tsx';
-import { ArticleHeader, RelatedEntries } from './article-view.tsx';
 import { Button } from './ui/button.tsx';
 import { Card, CardContent } from './ui/card.tsx';
 
@@ -51,11 +50,10 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
   }
   const visible = entries.filter(entry => entry.kind !== 'world');
   const names = new Map(visible.map(entry => [entry.id, entry.title]));
-  return <WorkspacePage title="Wiki" className="live-panel">
-    {visible.length ? <Card size="sm" className="workspace-section"><CardContent className="asset-list">
-      {visible.map(entry => <ResourceRow key={entry.id} href={pathFor(worldId, 'wiki', entry.id)} title={entry.title}
-        description={entry.locations.map(id => names.get(id)).filter(Boolean).join('、') || undefined} />)}
-    </CardContent></Card> : <p className="panel-empty">这个世界还没有 Wiki 条目。</p>}
+  return <WikiIndex rows={visible.map(entry => ({
+    href: pathFor(worldId, 'wiki', entry.id), title: entry.title,
+    description: entry.locations.map(id => names.get(id)).filter(Boolean).join('、') || undefined,
+  }))}>
     <div className="dashboard-actions"><Button size="sm" asChild variant="outline"><a href={pathFor(worldId, 'wiki', 'definitions')}>字段定义</a></Button></div>
     <form className="live-box" onSubmit={event => { event.preventDefault(); void create(); }}>
       <label>条目名称<input value={name} required disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} /></label>
@@ -65,7 +63,7 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
       <ReadStatus {...root} />
       {error && <p role="alert">未保存。{error}</p>}
     </form>
-  </WorkspacePage>;
+  </WikiIndex>;
 });
 
 export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolbar: HTMLElement | null; pin(entry: DirectoryEntry): void }>(function LiveEntry({ worldId, id, revision, entries, active, changed, navigate, toolbar, pin }, ref) {
@@ -106,9 +104,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
   }
   const locations = summary?.locations.map(parent => entries.find(entry => entry.id === parent)?.title).filter(Boolean) ?? [];
   const classification = valuesFor(state, detail.object, 'classification').find(value => typeof value === 'string');
-  const relatedLinks = <div className="entry-links">{detail.linked.map(link => <Button asChild variant="outline" size="sm" key={link.id}>
-    <a href={pathFor(link.worldId, 'wiki', link.id)}><BookOpenText />{link.title}</a>
-  </Button>)}</div>;
+  const related = detail.linked.map(link => ({ href: pathFor(link.worldId, 'wiki', link.id), title: link.title }));
   const details = <>
     <details className="entry-directory-details"><summary>目录位置</summary>
       <label>添加到<select value={destination} onChange={event => setDestination(event.target.value)} disabled={busy || Boolean(pending)}>
@@ -123,18 +119,14 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
     </details>
     <Button asChild variant="outline" size="sm"><a href={pathFor(worldId, 'history', id)}><History />查看修改历史</a></Button>
   </>;
-  return <section className="reading-page entry-page wiki-workbench">
-    <ArticleHeader section={locations[0] ?? 'Wiki'} title={summary?.title ?? titleOf(state, detail.object)}
-      kind={summary?.folder ? '文件夹' : classification} location={locations.slice(1).join('、') || undefined} />
-    <ReadStatus {...item} />
-    <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
-      <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
-        <WikiEntry ref={editor} object={detail.object} state={state} execute={execute} onOpen={open} loadVersion={entryVersion} loadVersions={api.versions}
-          workbench={{ toolbar, active, blocked: busy || Boolean(pending), details, relations: detail.linked.length ? relatedLinks : <p className="reading-description">暂无结构化关系。</p>,
-            related: detail.linked.length > 0 && <RelatedEntries>{relatedLinks}</RelatedEntries> }} />
-      </WikiPreviewLoader.Provider>
-    </WikiPreviewContext.Provider>
-  </section>;
+  return <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
+    <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
+      <WikiEntry ref={editor} object={detail.object} state={state} execute={execute} onOpen={open} loadVersion={entryVersion} loadVersions={api.versions}
+        workbench={{ toolbar, active, blocked: busy || Boolean(pending), details, related, readStatus: <ReadStatus {...item} />,
+          article: { section: locations[0] ?? 'Wiki', title: summary?.title ?? titleOf(state, detail.object),
+            kind: summary?.folder ? '文件夹' : classification, location: locations.slice(1).join('、') || undefined } }} />
+    </WikiPreviewLoader.Provider>
+  </WikiPreviewContext.Provider>;
 });
 
 async function entryNotesFromSummary(entries: DirectoryEntry[], worldId: string, id: string) {
@@ -152,23 +144,23 @@ export const LiveDefinitions = forwardRef<DirtyHandle, WikiProps>(function LiveD
 
 export function LiveHistory({ worldId, id, entries, active, revision }: Pick<WikiProps, 'worldId' | 'entries' | 'active' | 'revision'> & { id?: string }) {
   const history = useWorkspaceRead(id ? worldId + ':' + id : '', () => api.history(worldId, id!), active, revision);
-  return <section className="reading-page live-panel"><header className="reading-header"><h1>修改历史</h1></header>
+  return <ChangeHistory>
     {id ? <><ReadStatus {...history} />
-      {history.data?.history.length === 0 && <p>暂无修改记录。</p>}
+      {history.data?.history.length === 0 && <p className="panel-empty">暂无修改记录。</p>}
       {history.data?.history.map(record => <HistoryRow key={record.operationId} record={record} />)}
-    </> : <div className="live-links">{entries.map(entry => <a key={entry.id} href={pathFor(worldId, 'history', entry.id)}>{entry.title}</a>)}</div>}
-  </section>;
+    </> : <Card size="sm" className="workspace-section"><CardContent className="asset-list">
+      {entries.map(entry => <ResourceRow key={entry.id} href={pathFor(worldId, 'history', entry.id)} title={entry.title} />)}
+    </CardContent></Card>}
+  </ChangeHistory>;
 }
 
 function HistoryRow({ record }: { record: EntryHistoryRecord }) {
-  const [open, setOpen] = useState(false);
-  return <details className="live-box" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>版本 {record.revision} · {new Date(record.createdAt).toLocaleString()}</summary>
-    {open && record.changes.map(change => <div key={change.id}>
-      <h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} />
-      <h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} />
-    </div>)}
-  </details>;
+  return <ChangeRecord revision={record.revision} at={record.createdAt}>
+    {record.changes.map(change => <Fragment key={change.id}>
+      <div><h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
+      <div><h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>
+    </Fragment>)}
+  </ChangeRecord>;
 }
 
 function HistoryVersion({ object, snapshot }: { object: ContentObject | null; snapshot: HistoricalEntry | null }) {

@@ -76,8 +76,8 @@ function wikiLinks() {
     walk(tree as Node);
   };
 }
-export function WikiMarkdown({ text, state, onOpen }: { text: string; state: WorkspaceState; onOpen: OpenEntry }) {
-  return <article className="markdown-body wiki-markdown"><ReactMarkdown remarkPlugins={[remarkGfm, wikiLinks]} skipHtml components={{
+export function WikiMarkdown({ text, state, onOpen, unstyled }: { text: string; state: WorkspaceState; onOpen: OpenEntry; unstyled?: boolean }) {
+  const body = <ReactMarkdown remarkPlugins={[remarkGfm, wikiLinks]} skipHtml components={{
     img: ({ alt }) => <span className="image-placeholder">[图片：{alt || '未命名'}]</span>,
     a: ({ href, children }) => {
       if (href?.startsWith('#entry/')) {
@@ -88,5 +88,6 @@ export function WikiMarkdown({ text, state, onOpen }: { text: string; state: Wor
       }
       return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
     },
-  }}>{text}</ReactMarkdown></article>;
+  }}>{text}</ReactMarkdown>;
+  return unstyled ? body : <article className="markdown-body wiki-markdown">{body}</article>;
 }

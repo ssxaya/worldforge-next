@@ -13,7 +13,8 @@ import { Button } from './ui/button.tsx';
 import { Card, CardContent } from './ui/card.tsx';
 import { Input } from './ui/input.tsx';
 import { Textarea } from './ui/textarea.tsx';
-import { HomeDashboard, ResourceRow, WorkspacePage } from './workspace-pages.tsx';
+import { HomeDashboard, WorldOverviewPage } from './workspace-pages.tsx';
+import { DraftPage } from './module-view.tsx';
 
 export function ReadStatus({ error, loading, retry }: { error?: string; loading: boolean; retry(): void }) {
   if (error) return <div className="live-notice" role="alert"><p>读取失败。{error}</p><Button variant="outline" onClick={retry}>重新读取</Button></div>;
@@ -41,21 +42,20 @@ export function WorldOverview({ world, overview, active, revision, recent, taskC
   taskCount?: number; task?: { id: string; title: string; status: string }; taskStatus: ReactNode;
 }) {
   const root = useWorkspaceRead(world.id, async () => entryNotes(await api.entry(world.id, world.id)), active, revision);
-  const directory = useWorkspaceRead(overview ? '' : world.id, () => api.directory(world.id), active, revision);
+  const directory = useWorkspaceRead(world.id, () => api.directory(world.id), active, revision);
   const files = useWorkspaceRead(overview ? '' : world.id, () => api.files(world.id), active, revision);
   const history = useWorkspaceRead(overview ? '' : world.id, () => api.history(world.id, world.id), active, revision);
   const blueprint = <div className="dashboard-actions"><ReadStatus {...root} />
     <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, 'create')}><Pencil />{world.status === 'draft' ? '继续世界草案' : '编辑世界蓝图'}</a></Button>
   </div>;
-  if (overview) return <WorkspacePage title={world.name} description={root.data}>
-    <Card size="sm" className="workspace-section"><CardContent className="asset-list">
-      <ResourceRow href={pathFor(world.id, 'wiki', 'index')} title="Wiki" />
-      <ResourceRow href={pathFor(world.id, 'wiki', 'timeline')} title="时间线" description="待接入" />
-      <ResourceRow href={pathFor(world.id, 'space')} title="空间" file />
-    </CardContent></Card>
-    {blueprint}
-  </WorkspacePage>;
   const entries = directory.data?.entries.filter(entry => entry.kind !== 'world');
+  if (overview) return <WorldOverviewPage world={world} notes={root.data} rows={(entries ?? []).map(entry => ({
+    href: pathFor(world.id, 'wiki', entry.id), title: entry.title,
+    description: entry.locations.map(id => entries?.find(parent => parent.id === id)?.title).filter(Boolean).join('、') || undefined,
+  }))}>
+    <ReadStatus {...directory} />
+    {blueprint}
+  </WorldOverviewPage>;
   const latest = [...recent].reverse().filter(tab => tab.world === world.id);
   const article = latest.filter(tab => tab.area === 'wiki').map(tab => entries?.find(entry => entry.id === tab.item)).find(Boolean) ?? entries?.find(entry => !entry.folder);
   const file = latest.filter(tab => tab.area === 'space').map(tab => files.data?.files.find(file => file.id === tab.item)).find(Boolean) ?? files.data?.files[0];
@@ -198,7 +198,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  return <section className="reading-page live-panel"><header className="reading-header"><h1>{world?.status === 'created' ? '世界蓝图' : '创作草案'}</h1></header>
+  return <DraftPage title={world?.status === 'created' ? '世界蓝图' : '创作草案'}>
     <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void submit('save'); }}>
       <label htmlFor={fieldId + '-name'}>世界名称</label>
       <Input id={fieldId + '-name'} value={name} disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} />
@@ -221,5 +221,5 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     {conflict && <Button variant="outline" disabled={busy} onClick={() => void readLatest()}>读取最新版本，保留我的输入</Button>}
     {notice && <p role="status">{notice}</p>}
     {notice.startsWith('已读取新版本') && <details className="live-box"><summary>查看服务器版本</summary><p>{saved.name}</p><p className="live-notes">{saved.notes}</p></details>}
-  </section>;
+  </DraftPage>;
 });

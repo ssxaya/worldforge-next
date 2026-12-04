@@ -209,8 +209,9 @@ test('editing a Wiki atomically saves title, Markdown and a field, and retry reu
   await expect(tab(page).getByText('巡值组', { exact: true })).toBeVisible();
   await tab(page).getByRole('tab', { name: '关系' }).click();
   await tab(page).getByRole('link', { name: '查看修改历史' }).click();
-  await expect(tab(page).locator('summary')).toHaveCount(2);
-  await tab(page).locator('summary').first().click();
+  const records = tab(page).getByRole('button', { name: '查看变更' });
+  await expect(records).toHaveCount(2);
+  await records.first().click();
   await expect(tab(page).getByText('正文最后一字是亮', { exact: true })).toBeVisible();
 });
 
@@ -274,7 +275,8 @@ test('exact field search keeps saved leading and trailing spaces', async ({ page
   await page.goto(pageFor(world, 'wiki', entry));
   await page.getByRole('button', { name: '搜索', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '搜索世界' });
-  await dialog.getByLabel('按字段精确查找').selectOption(field);
+  await dialog.getByRole('combobox', { name: '按字段精确查找' }).click();
+  await page.getByRole('option', { name: '班次' }).click();
   await dialog.getByRole('textbox', { name: '搜索条目和资料' }).fill(value);
   await dialog.getByRole('button', { name: '搜索', exact: true }).click();
   await expect(dialog.getByRole('button', { name: /保留空格的条目/ })).toBeVisible();
@@ -315,7 +317,8 @@ test('same-named files stay within their worlds, quoted text records its source 
   await expect(tab(page).getByText('副本已保存，原件仍保留。')).toBeVisible();
   await tab(page).getByLabel('文件目标路径').fill('归档/改名.txt');
   await tab(page).getByRole('button', { name: '移动或改名' }).click();
-  await expect(tab(page).getByRole('heading', { name: '归档/改名.txt' })).toBeVisible();
+  await expect(tab(page).getByRole('heading', { name: '改名.txt' })).toBeVisible();
+  await expect(tab(page).locator('.reading-kicker')).toContainText('归档');
   await tab(page).getByLabel('资料内容版本').selectOption('1');
   await expect(tab(page).getByText('乙世界资料', { exact: true })).toBeVisible();
 });
@@ -453,7 +456,7 @@ test('emptying the body mark still leaves the old cross-world body available in 
   const reads: string[] = [];
   page.on('request', request => { if (request.url().includes('/versions/')) reads.push(new URL(request.url()).pathname); });
   await page.goto(pageFor(world, 'history', id));
-  const versions = tab(page).locator('summary');
+  const versions = tab(page).getByRole('button', { name: '查看变更' });
   await expect(versions).toHaveCount(3);
   expect(reads).toEqual([]);
   await versions.first().click();

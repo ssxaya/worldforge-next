@@ -10,9 +10,9 @@ import { useDirtyGuard, type DirtyHandle } from './hooks/useDirtyGuard.ts';
 import type { OpenEntry } from './WikiMarkdown.tsx';
 import { UncertainWorkspaceSave } from './mage-tower/workspace-data.ts';
 import { Button } from './mage-tower/components/ui/button.tsx';
-import { ReadingTabs } from './mage-tower/components/article-view.tsx';
+import { ReadingPage, type Article } from './mage-tower/components/article-view.tsx';
 
-type WorkbenchEntry = { toolbar: HTMLElement | null; active: boolean; blocked: boolean; related: ReactNode; relations: ReactNode; details: ReactNode };
+type WorkbenchEntry = { toolbar: HTMLElement | null; active: boolean; blocked: boolean; article: Article; readStatus: ReactNode; related: { href: string; title: string }[]; details: ReactNode };
 
 export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state: WorkspaceState; execute(c: WorkspaceCommand): Promise<WorkspaceState>; onOpen: OpenEntry; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion>; loadVersions?(worldId: string, id: string): Promise<FileVersions>; workbench?: WorkbenchEntry }>(function WikiEntry({ object, state, execute, onOpen, loadVersion, loadVersions, workbench }, ref) {
   const [base, setBase] = useState(state), [fields, setFields] = useState(() => writableFields(state, object));
@@ -71,20 +71,28 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
     {error && <p role="alert" className="inline-error">未保存：{error} 正文和字段输入均已保留。版本冲突时请先复制本地内容，再重新读取。</p>}
     {(busy || notice) && <p role="status" className="wiki-note">{busy ? '正在保存' : notice}</p>}
   </>;
-  if (workbench && !editing) return <>
-    {workbench.active && (workbench.toolbar ? createPortal(editAction, workbench.toolbar) : editAction)}
-    {status}
-    <ReadingTabs value={readingTab} onChange={setReadingTab} body={article} fields={fieldList} related={workbench.related}
-      relations={<>{workbench.relations}{workbench.details}</>} />
-  </>;
+  if (workbench) {
+    const actions = editing ? editActions : editAction;
+    return <>
+      {workbench.active && (workbench.toolbar ? createPortal(actions, workbench.toolbar) : actions)}
+      <ReadingPage article={workbench.article} status={<>{workbench.readStatus}{status}</>}
+        tab={readingTab} changeTab={setReadingTab} body={article} fields={fieldList}
+        related={workbench.related} relations={workbench.details}
+        editor={editing ? <section className="wiki-entry-editor" aria-label="条目阅读与编辑">
+          <h2 ref={editorHeading} tabIndex={-1} className="entry-editor-heading">编辑条目</h2>
+          <p className="wiki-note">正文和字段共同保存。切换正文显示方式不会丢掉草稿。</p>
+          {base.revision !== state.revision && <p className="wiki-note">资料版本已变化；本地输入保留，保存时会核对冲突。</p>}
+          <div inert={busy || Boolean(pending)}>{article}{fieldList}</div>
+        </section> : undefined} />
+    </>;
+  }
   return <section className="wiki-entry-editor" aria-label="条目阅读与编辑">
-    {workbench ? workbench.active && (workbench.toolbar ? createPortal(editActions, workbench.toolbar) : editActions) : <div className="wiki-toolbar">
+    <div className="wiki-toolbar">
       <button aria-pressed={!editing} onClick={cancel} disabled={busy || Boolean(pending)}>阅读条目</button>
       <button aria-pressed={editing} onClick={begin} disabled={busy}>编辑条目</button>
       {editing && <><button className="button-primary" disabled={busy} onClick={() => void save()}>{saveLabel}</button>
         <button disabled={busy || Boolean(pending)} onClick={cancel}>取消编辑</button></>}
-    </div>}
-    {workbench && <h2 ref={editorHeading} tabIndex={-1} className="entry-editor-heading">编辑条目</h2>}
+    </div>
     {editing && <p className="wiki-note">正文和字段共同保存。切换正文显示方式不会丢掉草稿。</p>}
     {editing && base.revision !== state.revision && <p className="wiki-note">资料版本已变化；本地输入保留，保存时会核对冲突。</p>}
     {status}

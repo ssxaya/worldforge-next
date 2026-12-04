@@ -8,7 +8,7 @@ import { LiveDefinitions, LiveEntry, LiveHistory, LiveWikiIndex } from './live-w
 import { ReadStatus, WorldForm, WorldLanding, WorldOverview } from './live-world.tsx';
 import { BlueprintTaskProgress, CollaborationStatus, LiveCollaborationSettings, LiveTasks, statuses } from './live-collaboration.tsx';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
-import { WorkspacePage } from './workspace-pages.tsx';
+import { ChecksPage, TimelinePage } from './workspace-pages.tsx';
 
 type TabProps = {
   tab: View;
@@ -56,8 +56,7 @@ export const LiveTab = forwardRef<DirtyHandle, TabProps>(function LiveTab({ tab,
   if (area === 'wiki' && item === 'definitions') return <LiveDefinitions ref={ref} {...props} />;
   if (area === 'wiki' && item !== 'timeline') return <LiveEntry ref={ref} {...props} id={item} pin={pin} toolbar={articleActions} />;
   if (area === 'history') return <LiveHistory {...props} id={item === 'changes' ? undefined : item} />;
-  if (area === 'space' && (item === 'files' || item === 'overview')) return <LiveSpace ref={ref} {...props} overview={item === 'overview'} />;
+  if (area === 'space' && (item === 'files' || item === 'overview')) return <LiveSpace ref={ref} {...props} worldName={world.name} overview={item === 'overview'} />;
   if (area === 'space' && item !== 'checks') return <LiveFile ref={ref} {...props} id={item} initialVersion={version} focus={tab.selection} quote={quote} />;
-  const heading = area === 'space' ? '检查' : '时间线';
-  return <WorkspacePage title={heading}><p className="panel-empty">{heading}待接入。</p></WorkspacePage>;
+  return area === 'space' ? <ChecksPage /> : <TimelinePage />;
 });

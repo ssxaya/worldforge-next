@@ -1,5 +1,4 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ListChecks } from 'lucide-react';
 import { command, encodeBytes, encodeText, moveResources, resourceChange, resourceText, textResourceKind } from '../../../../client/wiki.ts';
 import type { Resource, WorkspaceCommand, WorkspaceState } from '../../../../contracts/workspace.ts';
 import { api } from '../../api.ts';
@@ -9,15 +8,15 @@ import { pathFor, type SourceSelection } from '../world.ts';
 import type { Quote } from './assistant-dock.tsx';
 import { ReadStatus } from './live-world.tsx';
 import { Button } from './ui/button.tsx';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card.tsx';
-import { ResourceRow, WorkspacePage } from './workspace-pages.tsx';
+import { SourcesPage } from './workspace-pages.tsx';
+import { FileReadingPage } from './article-view.tsx';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu.tsx';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 type SpaceProps = { worldId: string; active: boolean; revision: number; changed(): void };
 
-export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolean }>(function LiveSpace({ worldId, active, revision, changed, overview }, ref) {
+export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolean; worldName: string }>(function LiveSpace({ worldId, worldName, active, revision, changed, overview }, ref) {
   const files = useWorkspaceRead(worldId, () => api.files(worldId), active, revision);
   const [path, setPath] = useState('资料/笔记.md');
   const [text, setText] = useState('');
@@ -48,23 +47,12 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolea
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
-  return <WorkspacePage title={overview ? '空间总览' : '资料'} className="live-panel" description={overview ? '查阅资料、引用原稿和查看检查。' : undefined}>
+  return <SourcesPage worldId={worldId} worldName={worldName} overview={overview} rows={files.data?.files.map(file => ({
+    href: pathFor(worldId, 'space', file.id), title: file.path.split('/').at(-1) ?? file.path,
+    description: file.path.split('/').slice(0, -1).join('/'), file: true,
+  }))}>
     <ReadStatus {...files} />
-    {files.data && <Card className="workspace-section" size="sm">
-      {overview && <CardHeader className="flex flex-row items-center justify-between"><CardTitle>资料</CardTitle>
-        <Button asChild size="sm" variant="outline"><a href={pathFor(worldId, 'space', 'files')}>浏览目录<ArrowUpRight /></a></Button>
-      </CardHeader>}
-      <CardContent className="asset-list">
-        {files.data.files.length === 0 && <p className="panel-empty">这个空间还没有资料。</p>}
-        {files.data.files.map(file => <ResourceRow key={file.id} href={pathFor(worldId, 'space', file.id)} title={file.path.split('/').at(-1) ?? file.path}
-          description={file.path.split('/').slice(0, -1).join('/')} file />)}
-      </CardContent></Card>}
-    {overview ? <Card className="workspace-section" size="sm">
-      <CardHeader className="flex flex-row items-center justify-between"><CardTitle>检查</CardTitle>
-        <Button asChild variant="outline" size="sm"><a href={pathFor(worldId, 'space', 'checks')}><ListChecks />查看检查</a></Button>
-      </CardHeader>
-      <CardContent className="panel-empty">暂无检查结果。</CardContent>
-    </Card> : <form className="live-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
+    {!overview && <form className="live-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <fieldset disabled={busy || Boolean(pending)}>
         <label>保存路径<input aria-label="资料保存路径" required value={path} onChange={event => setPath(event.target.value)} /></label>
         <label>上传文件<input aria-label="上传资料文件" ref={input} type="file" onChange={event => {
@@ -78,7 +66,7 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolea
       <Button disabled={busy || !files.data || (!file && !text && !pending)}>{pending && !busy ? '核对并重试原保存' : '保存资料'}</Button>
     </form>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">未保存。{error}</p>}
-  </WorkspacePage>;
+  </SourcesPage>;
 });
 
 export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initialVersion?: number; focus?: SourceSelection; quote(value: Quote): void }>(function LiveFile({ worldId, id, active, revision, changed, quote, initialVersion, focus }, ref) {
@@ -157,22 +145,24 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
-  return <section className="reading-page live-panel wiki-workbench">
-    <header className="reading-header"><h1>{file?.path ?? '资料'}</h1></header>
+  const folders = file?.path.split('/');
+  return <FileReadingPage title={folders?.at(-1) ?? '资料'} folder={folders?.slice(0, -1).join('/') || undefined}
+    format={textKind === 'markdown' ? 'Markdown' : undefined}>
     <ReadStatus {...listing} /><ReadStatus {...versions} /><ReadStatus {...bytes} />
     {listing.data && !file && <p role="alert">此世界中没有该文件。</p>}
     {file && <>
+      {parsed !== undefined && (raw || textKind === 'text' ?
+        <ContextMenu><ContextMenuTrigger asChild><pre className="wiki-source-preview" ref={source} onContextMenuCapture={() => setSelection(selectedText())}>{highlight ? <>{parsed.slice(0, highlight.start)}<mark ref={mark}>{parsed.slice(highlight.start, highlight.end)}</mark>{parsed.slice(highlight.end)}</> : parsed}</pre></ContextMenuTrigger>
+          <ContextMenuContent><ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem></ContextMenuContent>
+        </ContextMenu> : <div className="rich-text"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{parsed}</ReactMarkdown></div>)}
+      {parsed === undefined && bytes.data && <p>此格式保留原件，可下载查看。</p>}
+      <div className="live-panel wiki-workbench">
       <label>内容版本<select aria-label="资料内容版本" value={version} onChange={event => setSelected(Number(event.target.value))}>{versions.data?.versions.map(item => <option key={item.version} value={item.version}>版本 {item.version}</option>)}</select></label>
       <div className="live-actions">
         <button disabled={!bytes.data} onClick={download}>下载原件</button>
         {textKind === 'markdown' && parsed !== undefined && <button onClick={() => setRaw(value => !value)}>{raw ? '阅读预览' : '查看和引用原文'}</button>}
         {bytes.data && <button onClick={() => quote({ worldId, resourceId: id, path: file.path, version: bytes.data!.version, text: '' })}>引用整个文件</button>}
       </div>
-      {parsed !== undefined && (raw || textKind === 'text' ?
-        <ContextMenu><ContextMenuTrigger asChild><pre className="wiki-source-preview" ref={source} onContextMenuCapture={() => setSelection(selectedText())}>{highlight ? <>{parsed.slice(0, highlight.start)}<mark ref={mark}>{parsed.slice(highlight.start, highlight.end)}</mark>{parsed.slice(highlight.end)}</> : parsed}</pre></ContextMenuTrigger>
-          <ContextMenuContent><ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem></ContextMenuContent>
-        </ContextMenu> : <article className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{parsed}</ReactMarkdown></article>)}
-      {parsed === undefined && bytes.data && <p>此格式保留原件，可下载查看。</p>}
       <div className="live-box">
         <label>目标文件路径<input aria-label="文件目标路径" value={target ?? file.path} disabled={busy || Boolean(pending)} onChange={event => setTarget(event.target.value)} /></label>
         <button disabled={busy || Boolean(pending) || !target || target === file.path} onClick={() => void apply('move')}>移动或改名</button>
@@ -181,7 +171,8 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
         <button disabled={busy || Boolean(pending) || !replacement} onClick={() => void apply('replace')}>上传新版本</button>
         {pending && !busy && <button onClick={() => void apply(pending.kind)}>核对并重试原保存</button>}
       </div>
+      </div>
     </>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">未保存。{error}</p>}
-  </section>;
+  </FileReadingPage>;
 });

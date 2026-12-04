@@ -13,7 +13,7 @@ import {
 import { Button } from "@/mage-tower/components/ui/button"
 import { TabsList, TabsTrigger } from "@/mage-tower/components/ui/tabs"
 import { viewKey } from "@/mage-tower/hooks/use-workbench-navigation"
-import { viewTitle, type View } from "@/mage-tower/world"
+import type { View } from "@/mage-tower/world"
 
 const areaIcons = {
   home: House,
@@ -41,14 +41,14 @@ export function OpenTabs({
   select,
   close,
   move,
-  labelFor = viewTitle,
+  labelFor,
 }: {
   tabs: View[]
   current: string
   select: (key: string) => void
   close: (key: string) => void
   move: (key: string, before: string | null) => void
-  labelFor?: (view: View) => string
+  labelFor: (view: View) => string
 }) {
   const strip = useRef<HTMLDivElement>(null)
   const active = useRef<HTMLDivElement>(null)

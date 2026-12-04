@@ -10,6 +10,8 @@ import { ModelSettingsPanel } from './live-model-settings.tsx';
 import { pathFor, settingSections, type SettingSection } from '../world.ts';
 import { CreationProposal, ProposedStructure } from './creation-proposal.tsx';
 import { SettingsSelect } from './settings-select.tsx';
+import { SettingsPage } from './module-view.tsx';
+import { TaskQueue, TaskRecord } from './workspace-pages.tsx';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { Label } from './ui/label.tsx';
@@ -59,9 +61,8 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, { section: Sett
     try { return await act(action); } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  const title = settingSections.find(([key]) => key === section)?.[1];
-  return <section className="reading-page form-page settings-page" aria-label={title}>
-    <header className="reading-header"><h1>{title}</h1></header>
+  const title = settingSections.find(([key]) => key === section)?.[1] ?? '设置';
+  return <SettingsPage title={title}>
     {section === 'model' ? <ModelSettingsPanel active={active} ref={modelForm} changed={changed} /> : <CollaborationStatus />}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {view && section === 'collaboration' && <>
@@ -106,7 +107,7 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, { section: Sett
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void save({ type: 'protection.set', target: item.target, enabled: false, expectedVersion: item.version })}>取消保护</Button>
         </li>)}</ul>
       </section>)}
-  </section>;
+  </SettingsPage>;
 });
 
 export function LiveTaskCard({ task, children }: { task: AgentTask; children?: React.ReactNode }) {
@@ -119,9 +120,8 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
     catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  return <article className="collaboration-task live-box" id={task.id} data-task-id={task.id}>
-    <h3>{task.title} · {statuses[task.status]}</h3>
-    <p>{task.step}</p>
+  return <article className="task-record" id={task.id} data-task-id={task.id}>
+    <TaskRecord title={task.title} status={statuses[task.status]} step={task.step}>
     {error && <p role="alert">{error}</p>}{task.error && <p role="alert">{task.error}</p>}
     {children}
     {task.conversation?.reply?.blueprint && <details className="wiki-document" open={task.needed.length > 0}>
@@ -135,6 +135,7 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
       {(['paused', 'interrupted'].includes(task.status) || task.status === 'failed' && task.retryable !== false) && <Button size="sm" disabled={busy} onClick={() => void control('task.resume')}>继续原任务</Button>}
       {!['completed', 'cancelled'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</Button>}
     </div>
+    </TaskRecord>
   </article>;
 }
 
@@ -143,15 +144,14 @@ export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: 
   const { data: directory } = useWorkspaceRead(worldId ?? '', () => api.directory(worldId!));
   const tasks = view?.tasks.filter(task => !worldId || (task.conversation?.worldId ?? task.command?.worldId) === worldId) ?? [];
   const ordered = [...tasks].reverse().sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
-  return <section className="reading-page live-panel" aria-label="任务队列">
-    <header className="reading-header"><h1>任务</h1></header>
+  return <TaskQueue>
     <CollaborationStatus />
-    {view && ordered.length === 0 && <p>还没有任务。</p>}
+    {view && ordered.length === 0 && <p className="panel-empty">暂无任务。</p>}
     {ordered.map(task => <LiveTaskCard key={task.id} task={task}>
       {task.conversation?.reply && <p className="live-notes">{task.conversation.reply.message}</p>}
       {directory && task.command?.changes.filter(change => change.type === 'object.update').map(change => <p key={change.id}>拟修改 {directory.entries.find(entry => entry.id === change.id)?.title ?? change.id}</p>)}
     </LiveTaskCard>)}
-  </section>;
+  </TaskQueue>;
 }
 
 export function BlueprintTaskProgress({ worldId }: { worldId?: string }) {

@@ -123,7 +123,11 @@ export function DirectoryTree({ current, type, title, navigate, expansion, entri
       <SidebarHeader className="tree-header">
         <h2>{title}</h2>
       </SidebarHeader>
-      <SidebarContent className="navigation-scroll tree-scroll" role="navigation" aria-label={title}>
+      <SidebarContent
+        className="navigation-scroll tree-scroll"
+        role="navigation"
+        aria-label={title}
+      >
         {status}
         {type === "settings" ? <SidebarMenu aria-label="设置分类">
           {settingSections.map(([id, name]) => {
