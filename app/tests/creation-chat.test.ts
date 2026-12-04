@@ -81,6 +81,85 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
   } finally { await f.close(); }
 });
 
+test('conversation approval covers ordinary reads in one world, withhold and revoke remain effective', async () => {
+  const f = fixture('ask');
+  try {
+    const { service, repo, model, worldId } = f;
+    const first = f.prepare('suggest');
+    const scope = { id: first.id };
+    service.action(first);
+    const permission = await f.wait(first.id, task => task.status === 'waiting');
+    assert(permission.needed.some(item => item.operation === 'read' && item.sessionEligible && item.label === '我的世界'));
+    assert.throws(() => service.action({ ...scope, type: 'task.allow-operation', expectedVersion: permission.version, operation: 'modify' }), /逐项授权/);
+    service.action({ ...scope, type: 'task.allow-operation', expectedVersion: permission.version, operation: 'read' });
+    await f.wait(first.id, task => task.status === 'completed');
+
+    const id = crypto.randomUUID();
+    repo.execute(command(repo.read(), worldId, [{ type: 'resource.put', id, worldId, path: '资料/下一份.md', mime: 'text/markdown', content: encodeText('下一份已授权的内容') }]));
+    const second = f.prepare('suggest', [{ worldId, resourceId: id, version: 1 }]);
+    service.action(second);
+    await f.wait(second.id, task => task.status === 'completed');
+    assert(model.requests.at(-1)?.messages.find(item => item.role === 'tool')?.content.includes('下一份已授权的内容'));
+
+    service.action({ type: 'protection.set', target: { kind: 'object', id: worldId }, enabled: true, expectedVersion: 0 });
+    const previousPolicy = service.read().sessions.find(session => session.id === first.sessionId)!.policy;
+    const { version, ...settings } = previousPolicy;
+    service.action({ type: 'policy.update', sessionId: first.sessionId, expectedVersion: version,
+      policy: { ...settings, permissions: { ...settings.permissions, modify: 'ask' } } });
+    const write = f.prepare('apply');
+    service.action(write);
+    const protectedWrite = await f.wait(write.id, task => task.status === 'waiting');
+    assert(protectedWrite.needed.some(item => item.protection && !item.sessionEligible));
+    assert(protectedWrite.needed.filter(item => item.operation === 'modify').every(item => !item.sessionEligible));
+    assert.throws(() => service.action({ type: 'task.allow-operation', id: write.id, expectedVersion: protectedWrite.version, operation: 'modify' }), /只能按原任务/);
+    service.action({ type: 'task.reject', id: write.id, expectedVersion: protectedWrite.version });
+    assert.equal(service.task(write.id).status, 'cancelled');
+    assert(!repo.history().some(row => row.taskId === write.id));
+
+    const other = newWorld(repo.read(), '另一个世界', '另一个世界的灵感');
+    repo.execute(other.command);
+    const cross = f.prepare('suggest');
+    cross.request.worldId = other.worldId;
+    service.action(cross);
+    const separateWorld = await f.wait(cross.id, task => task.status === 'waiting');
+    service.action({ type: 'task.reject', id: cross.id, expectedVersion: separateWorld.version });
+    const differentSession = f.prepare('suggest');
+    differentSession.sessionId = crypto.randomUUID();
+    service.action({ type: 'session.create', id: differentSession.sessionId, name: '另一对话' });
+    service.action(differentSession);
+    await f.wait(differentSession.id, task => task.status === 'waiting');
+
+    service.action({ type: 'session.clear-operation-grants', id: first.sessionId, worldId });
+    assert.deepEqual(service.task(second.id).operationGrants, ['read']);
+    const revoked = f.prepare('suggest');
+    service.action(revoked);
+    await f.wait(revoked.id, task => task.status === 'waiting');
+  } finally { await f.close(); }
+});
+
+test('a single long manuscript remains readable; combined oversized inputs fail before calling the model', async () => {
+  const f = fixture();
+  try {
+    const { repo, service, model, worldId } = f;
+    const sources = ['甲', '乙'].map(name => {
+      const id = crypto.randomUUID();
+      return { type: 'resource.put' as const, id, worldId, path: `资料/${name}.md`, mime: 'text/markdown', content: encodeText(name.repeat(43_000)) };
+    });
+    repo.execute(command(repo.read(), worldId, sources));
+    const quotes = sources.map(item => ({ worldId, resourceId: item.id, version: 1 }));
+    const accepted = f.prepare('suggest', quotes.slice(0, 1));
+    service.action(accepted);
+    await f.wait(accepted.id, task => task.status === 'completed');
+    assert.equal(model.requests.length, 2);
+    const full = f.prepare('suggest', quotes);
+    service.action(full);
+    const failed = await f.wait(full.id, task => task.status === 'failed');
+    assert.equal(failed.retryable, false);
+    assert.match(failed.error ?? '', /甲\.md、乙\.md/);
+    assert.equal(model.requests.length, 2);
+  } finally { await f.close(); }
+});
+
 function fixture(readPermission: 'allow' | 'ask' = 'allow') {
   const db = new Database(':memory:');
   const repo = new WorkspaceRepository(db);

@@ -25,7 +25,7 @@ export function ProposedStructure({ structure, applied = false }: { structure: C
   </>;
 }
 
-function ProposalEditor({ task }: { task: AgentTask }) {
+function ProposalEditor({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
   const reply = task.conversation!.reply!;
   const { act } = useLiveCollaboration();
   const [blueprint, setBlueprint] = useState(reply.blueprint ?? '');
@@ -41,7 +41,7 @@ function ProposalEditor({ task }: { task: AgentTask }) {
     if (busy) return;
     pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, blueprint: blueprint.trim() || undefined, structure };
     setBusy(true); setError('');
-    try { await act(pending.current); pending.current = undefined; }
+    try { await act(pending.current); pending.current = undefined; onAdopt?.(); }
     catch (cause) {
       if (cause instanceof ApiClientError && cause.status < 500) pending.current = undefined;
       setError(errorText(cause));
@@ -79,7 +79,7 @@ function ProposalEditor({ task }: { task: AgentTask }) {
   </details>;
 }
 
-export function CreationProposal({ task, editable = false }: { task: AgentTask; editable?: boolean }) {
+export function CreationProposal({ task, editable = false, onAdopt }: { task: AgentTask; editable?: boolean; onAdopt?(): void }) {
   const conversation = task.conversation;
   const { view } = useLiveCollaboration();
   const reply = conversation?.reply;
@@ -89,8 +89,9 @@ export function CreationProposal({ task, editable = false }: { task: AgentTask; 
     {conversation.quotes.length > 0 && <ul aria-label="建议依据">{conversation.quotes.map((quote, i) => <li key={i}>
       <a href={pathFor(quote.worldId, 'space', quote.resourceId, quote.version, quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined)}>引用资料 {i + 1} · v{quote.version}</a>
     </li>)}</ul>}
-    {reply.structure && <ProposedStructure structure={reply.structure} />}
+    {reply.structure && !adopted?.receipt && <ProposedStructure structure={reply.structure} />}
+    {adopted && <p className="wiki-note">{adopted.receipt ? '建议已采纳' : '已申请写入，可在右侧处理授权。'}</p>}
     {adopted && <a href={pathFor(conversation.worldId, 'tasks', adopted.id)}>查看采纳任务</a>}
-    {editable && !adopted && reply.basedOnRevision !== undefined && (reply.blueprint || !!reply.structure?.entries.length) && <ProposalEditor key={task.id} task={task} />}
+    {editable && !adopted && reply.basedOnRevision !== undefined && (reply.blueprint || !!reply.structure?.entries.length) && <ProposalEditor key={task.id} task={task} onAdopt={onAdopt} />}
   </>;
 }

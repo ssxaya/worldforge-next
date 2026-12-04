@@ -1,17 +1,27 @@
 import { z } from 'zod';
+import { operations } from '../../contracts/collaboration.ts';
 import { agentActionSchema, creationAdoptionSchema, creationRequestSchema, creationStructureSchema, policyInput, targetSchema } from '../core/authorization.ts';
 import { commandSchema } from '../core/model.ts';
 export { agentActionSchema };
 const policy = policyInput.extend({ configured: z.boolean(), version: z.number().int().nonnegative() });
-const requirement = z.object({ key: z.string(), operation: z.enum(['read', 'create', 'modify', 'delete', 'save', 'apply']), target: targetSchema.optional(), reason: z.string().optional(), protection: z.string().optional() });
-export const modelReplySchema = z.object({ message: z.string().trim().min(1).max(16_000), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: creationStructureSchema.optional() }).strict();
+const requirement = z.object({ key: z.string(), operation: z.enum(operations), target: targetSchema.optional(), reason: z.string().optional(), protection: z.string().optional(), label: z.string().optional(), sessionEligible: z.boolean().optional() });
+export const modelReplySchema = z.object({
+  message: z.string().trim().min(1).max(16_000),
+  blueprint: z.string().trim().min(1).max(64_000).optional(),
+  structure: creationStructureSchema.optional(),
+  questions: z.array(z.object({
+    title: z.string().trim().min(1).max(300),
+    description: z.string().trim().min(1).max(450).optional(),
+    options: z.array(z.string().trim().min(1).max(160)).max(4),
+  }).strict()).max(6).optional(),
+}).strict();
 export const creationReplySchema = modelReplySchema.extend({ basedOnRevision: z.number().int().nonnegative().optional() });
 const conversation = creationRequestSchema.extend({
   modelIdentity: z.string(), reply: creationReplySchema.optional(),
 });
 export const collaborationSchema = z.object({
   eventId: z.number().int(), defaults: policy,
-  sessions: z.array(z.object({ id: z.string().uuid(), name: z.string(), policy })),
+  sessions: z.array(z.object({ id: z.string().uuid(), name: z.string(), policy, operationGrants: z.record(z.string().uuid(), z.array(z.enum(operations))).optional() })),
   protections: z.array(z.object({ key: z.string(), target: targetSchema, enabled: z.boolean(), version: z.number().int() })),
-  tasks: z.array(z.object({ id: z.string().uuid(), sessionId: z.string().uuid(), title: z.string(), intent: z.enum(['read', 'change']), reads: z.array(targetSchema), command: commandSchema.optional(), status: z.enum(['queued', 'running', 'waiting', 'blocked', 'paused', 'interrupted', 'conflict', 'failed', 'completed', 'cancelled']), step: z.string(), version: z.number().int(), policy: policy.optional(), grants: z.array(z.string()), needed: z.array(requirement), createdAt: z.string(), updatedAt: z.string(), receipt: z.object({ operationId: z.string().uuid(), revision: z.number().int() }).optional(), result: z.array(z.object({ target: targetSchema, value: z.unknown() })).optional(), error: z.string().optional(), retryable: z.boolean().optional().describe('失败是否允许继续原任务；false需重新准备，旧失败省略时可继续后重新核验。'), conversation: conversation.optional(), adoption: creationAdoptionSchema.optional() })),
+  tasks: z.array(z.object({ id: z.string().uuid(), sessionId: z.string().uuid(), title: z.string(), intent: z.enum(['read', 'change']), reads: z.array(targetSchema), command: commandSchema.optional(), status: z.enum(['queued', 'running', 'waiting', 'blocked', 'paused', 'interrupted', 'conflict', 'failed', 'completed', 'cancelled']), step: z.string(), version: z.number().int(), policy: policy.optional(), grants: z.array(z.string()), operationGrants: z.array(z.enum(operations)).optional(), needed: z.array(requirement), createdAt: z.string(), updatedAt: z.string(), receipt: z.object({ operationId: z.string().uuid(), revision: z.number().int() }).optional(), result: z.array(z.object({ target: targetSchema, value: z.unknown() })).optional(), error: z.string().optional(), retryable: z.boolean().optional().describe('失败是否允许继续原任务；false需重新准备，旧失败省略时可继续后重新核验。'), conversation: conversation.optional(), adoption: creationAdoptionSchema.optional() })),
 });

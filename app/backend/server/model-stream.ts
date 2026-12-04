@@ -55,6 +55,7 @@ export async function* modelFrames<T>(url: URL, headers: Record<string, string>,
     }
   } catch (error) {
     if (error instanceof AppError) throw error;
+    if (!signal?.aborted && timeout.aborted) throw new AppError('MODEL_TIMEOUT', '模型回复超时。材料已保留，可以继续原任务。', 502);
     throw new AppError(signal?.aborted ? 'MODEL_ABORTED' : 'MODEL_NETWORK', signal?.aborted ? '模型请求已停止。' : '模型消息流已中断。', 502);
   } finally {
     await reader.cancel().catch(() => {});

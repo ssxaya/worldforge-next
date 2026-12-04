@@ -10,7 +10,7 @@ import {
 } from "lucide-react"
 import { AssistantDock, type Quote } from "@/components/assistant-dock"
 import { LiveAssistantDock } from "@/components/live-assistant-dock"
-import { BlueprintTaskProgress, LiveCollaborationSettings, LiveTasks, statuses } from "@/components/live-collaboration"
+import { LiveCollaborationSettings, LiveTasks, statuses } from "@/components/live-collaboration"
 import { SettingsDirectory } from "@/components/settings-directory"
 import { CollaborationContext, useCollaboration } from "@/hooks/use-collaboration"
 import { useCreationChat } from "@/hooks/use-creation-chat"
@@ -521,12 +521,27 @@ export default function App() {
                     </Page> : <ReadStatus {...worldList} /> :
                       <WorldForm world={draft} list={list} active={active} revision={revision} refresh={setConfirmed}
                         navigate={navigate} section={tab.item} archived={Boolean(archived)}
-                        begin={archived ? undefined : quote => {
-                          if (quote) quoteResource(quote)
-                          else setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+                        selectedQuotes={draft ? chat.draft(draft.id).quotes : undefined}
+                        openAssistant={() => setAssistantMode(value => value === "closed" ? "docked" : value)}
+                        ready={Boolean(collaboration.view) && !chat.draft(draft?.id ?? "").busy && !chat.draft(draft?.id ?? "").pending &&
+                          !collaboration.view?.tasks.some(task => draft && task.conversation?.worldId === draft.id &&
+                            ["queued", "running", "waiting", "blocked"].includes(task.status))}
+                        structure={draft && <div className="draft-directory">
+                          <Button asChild size="sm" variant="outline"><a href={pathFor(draft.id, "wiki", "index")}>编辑条目与关系</a></Button>
+                          <Button asChild size="sm" variant="ghost"><a href={pathFor(draft.id, "wiki", "definitions")}>管理字段</a></Button>
+                          {tab.world === current.world && entries.some(entry => entry.id !== draft.id) && <ul>
+                            {entries.filter(entry => entry.id !== draft.id).map(entry => <li key={entry.id}><a href={pathFor(draft.id, "wiki", entry.id)}>{entry.title}</a></li>)}
+                          </ul>}
+                        </div>}
+                        begin={archived ? undefined : (id, name, quotes, modelRevision, mode) => {
+                          const session = chat.draft(id).sessionId || collaboration.view?.tasks.findLast(task => task.conversation?.worldId === id)?.sessionId || ""
+                          setAssistantMode(value => value === "closed" ? "docked" : value)
+                          void chat.send(id, name, session, modelRevision, collaboration.act, mode, {
+                            message: "请依据当前草案的灵感、设定和本轮材料开始构思。简要说明发现，整理可编辑的候选结构，并提出仍需我决定的问题。",
+                            quotes,
+                          })
                         }}
                         ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />}
-                    {!archived && <BlueprintTaskProgress worldId={draft?.id} />}
                   </TabsContent>
                 }
                 if (!demo && isLiveWorldTab(tab)) return <LiveWorldTab key={key} view={tab}
@@ -647,8 +662,13 @@ export default function App() {
             toggleFloating={() => setAssistantMode(assistantMode === "floating" ? "docked" : "floating")}
             close={closeAssistant} draft={chat.draft(current.world)}
             edit={change => chat.edit(current.world, change)}
-            send={(session, modelRevision, mode) => {
-              if (currentSummary) void chat.send(currentSummary.id, currentSummary.name, session, modelRevision, collaboration.act, mode)
+            send={(session, modelRevision, mode, turn) => {
+              if (!currentSummary) return
+              if (area === "create" && editors.current.get(activeTab)?.dirty()) {
+                chat.edit(currentSummary.id, { error: "中央草案有未保存的修改。请先保存，再继续这轮构思。" })
+                return
+              }
+              void chat.send(currentSummary.id, currentSummary.name, session, modelRevision, collaboration.act, mode, turn)
             }}
             removeQuote={quote => chat.removeQuote(current.world, quote)}
             openFile={quote => navigate(pathFor(quote.worldId, "space", quote.resourceId, quote.version,

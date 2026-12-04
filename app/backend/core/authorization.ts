@@ -31,10 +31,13 @@ export const creationRequestSchema = z.object({
 export const agentActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('policy.update'), sessionId: z.string().uuid().optional(), expectedVersion: z.number().int().nonnegative(), policy: policyInput }).strict(),
   z.object({ type: z.literal('session.create'), id: z.string().uuid(), name: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ type: z.literal('session.clear-operation-grants'), id: z.string().uuid(), worldId: z.string().uuid() }).strict(),
   z.object({ type: z.literal('protection.set'), target: targetSchema, enabled: z.boolean(), expectedVersion: z.number().int().nonnegative() }).strict(),
   z.object({ type: z.literal('task.enqueue'), id: z.string().uuid(), sessionId: z.string().uuid(), title: z.string().trim().min(1).max(200), intent: z.enum(['read', 'change']), reads: z.array(targetSchema).max(1000), command: commandSchema.optional() }).strict(),
   z.object({ type: z.literal('task.compose'), id: z.string().uuid(), sessionId: z.string().uuid(), request: creationRequestSchema }).strict(),
   creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),
+  z.object({ type: z.literal('task.allow-operation'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative(), operation: z.enum(operations) }).strict(),
+  z.object({ type: z.literal('task.reject'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict(),
   control('task.approve'), control('task.pause'), control('task.resume'), control('task.cancel'),
 ]);
 export function initialPolicy(): Policy { return { configured: false, initiative: 'respond', contribution: 'organize', permissions: Object.fromEntries(operations.map(o => [o, 'ask'])) as Policy['permissions'], version: 0 }; }
@@ -67,11 +70,15 @@ function matches(p: Target, target: Target) {
   if (p.kind === 'field') return p.id === target.id && ['definition', 'field'].includes(target.kind) && (!p.objectId || p.objectId === target.objectId);
   return target.kind === 'resource' && p.id === target.id;
 }
-export function missingPermissions(task: AgentTask, all: Requirement[], protections: Protection[]): Requirement[] {
+export function hasActiveProtection(item: Requirement, protections: Protection[]): boolean {
+  const target = item.target;
+  return item.operation !== 'read' && Boolean(target && protections.some(protection => protection.enabled && matches(protection.target, target)));
+}
+export function missingPermissions(task: AgentTask, all: Requirement[], protections: Protection[], sessionAllows: (item: Requirement) => boolean = () => false): Requirement[] {
   const result: Requirement[] = [];
   for (const r of all) {
     const decision = task.policy?.configured ? task.policy.permissions[r.operation] : 'ask';
-    if (decision !== 'allow' && !task.grants.includes(r.key)) result.push({ ...r, reason: decision === 'deny' ? '原任务权限禁止此操作，需用户明确给予本任务额外授权。' : '此操作需要用户授权。' });
+    if (decision !== 'allow' && !(decision === 'ask' && sessionAllows(r)) && !task.grants.includes(r.key)) result.push({ ...r, reason: decision === 'deny' ? '原任务权限禁止此操作，需用户明确给予本任务额外授权。' : '此操作需要用户授权。' });
     if (r.operation !== 'read' && r.target) for (const p of protections.filter(p => p.enabled && matches(p.target, r.target!))) {
       const key = `${r.key}:protection:${p.key}:${p.version}`;
       if (!task.grants.includes(key)) result.push({ ...r, key, protection: p.key, reason: '内容受保护，需要本任务的明确授权。' });

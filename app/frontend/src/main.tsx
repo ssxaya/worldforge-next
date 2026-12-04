@@ -6,6 +6,7 @@ import "./styles/workbench.css"
 import "./styles/reading.css"
 import "./styles/navigation.css"
 import "./styles/assistant.css"
+import "./styles/ideation.css"
 import App from "./App.tsx"
 
 createRoot(document.getElementById("root")!).render(

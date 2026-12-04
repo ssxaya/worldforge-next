@@ -7,6 +7,7 @@ import { ReadStatus } from './live-workspace.tsx';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { Label } from './ui/label.tsx';
+import { rememberConfiguredModel } from '../model-history.ts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx';
 
 export const ModelSettingsPanel = forwardRef<DirtyHandle, { active: boolean; changed(): void }>(function ModelSettingsPanel({ active, changed }, ref) {
@@ -36,7 +37,9 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): vo
   return <form onSubmit={async event => {
     event.preventDefault(); setBusy(true); setNotice(''); setError('');
     try {
-      await api.saveModelSettings({ provider, ...(provider === 'custom' ? { baseUrl } : {}), model, ...(keyless ? { noApiKey: true } : apiKey.trim() ? { apiKey } : {}), expectedRevision: settings.revision });
+      const updated = await api.saveModelSettings({ provider, ...(provider === 'custom' ? { baseUrl } : {}), model, ...(keyless ? { noApiKey: true } : apiKey.trim() ? { apiKey } : {}), expectedRevision: settings.revision });
+      if (settings.configured) rememberConfiguredModel(settings);
+      rememberConfiguredModel(updated);
       setApiKey(''); saved();
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
@@ -74,9 +77,10 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): vo
     {!keyless && <div className="preference-row">
       <Label htmlFor={formId + '-key'}>模型密钥</Label>
       <Input className="settings-control" id={formId + '-key'} type="password" required={!canReuseKey} autoComplete="new-password" maxLength={4000}
-        placeholder={canReuseKey ? '留空沿用该服务地址的密钥' : undefined} value={apiKey} disabled={busy}
+        placeholder={canReuseKey ? '••••••••  已保存' : undefined} value={apiKey} disabled={busy}
         onChange={event => setApiKey(event.target.value)} />
     </div>}
+    {canReuseKey && !keyless && <p className="settings-help" role="status">密钥已保存。输入新的密钥可替换。</p>}
     <div className="settings-actions">
       <Button size="sm" type="submit" disabled={busy || !dirty}>保存连接设置</Button>
       <Button size="sm" variant="outline" type="button" disabled={busy || dirty || !settings.configured} onClick={async () => {

@@ -70,7 +70,7 @@ test('narrow formal navigation can create a blank world and reconcile a lost dra
   const drawer = page.getByRole('dialog', { name: '工作台导航' });
   await drawer.getByRole('button', { name: /选择世界 ·/ }).click();
   await page.getByRole('menuitem', { name: '创建世界', exact: true }).click();
-  await expect(tab(page).getByRole('heading', { name: '创作草案' })).toBeVisible();
+  await expect(tab(page).getByRole('heading', { name: '世界草案' })).toBeVisible();
   const before = await state(request);
   const requests: string[] = [];
   await page.route('**/api/core/commands', async route => {

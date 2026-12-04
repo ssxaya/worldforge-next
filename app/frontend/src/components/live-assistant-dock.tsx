@@ -10,6 +10,7 @@ import {
   ArrowUp,
   FileText,
   Paperclip,
+  Square,
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -17,13 +18,15 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from '../api.ts';
-import { useWorkspaceRead } from '../workspace-data.ts';
-import type { CreationDraft, Quote } from '../hooks/use-creation-chat.ts';
+import { errorText, useWorkspaceRead } from '../workspace-data.ts';
+import type { ComposeTurn, CreationDraft, Quote } from '../hooks/use-creation-chat.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
-import { CollaborationStatus, LiveTaskCard } from './live-collaboration.tsx';
+import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
-import { modelProviders } from '../../../contracts/creation-chat.ts';
 import type { Resource } from '../../../contracts/workspace.ts';
+import { ModelQuickSettings } from "./model-quick-settings"
+import { QuestionCard } from "./question-card"
+import { TaskPermission } from "./task-permission"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select"
 export type { Quote };
@@ -51,7 +54,7 @@ export function LiveAssistantDock({
   worldId: string
   draft: CreationDraft
   edit: (change: Partial<CreationDraft>) => void
-  send: (sessionId: string, modelRevision: number, mode?: CreationDraft['mode']) => void
+  send: (sessionId: string, modelRevision: number, mode?: CreationDraft['mode'], turn?: ComposeTurn) => void
   revision: number
   navigate: (route: string) => void
   removeQuote: (quote: Quote) => void
@@ -59,7 +62,7 @@ export function LiveAssistantDock({
   files: Resource[]
   quoteFile: (quote: Quote) => void
 }) {
-  const { view } = useLiveCollaboration();
+  const { view, act } = useLiveCollaboration();
   const model = useWorkspaceRead('model-settings', api.modelSettings, true, revision);
   const sessions = view?.sessions ?? [];
   const knownSessions = new Set(view?.tasks.filter(task => task.conversation?.worldId === worldId).map(task => task.sessionId));
@@ -67,8 +70,26 @@ export function LiveAssistantDock({
   const worldSessions = sessions.filter(session => knownSessions.has(session.id) || !occupied.has(session.id));
   const sessionId = draft.pending?.task.sessionId ?? (draft.sessionId || sessions.findLast(session => knownSessions.has(session.id))?.id || '');
   const tasks = view?.tasks.filter(task => task.conversation?.worldId === worldId && task.sessionId === sessionId) ?? [];
+  const active = tasks.find(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status))
+  const latest = active ?? tasks.at(-1)
+  const running = active?.status === "queued" || active?.status === "running"
+  const replyTask = tasks.findLast(task => !task.adoption && task.conversation?.reply)
+  const reply = replyTask?.conversation?.reply
+  const questions = reply?.questions ?? reply?.structure?.openQuestions?.map(title => ({ title, options: [] })) ?? []
+  const pendingChoices = latest && ["waiting", "blocked"].includes(latest.status)
+  const canResume = latest && (["interrupted", "paused"].includes(latest.status) || latest.status === "failed" && latest.retryable !== false)
   const quotes = draft.quotes;
+  const attachable = files.filter(file => /\.(txt|md|markdown)$/i.test(file.path));
   const locked = draft.busy || Boolean(draft.pending);
+  const [controlBusy, setControlBusy] = useState(false)
+  const [controlError, setControlError] = useState("")
+  async function control(type: "task.pause" | "task.resume" | "task.cancel") {
+    if (!latest || controlBusy) return
+    setControlBusy(true); setControlError("")
+    try { await act({ type, id: latest.id, expectedVersion: latest.version }) }
+    catch (cause) { setControlError(errorText(cause)) }
+    finally { setControlBusy(false) }
+  }
   const [firstSend, setFirstSend] = useState<{ world: string; session: string; revision: number }>();
   useEffect(() => { setFirstSend(undefined); }, [worldId]);
   const confirmation = firstSend?.world === worldId && firstSend.session === sessionId ? firstSend : undefined;
@@ -85,11 +106,30 @@ export function LiveAssistantDock({
           {!worldId && <p>打开已保存的世界或草案后，可以开始共创。</p>}
           {worldId && <>
             {tasks.length > 0 && <Suspense fallback={<p role="status">正在打开对话…</p>}><ChatTranscript tasks={tasks} /></Suspense>}
-            {tasks.map(task => <LiveTaskCard key={task.id} task={task}><button type="button" onClick={() => navigate(pathFor(worldId, 'tasks', task.id))}>在任务页查看</button></LiveTaskCard>)}
+            {draft.busy && <p role="status">正在启动构思…</p>}
+            {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
+              <p role="status">{running ? "正在分析" : statuses[latest.status]} · {latest.step}</p>
+              {latest.error && <p role="alert">{latest.error}</p>}
+              {canResume && <Button size="sm" variant="outline" disabled={controlBusy} onClick={() => void control("task.resume")}>继续原任务</Button>}
+              {latest.status === "paused" && <Button size="sm" variant="ghost" disabled={controlBusy} onClick={() => void control("task.cancel")}>结束本轮</Button>}
+            </div>}
           </>}
         </div>
       </ScrollArea>
       <footer className="assistant-footer">
+        {pendingChoices ? <TaskPermission key={latest.id} task={latest} inChat /> :
+          replyTask && questions.length > 0 && <QuestionCard key={replyTask.id} questions={questions}
+            saved={draft.answers[replyTask.id]} disabled={locked || Boolean(active) || !model.data?.configured}
+            change={answer => edit({ answers: { ...draft.answers, [replyTask.id]: answer } })}
+            send={message => {
+              const saved = draft.answers[replyTask.id];
+              if (!saved || !model.data?.configured) return;
+              const previousQuotes = replyTask.conversation!.quotes.filter(item => !draft.quotes.some(quote => quote.resourceId === item.resourceId)).map(item => ({
+                ...item, path: files.find(file => file.id === item.resourceId)?.path ?? "引用资料", text: "",
+              }));
+              send(sessionId, model.data.revision, draft.mode, { message, quotes: [...draft.quotes, ...previousQuotes],
+                question: { id: replyTask.id, answers: saved } });
+            }} />}
         <div className="composer">
           {quotes.length > 0 && (
             <ul aria-label="已引用的资料" className="quote-list">
@@ -125,9 +165,11 @@ export function LiveAssistantDock({
           />
           <div className="composer-actions">
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="引用文件" disabled={locked || !files.length}><Paperclip /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end" side="top" sideOffset={8}>
-                {files.map(file => <DropdownMenuItem key={file.id} onSelect={() => quoteFile({
+              <DropdownMenuTrigger asChild><Button className="assistant-attach" variant="ghost" size="icon-sm" aria-label="引用文件" disabled={locked} title={locked ? "正在发送，暂时无法添加引用" : "添加本轮材料"}><Paperclip /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="start" side="top" sideOffset={8}>
+                {!worldId && <DropdownMenuItem disabled>请先打开一个世界</DropdownMenuItem>}
+                {worldId && !attachable.length && <DropdownMenuItem onSelect={() => navigate(pathFor(worldId, "space", "files"))}>前往空间添加可引用资料</DropdownMenuItem>}
+                {attachable.map(file => <DropdownMenuItem key={file.id} onSelect={() => quoteFile({
                   worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: "",
                 })}><FileText />{file.path}</DropdownMenuItem>)}
               </DropdownMenuContent>
@@ -139,28 +181,23 @@ export function LiveAssistantDock({
                 {worldSessions.map(session => <SelectItem key={session.id} value={session.id}>{session.name}</SelectItem>)}
               </SelectContent>
             </Select>}
-            <Select value={draft.mode} disabled={locked} onValueChange={value => edit({ mode: value as CreationDraft['mode'] })}>
-              <SelectTrigger aria-label="蓝图应用方式" size="sm" className="assistant-select"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="suggest">仅建议</SelectItem><SelectItem value="apply">按授权应用</SelectItem></SelectContent>
-            </Select>
-            <Button
+            <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId} mode={draft.mode}
+              setMode={mode => edit({ mode })} changed={model.retry} locked={locked || Boolean(active)}
+              openSettings={() => navigate(pathFor(worldId, 'settings', 'model'))} />
+            {running ? <Button className="send-message" size="icon-sm" aria-label="停止执行" title="暂停本轮，可继续原任务"
+              disabled={controlBusy} onClick={() => void control("task.pause")}><Square /></Button> : <Button
               size="icon-sm"
               className="send-message"
-              disabled={draft.busy || !worldId || !draft.message.trim() || !view || !draft.pending && !model.data?.configured}
+              disabled={draft.busy || !worldId || !draft.pending && (!draft.message.trim() || !model.data?.configured) || !view || Boolean(active)}
               aria-label={draft.pending ? '重试原发送' : '发送给 AI'}
               onClick={() => draft.pending || knownSessions.has(sessionId) ? send(sessionId, model.data?.revision ?? 0) :
                 setFirstSend({ world: worldId, session: sessionId, revision: model.data?.revision ?? 0 })}
             >
               <ArrowUp />
-            </Button>
+            </Button>}
           </div>
         </div>
-        <div className="model-state">
-          <span />
-          {model.data?.configured ? <>{modelProviders[model.data.provider].label} · {model.data.model} · {model.data.baseUrl}</> : '模型未配置'}
-          <Button variant="ghost" size="xs" type="button" onClick={() => navigate(pathFor(worldId, 'settings', 'model'))}>模型连接</Button>
-        </div>
-        {worldId && model.data?.configured && <p className="wiki-note">发送后，获准读取的蓝图、部分 Wiki 结构、本次引用和近期对话会交给所配置的模型。</p>}
+        {controlError && <p role="alert">{controlError}</p>}
         {model.error && <p role="alert">{model.error} <button type="button" onClick={model.retry}>重新读取</button></p>}
         {draft.error && <p role="alert">{draft.error}{draft.pending && '。可重试同一次发送。'}</p>}
       </footer>

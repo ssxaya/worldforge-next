@@ -131,6 +131,7 @@ export function WorkspaceNavigation({
   worldSwitch,
   favorites = [],
 }: NavProps) {
+  const draftLabel = live ? "世界草案" : "创作草案"
   const href = (area: View["area"], item?: string) =>
     pathFor(world.id, area, item)
   const selected = (path: string) => path === href(current.area, current.item)
@@ -315,9 +316,9 @@ export function WorkspaceNavigation({
         </SidebarGroup>}
         {current.area === "create" && (
           <SidebarGroup>
-            <SidebarGroupLabel>创作草案</SidebarGroupLabel>
+            <SidebarGroupLabel>{draftLabel}</SidebarGroupLabel>
             <SidebarMenu>
-              {row("创作草案", SquarePen, href("create"))}
+              {row(draftLabel, SquarePen, href("create"))}
               {row("资料", Folder, href("create", "notes"))}
               {row("蓝图", FileText, href("create", "outline"))}
             </SidebarMenu>

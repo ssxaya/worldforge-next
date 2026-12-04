@@ -1,0 +1,45 @@
+import { useState } from "react"
+import type { AgentAction, AgentTask } from "../../../contracts/collaboration"
+import { useLiveCollaboration } from "../hooks/use-collaboration"
+import { errorText } from "../workspace-data"
+import { Button } from "./ui/button"
+import { Card, CardContent, CardHeader } from "./ui/card"
+
+export const operationLabels = { read: "读取", create: "创建", modify: "修改", delete: "删除", save: "保存", apply: "应用成果" }
+const targetNames = { object: "条目", field: "字段", resource: "资料", definition: "字段定义" }
+const purpose = { read: "用来核对当前设定与材料", create: "把建议加入世界", modify: "更新已有设定", delete: "移除拟删除的内容", save: "将本次修改保存到世界", apply: "让已核对的修改生效" }
+
+export function TaskPermission({ task, inChat = false }: { task: AgentTask; inChat?: boolean }) {
+  const { act } = useLiveCollaboration()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  if (!["waiting", "blocked"].includes(task.status) || !task.needed.length) return null
+  const allowed = task.needed.find(item => item.sessionEligible)?.operation
+  const control = async (action: AgentAction) => {
+    setBusy(true)
+    setError("")
+    try { await act(action) }
+    catch (cause) { setError(errorText(cause)) }
+    finally { setBusy(false) }
+  }
+  const base = { id: task.id, expectedVersion: task.version }
+  return <Card size="sm" className="permission-card" data-task-id={inChat ? task.id : undefined}>
+    <CardHeader><h3>{inChat ? "等待授权" : "请求操作"}</h3></CardHeader>
+    <CardContent className="permission-content">
+      <ul>{task.needed.map(({ key, operation, target, label, protection }) => {
+        const source = task.conversation?.quotes.find(quote => quote.resourceId === target?.id)
+        const name = label === undefined ? target && targetNames[target.kind] : target?.kind === "resource" ? label.split("/").at(-1) : label
+        return <li key={key}>
+          <strong>{operationLabels[operation]}{name && `「${name}」`}{source && ` 第 ${source.version} 版`}</strong>
+          <span>{protection ? "该内容受保护，需单独确认。" : task.policy?.permissions[operation] === "deny" ? `${purpose[operation]}。当前设置禁止，需为本任务单独确认。` : purpose[operation]}</span>
+        </li>
+      })}</ul>
+      {error && <p role="alert">{error}</p>}
+      <div className="permission-actions">
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void control({ ...base, type: "task.reject" })}>不授权</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void control({ ...base, type: "task.approve" })}>仅本次</Button>
+        {allowed && <Button size="sm" disabled={busy} onClick={() => void control({ ...base, type: "task.allow-operation", operation: allowed })}>本对话允许{operationLabels[allowed]}</Button>}
+      </div>
+    </CardContent>
+  </Card>
+}

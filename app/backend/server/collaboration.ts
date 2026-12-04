@@ -5,13 +5,14 @@ import { ZodError } from 'zod';
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
 import { canonical } from '../core/model.ts';
-import { agentActionSchema, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
+import { agentActionSchema, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
 import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Session, Target } from '../../contracts/collaboration.ts';
 import { WorkspaceRepository } from './workspace.ts';
 import { CreationModel } from './creation-model.ts';
 import { askCreationModel, creationContext, creationTargets } from './creation-work.ts';
 import { creationCommand } from './creation-structure.ts';
 import type { ModelRequest } from '../../contracts/demo.ts';
+import { titleOf } from '../../client/wiki.ts';
 
 const GraphState = Annotation.Root({ id: Annotation<string>() });
 const terminal = new Set(['completed', 'cancelled', 'conflict', 'failed']);
@@ -91,6 +92,14 @@ export class Collaboration {
           if (existing) { if (existing.name !== action.name) fail('OPERATION_CONFLICT', '会话编号已用于其他会话。'); return; }
           this.save('agent_sessions', action.id, { id: action.id, name: action.name, policy: { ...this.read().defaults, version: 0 } }); break;
         }
+        case 'session.clear-operation-grants': {
+          const session = this.session(action.id);
+          if (!session.operationGrants?.[action.worldId]) return;
+          const operationGrants = { ...session.operationGrants };
+          delete operationGrants[action.worldId];
+          this.save('agent_sessions', session.id, { ...session, operationGrants });
+          break;
+        }
         case 'protection.set': {
           const key = targetKey(action.target), previous = this.read().protections.find(p => p.key === key);
           if ((previous?.version ?? 0) !== action.expectedVersion) fail('VERSION_CONFLICT', '内容保护已有更新，请重新读取。');
@@ -157,6 +166,27 @@ export class Collaboration {
           const task = this.task(action.id);
           if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '任务状态已改变，请重新读取。');
           if (['completed', 'cancelled'].includes(task.status)) return;
+          if (action.type === 'task.reject') {
+            if (!['waiting', 'blocked'].includes(task.status)) fail('TASK_STATE', '当前任务没有等待授权。');
+            this.putTask(task.id, { status: 'cancelled', needed: [], step: '你没有授权。这项任务已结束，可以继续讨论。' });
+            break;
+          }
+          if (action.type === 'task.allow-operation') {
+            const worldId = task.conversation?.worldId;
+            const cited = task.needed.filter(item => item.operation === action.operation);
+            const protections = this.read().protections;
+            if (!worldId || !['waiting', 'blocked'].includes(task.status) || task.policy?.permissions[action.operation] === 'deny' ||
+                !cited.some(item => item.sessionEligible) || cited.some(item => hasActiveProtection(item, protections))) {
+              fail('TASK_STATE', '这项操作只能按原任务逐项授权。');
+            }
+            const session = this.session(task.sessionId);
+            const existing = session.operationGrants?.[worldId] ?? [];
+            const operationGrants = { ...session.operationGrants, [worldId]: [...new Set([...existing, action.operation])] };
+            this.save('agent_sessions', session.id, { ...session, operationGrants });
+            this.putTask(task.id, { operationGrants: [...new Set([...(task.operationGrants ?? []), action.operation])],
+              needed: [], status: 'queued', step: '已记住本世界对话中的同类授权' });
+            break;
+          }
           if (action.type === 'task.cancel') { this.putTask(task.id, { status: 'cancelled', step: '任务已取消，已有成果未回滚' }); this.modelCalls.get(task.id)?.abort(); break; }
           if (action.type === 'task.pause') {
             if (!['running', 'queued', 'waiting', 'blocked', 'paused', 'interrupted'].includes(task.status)) fail('TASK_STATE', '失败或冲突任务不能通过暂停改变恢复条件。');
@@ -181,8 +211,30 @@ export class Collaboration {
     const check = () => {
       const task = this.task(id), before = this.workspace.read(false);
       const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id }) : undefined;
-      const all = requirements(task, prepared && 'state' in prepared ? prepared.changes : [], before, prepared && 'state' in prepared ? prepared.state : before);
-      const needed = missingPermissions(task, all, this.read().protections);
+      const after = prepared && 'state' in prepared ? prepared.state : before;
+      const all = requirements(task, prepared && 'state' in prepared ? prepared.changes : [], before, after);
+      const worldId = task.conversation?.worldId;
+      const inConversationWorld = (target?: Target) => {
+        if (!worldId) return false;
+        if (!target) return true;
+        const { id, kind, objectId } = target;
+        if (kind === 'object' || objectId) return [...after.objects, ...before.objects].some(row => row.id === (objectId ?? id) && row.worldId === worldId);
+        if (kind === 'resource') return [...after.resources, ...before.resources].some(row => row.id === id && row.worldId === worldId);
+        return [...after.definitions, ...before.definitions].some(row => row.id === id && row.scope === worldId);
+      };
+      const missing = missingPermissions(task, all, this.read().protections, item => Boolean(task.operationGrants?.includes(item.operation) && inConversationWorld(item.target)));
+      const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
+      const needed = missing.map(item => {
+        const target = item.target;
+        const sessionEligible = !protectedOperations.has(item.operation) && task.policy?.permissions[item.operation] !== 'deny' && inConversationWorld(target);
+        if (!target) return { ...item, sessionEligible };
+        const { id, kind } = target;
+        const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
+        const label = kind === 'object' ? object && titleOf(after, object)
+          : kind === 'resource' ? (after.resources.find(row => row.id === id) ?? before.resources.find(row => row.id === id))?.path
+            : (after.definitions.find(row => row.id === id) ?? before.definitions.find(row => row.id === id))?.name;
+        return { ...item, label, sessionEligible };
+      });
       if (needed.length) this.putTask(id, { status: needed.some(r => task.policy?.permissions[r.operation] === 'deny' && !r.protection) ? 'blocked' : 'waiting', needed, step: '尚未应用，等待用户决定授权范围' });
       return needed;
     };
@@ -234,7 +286,9 @@ export class Collaboration {
       if (this.active.has(session.id)) continue;
       const task = this.tasks().find(t => t.sessionId === session.id && !terminal.has(t.status));
       if (!task || task.status !== 'queued') continue;
-      this.putTask(task.id, { policy: task.policy ?? session.policy, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
+      const worldId = task.conversation?.worldId;
+      const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
+      this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
       const run = this.run(task.id).finally(() => { this.active.delete(session.id); if (!this.closing) void this.pump(); }); this.active.set(session.id, run);
     }
   }

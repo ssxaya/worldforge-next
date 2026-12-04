@@ -4,16 +4,29 @@ import type { ModelRequest } from '../../../contracts/demo.ts';
 import type { WorkspaceView } from '../../../contracts/workspace.ts';
 import { titleOf, valuesFor } from '../../../client/wiki.ts';
 
-test('formal creation starts with an old manuscript, adopts a structure and enters the same Wiki', async ({ page, request }) => {
+test('formal ideation starts automatically with multiple manuscripts, answers questions and adopts a structure', async ({ page, request }, testInfo) => {
   const recorded: ModelRequest[] = [];
+  let connectionDropped = false;
   const provider = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
     const input = JSON.parse(Buffer.concat(chunks).toString()) as ModelRequest;
     recorded.push(input);
+    if (!connectionDropped && input.tools && input.messages.some(message => message.role === 'tool')) {
+      connectionDropped = true;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"部分回复"}}]}\n\n');
+      setTimeout(() => res.destroy(), 30);
+      return;
+    }
     const frame = !input.tools ? { content: 'OK' } : input.messages.some(message => message.role === 'tool')
       ? { tool_calls: [{ index: 0, id: 'write-1', function: { name: 'suggest_blueprint', arguments: JSON.stringify({
-        message: '蓝图建议已生成', blueprint: '灯塔照亮整个星湾', structure: {
+        message: '蓝图建议已生成', blueprint: '灯塔照亮整个星湾',
+        questions: input.messages.at(-2)?.content?.includes('海雾守夜') ? [] : [
+          { title: '灯塔何时开放？', description: '根据旧稿确定开放时间。', options: ['只在新月', '每晚'] },
+          { title: '谁负责守夜？', options: ['塔主', '巡逻队'] },
+        ],
+        structure: {
           entries: [{ key: 'tower', title: '潮塔', fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
             { key: 'keeper', title: '守塔人' }, { key: 'extra', title: '弃用条目' }],
           relations: [{ title: '驻守', source: 'keeper', target: 'tower' }, { title: '弃用关系', source: 'tower', target: 'keeper' }],
@@ -55,6 +68,8 @@ test('formal creation starts with an old manuscript, adopts a structure and ente
     await settings.getByRole('button', { name: '保存连接设置' }).click();
     await settings.getByRole('button', { name: '测试连接' }).click();
     await expect(settings.getByText('连接测试通过。')).toBeVisible();
+    await expect(settings.getByLabel('模型密钥')).toHaveValue('');
+    await expect(settings.getByText('密钥已保存。输入新的密钥可替换。')).toBeVisible();
     expect(await (await request.get('/api/agent/model')).text()).not.toContain('fixture-not-a-real-secret');
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.goto('/');
@@ -62,51 +77,92 @@ test('formal creation starts with an old manuscript, adopts a structure and ente
     await tab().getByRole('textbox', { name: '世界名称' }).fill('星湾共创测试');
     await tab().getByRole('textbox', { name: '灵感描述' }).fill('手工填写的灯塔灵感');
     await tab().getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({ name: '潮汛旧稿.md', mimeType: 'text/markdown', buffer: Buffer.from('灯塔只在新月开放。') });
-    await tab().getByRole('button', { name: '开始共创' }).click();
+    await tab().getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({ name: '港湾守卫.txt', mimeType: 'text/plain', buffer: Buffer.from('灰港的守卫叫阿岚。') });
+    const start = tab().getByRole('button', { name: '构思', exact: true });
+    await start.click();
+    const launch = page.getByRole('dialog', { name: '开始构思' });
+    await expect(launch).toContainText('潮汛旧稿.md');
+    await expect(launch).toContainText('港湾守卫.txt');
+    await page.screenshot({ path: testInfo.outputPath('01-构思授权.png'), animations: 'disabled' });
+    await launch.getByRole('button', { name: '取消' }).click();
+    await expect(start).toBeFocused();
+    await expect(tab().getByRole('list', { name: '待保存的材料' })).toContainText('港湾守卫.txt');
+    expect(recorded).toHaveLength(1);
+    await start.click();
+    await launch.getByRole('button', { name: '仅生成建议' }).click();
     await expect(page).toHaveURL(/#world\/[a-f0-9-]+\/create\/draft$/);
     const worldId = new URL(page.url()).hash.split('/')[1]!;
     await expect(tab().getByRole('textbox', { name: '灵感描述' })).toHaveValue('手工填写的灯塔灵感');
     const dock = page.getByRole('complementary', { name: 'AI 协作' });
-    await expect(dock.getByRole('list', { name: '已引用的资料' })).toContainText('潮汛旧稿.md');
-    await dock.getByLabel('向 AI 提问').fill('根据灵感准备蓝图');
-    await dock.getByRole('button', { name: '发送给 AI' }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '仅生成建议' }).click();
     const card = dock.locator('[data-task-id]').first();
     await expect(card.getByText('等待授权', { exact: true })).toBeVisible();
     const id = await card.getAttribute('data-task-id');
+    await expect(card).toContainText('潮汛旧稿.md');
+    await expect(card).toContainText('港湾守卫.txt');
     await expect(tab().getByRole('link', { name: '查看蓝图协作任务' })).toHaveAttribute('href', '#world/' + worldId + '/tasks/' + id);
     expect(recorded).toHaveLength(1);
-    await card.getByRole('button', { name: '仅授权本任务列出的操作' }).click();
-    await expect(card.getByText('已完成', { exact: true })).toBeVisible();
+    await card.getByRole('button', { name: '本对话允许读取' }).click();
+    await expect(dock.getByRole('alert')).toContainText('模型消息流已中断');
+    await expect(dock.locator('[data-task-id]').first()).toHaveAttribute('data-task-id', id!);
+    await page.screenshot({ path: testInfo.outputPath('03-消息中断原地恢复.png') });
+    await dock.getByRole('button', { name: '继续原任务' }).click();
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
+    await dock.getByRole('button', { name: 'fixture-model' }).click();
+    const quick = page.getByRole('dialog', { name: 'fixture-model' });
+    await expect(quick.getByRole('combobox', { name: '协作主动性' })).toBeVisible();
+    await expect(quick.getByRole('combobox', { name: '协作操作权限' })).toBeVisible();
+    await expect(quick.getByRole('combobox', { name: '协作创作参与度' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dock.getByRole('button', { name: 'fixture-model' })).toBeFocused();
+    const questions = dock.locator('.question-card');
+    await expect(questions).toContainText('1/2');
+    await expect(tab().getByRole('region', { name: '世界结构' })).toContainText('潮塔');
+    await page.screenshot({ path: testInfo.outputPath('02-中央草案与询问卡.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(questions).toContainText('1/2');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.screenshot({ path: testInfo.outputPath('04-窄屏询问卡.png') });
+    await questions.getByRole('button', { name: '只在新月' }).click();
+    await questions.getByRole('button', { name: '下一题' }).click();
+    await questions.getByLabel('自主回答').fill('海雾守夜');
+    await questions.getByRole('button', { name: '上一题' }).click();
+    await expect(questions.getByLabel('自主回答')).toHaveValue('只在新月');
+    await questions.getByRole('button', { name: '下一题' }).click();
+    await expect(questions.getByLabel('自主回答')).toHaveValue('海雾守夜');
+    await questions.getByRole('button', { name: '提交回答' }).click();
+    await expect(dock.getByText('蓝图建议已生成', { exact: true })).toHaveCount(2);
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await dock.getByRole('button', { name: '收起 AI' }).click();
     const before = await (await request.get('/api/core/snapshot')).json() as WorkspaceView;
     expect(before.state.objects.filter(object => object.worldId === worldId)).toHaveLength(1);
-    await tab().getByText('编辑并采纳建议', { exact: true }).click();
-    await tab().getByLabel('建议蓝图').fill('灯塔照亮整个星湾，春分换灯。');
-    await tab().getByLabel('条目名称').first().fill('新月潮塔');
-    await tab().getByLabel('字段值').first().fill('蓝');
-    await tab().getByRole('button', { name: '移除此字段建议' }).last().click();
-    await tab().getByRole('button', { name: '移除此条目及关联建议' }).last().click();
-    await tab().getByLabel('关系名称').first().fill('夜间驻守');
-    await tab().getByRole('button', { name: '移除此关系建议' }).last().click();
-    await tab().getByRole('button', { name: '采纳并申请写入' }).click();
-    await tab().getByRole('link', { name: '查看采纳任务' }).click();
-    const adoption = tab().locator('[data-task-id]').first();
-    await expect(adoption.getByText('等待授权', { exact: true })).toBeVisible();
+    const candidate = tab().getByText('编辑并采纳建议', { exact: true }).last();
+    await candidate.click();
+    const editor = tab().locator('details[open]').filter({ has: page.getByText('编辑并采纳建议', { exact: true }) });
+    await editor.getByLabel('建议蓝图').fill('灯塔照亮整个星湾，春分换灯。');
+    await editor.getByLabel('条目名称').first().fill('新月潮塔');
+    await editor.getByLabel('字段值').first().fill('蓝');
+    await editor.getByRole('button', { name: '移除此字段建议' }).last().click();
+    await editor.getByRole('button', { name: '移除此条目及关联建议' }).last().click();
+    await editor.getByLabel('关系名称').first().fill('夜间驻守');
+    await editor.getByRole('button', { name: '移除此关系建议' }).last().click();
+    await editor.getByRole('button', { name: '采纳并申请写入' }).click();
+    const adoption = dock.locator('[data-task-id]').first();
+    await expect(adoption.getByRole('heading', { name: '等待授权' })).toBeVisible();
     const adoptionId = await adoption.getAttribute('data-task-id');
-    await adoption.getByRole('button', { name: '仅授权本任务列出的操作' }).click();
-    await expect(adoption.getByText('已完成', { exact: true })).toBeVisible();
-    await page.getByRole('tab', { name: '创建世界' }).click();
+    await adoption.getByRole('button', { name: '仅本次' }).click();
+    await expect(tab().getByText('建议已采纳', { exact: true })).toBeVisible();
+    await dock.getByRole('button', { name: '收起 AI' }).click();
     await expect(tab().getByRole('textbox', { name: '灵感描述' })).toHaveValue('灯塔照亮整个星湾，春分换灯。');
     await expect(tab().getByRole('list', { name: '已写入条目' })).toContainText('新月潮塔');
     await tab().getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(page).toHaveURL(/\/wiki\/index$/);
     await tab().getByRole('link', { name: '新月潮塔', exact: true }).click();
     await expect(tab().getByRole('heading', { name: '新月潮塔', exact: true })).toBeVisible();
-    expect(recorded).toHaveLength(3);
+    expect(recorded).toHaveLength(7);
     expect(recorded[2]?.messages.find(message => message.role === 'tool')?.content).toContain('手工填写的灯塔灵感');
     expect(recorded[2]?.messages.find(message => message.role === 'tool')?.content).toContain('灯塔只在新月开放。');
+    expect(recorded[2]?.messages.find(message => message.role === 'tool')?.content).toContain('灰港的守卫叫阿岚。');
+    expect(recorded[5]?.messages.at(-1)?.content).toContain('海雾守夜');
     const snapshot = await (await request.get('/api/core/snapshot')).json() as WorkspaceView;
     expect(snapshot.history.filter(record => record.taskId === id)).toHaveLength(0);
     expect(snapshot.history.filter(record => record.taskId === adoptionId)).toHaveLength(1);
@@ -118,6 +174,23 @@ test('formal creation starts with an old manuscript, adopts a structure and ente
     const adoptedEntry = snapshot.state.objects.find(object => titleOf(snapshot.state, object) === '新月潮塔')!;
     const adoptedField = snapshot.state.definitions.find(definition => definition.name === '灯色')!;
     expect(adoptedEntry.fields[adoptedField.id]).toEqual(['蓝']);
+
+    await page.goto('/#create/draft');
+    await tab().getByRole('textbox', { name: '世界名称' }).fill('只有旧稿的草案');
+    await tab().getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({
+      name: '只存原件.md', mimeType: 'text/markdown', buffer: Buffer.from('先归档，再从原件构思。'),
+    });
+    await tab().getByRole('button', { name: '保存草案' }).click();
+    await expect(page).toHaveURL(/#home\/drafts$/);
+    await tab().getByRole('link', { name: '只有旧稿的草案 继续草案', exact: true }).click();
+    await expect(tab().getByRole('list', { name: '已保存的材料' })).toContainText('只存原件.md');
+    expect(recorded).toHaveLength(7);
+    await tab().getByRole('button', { name: '构思', exact: true }).click();
+    await expect(launch).toContainText('只存原件.md');
+    await launch.getByRole('button', { name: '仅生成建议' }).click();
+    await dock.getByRole('button', { name: '仅本次', exact: true }).click();
+    await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
+    expect(recorded[8]?.messages.find(message => message.role === 'tool')?.content).toContain('先归档，再从原件构思。');
   } finally {
     provider.closeAllConnections();
     await new Promise<void>(resolve => provider.close(() => resolve()));

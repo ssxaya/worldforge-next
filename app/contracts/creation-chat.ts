@@ -18,7 +18,14 @@ export interface CreationReply {
   message: string;
   blueprint?: string;
   structure?: CreationStructure;
+  questions?: CreationQuestion[];
   basedOnRevision?: number;
+}
+
+export interface CreationQuestion {
+  title: string;
+  description?: string;
+  options: string[];
 }
 
 export interface CreationStructure {

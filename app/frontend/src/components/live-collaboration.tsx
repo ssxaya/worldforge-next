@@ -7,6 +7,7 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
 import { ReadStatus } from './live-workspace.tsx';
 import { ModelSettingsPanel } from './live-model-settings.tsx';
+import { TaskPermission } from './task-permission.tsx';
 import { pathFor, settingSections, type SettingSection } from '../world.ts';
 import { CreationProposal, ProposedStructure } from './creation-proposal.tsx';
 import { SettingsSelect } from './settings-select.tsx';
@@ -21,7 +22,6 @@ export const statuses: Record<AgentTask['status'], string> = {
   paused: '已暂停', interrupted: '等待继续', conflict: '资料有冲突',
   failed: '执行失败', completed: '已完成', cancelled: '已取消',
 };
-const operationLabels = { read: '读取', create: '创建', modify: '修改', delete: '删除', save: '保存', apply: '应用成果' };
 
 export function CollaborationStatus() {
   const { view, connection, error, retry } = useLiveCollaboration();
@@ -130,12 +130,11 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
       <summary>查看蓝图建议</summary><pre className="live-notes">{task.conversation.reply.blueprint}</pre>
     </details>}
     <CreationProposal task={task} />
-    {task.needed.length > 0 && <ul>{task.needed.map(item => <li key={item.key}>{operationLabels[item.operation]}{item.target && ' · ' + item.target.id} · {item.reason}</li>)}</ul>}
+    <TaskPermission task={task} />
     <div className="live-actions">
-      {['waiting', 'blocked'].includes(task.status) && <Button size="sm" disabled={busy} onClick={() => void control('task.approve')}>仅授权本任务列出的操作</Button>}
-      {['running', 'queued', 'waiting', 'blocked'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.pause')}>暂停任务</Button>}
+      {['running', 'queued'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.pause')}>暂停任务</Button>}
       {(['paused', 'interrupted'].includes(task.status) || task.status === 'failed' && task.retryable !== false) && <Button size="sm" disabled={busy} onClick={() => void control('task.resume')}>继续原任务</Button>}
-      {!['completed', 'cancelled'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</Button>}
+      {!['completed', 'cancelled', 'waiting', 'blocked'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</Button>}
     </div>
     </TaskRecord>
   </article>;
@@ -156,7 +155,7 @@ export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: 
   </Page>;
 }
 
-export function BlueprintTaskProgress({ worldId }: { worldId?: string }) {
+export function BlueprintTaskProgress({ worldId, embedded = false, onAdopt }: { worldId?: string; embedded?: boolean; onAdopt?(): void }) {
   const { view } = useLiveCollaboration();
   if (!worldId) return null;
   const tasks = view?.tasks.filter(item => item.conversation?.worldId === worldId) ?? [];
@@ -165,14 +164,14 @@ export function BlueprintTaskProgress({ worldId }: { worldId?: string }) {
   const proposals = tasks.filter(item => item.conversation?.mode === 'suggest' && item.status === 'completed' &&
     (item.conversation.reply?.blueprint || item.conversation.reply?.structure));
   if (!latest) return null;
-  return <section className="reading-page live-panel" aria-label="蓝图协作进度" data-task-id={latest.id}>
+  return <section className={embedded ? "draft-progress live-panel" : "reading-page live-panel"} aria-label="蓝图协作进度" data-task-id={latest.id}>
     <h2>蓝图协作进度</h2>
     <p role="status">{statuses[latest.status]}。{latest.step}</p>
     <a href={pathFor(worldId, 'tasks', latest.id)}>查看蓝图协作任务</a>
     {applied && <div className="live-box"><h3>上次写入的条目与关系</h3><ProposedStructure structure={applied} applied /></div>}
     {proposals.length > 0 && <div className="live-box" aria-label="蓝图待确认建议">
       <p>确认创建只使用已保存的草案。这里的建议可以先编辑、采纳或稍后处理。</p>
-      {proposals.map(proposal => <div key={proposal.id} className="live-box"><h3>{proposal.title}</h3><CreationProposal task={proposal} editable /></div>)}
+      {proposals.map(proposal => <div key={proposal.id} className="live-box"><h3>{proposal.title}</h3><CreationProposal task={proposal} editable onAdopt={onAdopt} /></div>)}
     </div>}
   </section>;
 }
