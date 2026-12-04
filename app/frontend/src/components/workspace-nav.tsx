@@ -63,6 +63,8 @@ type NavProps = {
   onNavigate: (path: string) => void
   onSearch: () => void
   expansion: NavigationExpansion
+  live?: boolean
+  worldActions?: ReactNode
 }
 
 function FunctionMenu({
@@ -124,6 +126,8 @@ export function WorkspaceNavigation({
   onNavigate,
   onSearch,
   expansion,
+  live,
+  worldActions,
 }: NavProps) {
   const href = (area: View["area"], item?: string) =>
     pathFor(world.id, area, item)
@@ -205,10 +209,14 @@ export function WorkspaceNavigation({
               </DropdownMenuItem>
             ))}
             <DropdownMenuSeparator />
+            {live && <DropdownMenuItem onSelect={() => onNavigate(pathFor("", "home"))}>
+              <House /> 所有世界
+            </DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => onNavigate(href("create"))}>
               <Plus />
               创建世界
             </DropdownMenuItem>
+            {worldActions}
           </DropdownMenuContent>
         </DropdownMenu>
         <Tooltip>
@@ -237,7 +245,7 @@ export function WorkspaceNavigation({
             {row("修改历史", History, href("history"))}
           </SidebarMenu>
         </SidebarGroup>
-        <SidebarGroup>
+        {(!live || world.id) && <SidebarGroup>
           <SidebarGroupLabel>工作区</SidebarGroupLabel>
           <SidebarMenu>
             <FunctionMenu
@@ -279,8 +287,8 @@ export function WorkspaceNavigation({
               {subRow("检查", ListChecks, href("space", "checks"))}
             </FunctionMenu>
           </SidebarMenu>
-        </SidebarGroup>
-        <SidebarGroup>
+        </SidebarGroup>}
+        {!live && <SidebarGroup>
           <SidebarGroupLabel>收藏</SidebarGroupLabel>
           <SidebarMenu>
             <SidebarMenuItem>
@@ -298,7 +306,7 @@ export function WorkspaceNavigation({
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
-        </SidebarGroup>
+        </SidebarGroup>}
         {current.area === "create" && (
           <SidebarGroup>
             <SidebarGroupLabel>创作草案</SidebarGroupLabel>

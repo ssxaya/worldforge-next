@@ -41,14 +41,14 @@ export function viewKey(view: View) {
   return pathFor(view.world, view.area, view.item)
 }
 
-export function useWorkbenchNavigation(worlds: World[]) {
-  const [current, setCurrent] = useState(() => routeFor(location.hash, worlds))
+export function useWorkbenchNavigation(worlds: World[], demo: boolean) {
+  const [current, setCurrent] = useState(() => routeFor(location.hash, worlds, demo))
   const [openTabs, setOpenTabs] = useState<View[]>([current])
   const [expanded, setExpanded] = useState(() => revealNavigation({}, current))
 
   useEffect(() => {
     function follow() {
-      const view = routeFor(location.hash, worlds)
+      const view = routeFor(location.hash, worlds, demo)
       setCurrent(view)
       setExpanded((state) => revealNavigation(state, view))
       setOpenTabs((tabs) =>
@@ -59,7 +59,7 @@ export function useWorkbenchNavigation(worlds: World[]) {
     }
     window.addEventListener("hashchange", follow)
     return () => window.removeEventListener("hashchange", follow)
-  }, [worlds])
+  }, [worlds, demo])
 
   const tabs = openTabs.filter((view) => view.world === current.world)
   const expansion: NavigationExpansion = {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   Ellipsis,
   ListTree,
@@ -10,6 +10,9 @@ import {
 import { AssistantDock, type Quote } from "@/components/assistant-dock"
 import { ReadingPage, SelectedSource } from "@/components/article-view"
 import { DirectoryTree } from "@/components/directory-tree"
+import { fileLabel, LiveArticle, LiveDirectory, LiveFile, ReadStatus, wikiRows } from "@/components/live-workspace"
+import { api, WORKSPACE_CHANGED } from "@/api"
+import { useWorkspaceRead } from "@/workspace-data"
 import { NavigationSheet } from "@/components/navigation-sheet"
 import { OpenTabs } from "@/components/open-tabs"
 import {
@@ -24,6 +27,8 @@ import {
   ChecksPage,
   DraftsIndex,
   HomeDashboard,
+  Page,
+  ResourceRow,
   SourcesIndex,
   SpaceOverview,
   TaskQueue,
@@ -49,9 +54,11 @@ import {
 import {
   articles,
   directoryFor,
+  emptyWorld,
   pathFor,
   readSession,
   sampleWorld,
+  viewTitle,
   writeSession,
   type ArticleId,
   type Change,
@@ -68,6 +75,7 @@ const storage = {
   drafts: "mage-tower-workbench.world-draft",
 }
 const emptyDraft = { name: "", notes: "" }
+const demo = new URLSearchParams(location.search).get("demo") === "1"
 const emptyConversation: Conversation = { message: "", quotes: [] }
 const initialSettings: Collaboration = {
   access: "先询问",
@@ -76,15 +84,42 @@ const initialSettings: Collaboration = {
 }
 
 export default function App() {
-  const [worlds, setWorlds] = useState(() => [
+  const [demoWorlds, setWorlds] = useState(() => [
     sampleWorld,
     ...readSession<World[]>(storage.worlds, []),
   ])
-  const { current, tabs, open, close, move, expansion } =
-    useWorkbenchNavigation(worlds)
+  const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    if (demo) return
+    const changed = () => setRevision(value => value + 1)
+    window.addEventListener(WORKSPACE_CHANGED, changed)
+    return () => window.removeEventListener(WORKSPACE_CHANGED, changed)
+  }, [])
+  const worldList = useWorkspaceRead(demo ? "" : "worlds", api.worlds, true, revision)
+  const liveWorlds = useMemo(() => (worldList.data?.worlds ?? [])
+    .filter(world => world.status === "created")
+    .map(world => ({ id: world.id, name: world.name, notes: "" })), [worldList.data])
+  const worlds = demo ? demoWorlds : liveWorlds
+  const { current, tabs, open, close, move, expansion } = useWorkbenchNavigation(worlds, demo)
   const { area, item } = current
   const world =
-    worlds.find((entry) => entry.id === current.world) ?? sampleWorld
+    worlds.find((entry) => entry.id === current.world) ?? (demo ? sampleWorld : emptyWorld)
+  const wiki = useWorkspaceRead(demo ? "" : current.world, () => api.directory(current.world), true, revision)
+  const files = useWorkspaceRead(demo ? "" : current.world, () => api.files(current.world), true, revision)
+  const entries = wiki.data?.entries ?? []
+  const wikiEntries = wikiRows(entries)
+  const fileEntries = files.data?.files.map(file => ({ id: file.id, ...fileLabel(file.path) })) ?? []
+  const activeFile = files.data?.files.find(file => file.id === item)
+  const wikiDirectory = <LiveDirectory world={current.world} type="wiki" rows={wikiEntries}
+    status={(wiki.error || wiki.loading) && <ReadStatus {...wiki} />} />
+  const fileDirectory = <LiveDirectory world={current.world} type="space" rows={fileEntries}
+    status={(files.error || files.loading) && <ReadStatus {...files} />} />
+  const worldLanding = <Page title="我的世界">
+    <ReadStatus {...worldList} />
+    {worlds.map(entry => <ResourceRow key={entry.id} href={pathFor(entry.id, "home")} title={entry.name} />)}
+    {worldList.data && worlds.length === 0 && <p className="panel-empty">还没有世界。</p>}
+    <Button size="sm" asChild><a href={pathFor("", "create")}>创建世界</a></Button>
+  </Page>
   const isSample = world.id === sampleWorld.id
   const activeTab = viewKey(current)
   const scroll = useRef<HTMLDivElement>(null)
@@ -218,6 +253,7 @@ export default function App() {
       world={world}
       worlds={worlds}
       expansion={expansion}
+      live={!demo}
       onNavigate={navigate}
       onSearch={() => {
         setDrawer(null)
@@ -234,6 +270,8 @@ export default function App() {
       type={treeType}
       expansion={expansion}
       navigate={navigate}
+      liveEntries={demo ? undefined : treeType === "wiki" ? wikiEntries : fileEntries}
+      status={demo ? undefined : <ReadStatus {...(treeType === "wiki" ? wiki : files)} />}
     />
   )
 
@@ -297,6 +335,8 @@ export default function App() {
                   select={navigate}
                   close={close}
                   move={move}
+                  labelFor={demo ? undefined : (view) => (view.area === "wiki" ? wikiEntries : view.area === "space" ? fileEntries : [])
+                    .find(row => row.id === view.item)?.title ?? viewTitle(view)}
                 />
                 <div className="workspace-actions">
                   <span role="status" className="save-notice">
@@ -393,13 +433,21 @@ export default function App() {
                 ref={scroll}
               >
                 {area === "home" &&
-                  (item === "drafts" ? (
+                  (!demo && !world.id ? worldLanding : item === "drafts" ? (
                     <DraftsIndex world={world} draft={savedDraft} />
                   ) : (
                     <HomeDashboard
                       world={world}
                       changes={log.changes}
                       draft={savedDraft}
+                      live={demo ? undefined : {
+                        wikiCount: wikiEntries.length, fileCount: fileEntries.length,
+                        recent: (wikiEntries.length || fileEntries.length || wiki.error || files.error || wiki.loading || files.loading) ? <>
+                          <ReadStatus {...wiki} /><ReadStatus {...files} />
+                          {wikiEntries.slice(0, 3).map(row => <ResourceRow key={row.id} href={pathFor(world.id, "wiki", row.id)} title={row.title} description="Wiki" />)}
+                          {fileEntries.slice(0, 3).map(row => <ResourceRow key={row.id} href={pathFor(world.id, "space", row.id)} title={row.title} description="资料" file />)}
+                        </> : undefined,
+                      }}
                     />
                   ))}
                 {area === "tasks" && <TaskQueue isSample={isSample} />}
@@ -407,7 +455,10 @@ export default function App() {
                   <ChangeHistory changes={isSample ? log.changes : []} />
                 )}
                 {area === "wiki" &&
-                  (articleId ? (
+                  (!demo ? (!current.world ? worldLanding : item === "timeline" ? <TimelinePage /> :
+                    item === "overview" ? <><WorldOverview world={world} />{wikiDirectory}</> : item === "index" ? wikiDirectory :
+                    <LiveArticle key={item} world={current.world} id={item} revision={revision} entries={entries} />) :
+                  articleId ? (
                     <ReadingPage
                       id={articleId}
                       text={log.editions[articleId] ?? articles[articleId].text}
@@ -424,7 +475,12 @@ export default function App() {
                     <WikiIndex isSample={isSample} />
                   ))}
                 {area === "space" &&
-                  (sourceId ? (
+                  (!demo ? (!current.world ? worldLanding : activeFile ?
+                    <LiveFile key={activeFile.id} file={activeFile} revision={revision} /> :
+                    item === "checks" ? <ChecksPage isSample={false} /> :
+                    item === "overview" ? <><SpaceOverview world={world} />{fileDirectory}</> : item === "files" ? fileDirectory :
+                    <Page title="资料">{files.data && <p role="alert">找不到此资料。</p>}<ReadStatus {...files} /></Page>) :
+                  sourceId ? (
                     <SelectedSource
                       key={sourceId}
                       id={sourceId}
@@ -437,7 +493,7 @@ export default function App() {
                   ) : (
                     <SourcesIndex isSample={isSample} />
                   ))}
-                {area === "create" && (
+                {area === "create" && (!demo ? <Page title="创建世界"><p>创建流程尚未接通。</p></Page> :
                   <DraftPage
                     section={item}
                     draft={worldDraft}

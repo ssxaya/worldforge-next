@@ -7,15 +7,18 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.WORLDFORGE_WEB_PORT ?? process.env.PORT ?? 4317);
 const listener = { host: '127.0.0.1', port, strictPort: true };
+const apiTarget = process.env.WORLDFORGE_API_URL ?? `http://127.0.0.1:${process.env.WORLDFORGE_API_PORT ?? 4318}`;
+const proxy = { '/api': { target: apiTarget, changeOrigin: true } };
 
 export default defineConfig({
   root,
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.join(root, 'src') } },
   build: { outDir: '../dist/web', emptyOutDir: true },
-  server: listener,
+  server: { ...listener, proxy, fs: { allow: [root, path.resolve(root, '..')] } },
   preview: {
     ...listener,
+    proxy,
     headers: {
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',

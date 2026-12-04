@@ -1,5 +1,7 @@
 export const worldTitle = "法师塔"
 export type World = { id: string; name: string; notes: string }
+export const emptyWorld: World = { id: "", name: "我的世界", notes: "" }
+const worldIdentity = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
 export const sampleWorld: World = {
   id: "tower",
   name: worldTitle,
@@ -121,16 +123,19 @@ export function directoryFor({ area, item }: View) {
 }
 
 export function pathFor(world: string, area: Area, item = initialItems[area]) {
-  return `#${world === sampleWorld.id ? "" : `world/${world}/`}${area}/${item}`
+  return `#${!world || world === sampleWorld.id ? "" : `world/${world}/`}${area}/${item}`
 }
 
-export function routeFor(hash: string, worlds: World[]): View {
+export function routeFor(hash: string, worlds: World[], demo = true): View {
   const segments = hash.slice(1).split("/")
+  if (!demo && segments[0] === "wiki" && worldIdentity.test(segments[1] ?? "")) {
+    return { world: segments[1], area: "wiki", item: worldIdentity.test(segments[2] ?? "") ? segments[2] : "index" }
+  }
   const nested = segments[0] === "world"
   const world =
-    nested && worlds.some((entry) => entry.id === segments[1])
+    nested && (demo ? worlds.some((entry) => entry.id === segments[1]) : worldIdentity.test(segments[1] ?? ""))
       ? segments[1]
-      : sampleWorld.id
+      : demo ? sampleWorld.id : ""
   const [section, item] = nested ? segments.slice(2) : segments
   if (!Object.hasOwn(areas, section))
     return { world, area: "home", item: "worlds" }
@@ -140,14 +145,14 @@ export function routeFor(hash: string, worlds: World[]): View {
     tasks: ["queue"],
     history: ["changes"],
     create: ["draft", "notes", "outline"],
-    wiki: ["overview", "index", ...articleIds, "timeline"],
-    space: ["overview", "files", "checks", ...sourceIds],
+    wiki: ["overview", "index", ...(demo ? articleIds : []), "timeline"],
+    space: ["overview", "files", "checks", ...(demo ? sourceIds : [])],
     settings: ["collaboration"],
   }
   return {
     world,
     area,
-    item: items[area].includes(item) ? item : initialItems[area],
+    item: items[area].includes(item) || (!demo && world && ["wiki", "space", "history", "tasks"].includes(area) && worldIdentity.test(item ?? "")) ? item : initialItems[area],
   }
 }
 

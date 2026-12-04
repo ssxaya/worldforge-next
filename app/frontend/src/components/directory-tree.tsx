@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react"
+import type { MouseEvent, ReactNode } from "react"
 import { BookOpen, ChevronRight, FileText, Folder } from "lucide-react"
 import {
   Collapsible,
@@ -44,16 +44,20 @@ export function DirectoryTree({
   type,
   navigate,
   expansion,
+  liveEntries,
+  status,
 }: {
   current: View
   type: "wiki" | "space"
   navigate: (href: string) => void
   expansion: NavigationExpansion
+  liveEntries?: { id: string; title: string; group: string }[]
+  status?: ReactNode
 }) {
   const wiki = type === "wiki"
   const title = wiki ? "Wiki 目录" : "资料目录"
   const Icon = wiki ? BookOpen : FileText
-  const entries = current.world === sampleWorld.id ? treeEntries[type] : []
+  const entries = liveEntries ?? (current.world === sampleWorld.id ? treeEntries[type] : [])
   const groups = [...new Set(entries.map((entry) => entry.group))]
   const top = wiki ? "index" : "files"
   const link = (id: string) => pathFor(current.world, type, id)
@@ -72,6 +76,7 @@ export function DirectoryTree({
         role="navigation"
         aria-label={title}
       >
+        {status}
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={current.item === top}>
@@ -90,7 +95,7 @@ export function DirectoryTree({
             return (
               <Collapsible
                 key={group}
-                open={expansion.isOpen(type, group, index === 0)}
+                open={expansion.isOpen(type, group, index === 0 || (liveEntries !== undefined && children.some(entry => entry.id === current.item)))}
                 onOpenChange={(open) => expansion.setOpen(type, open, group)}
                 asChild
               >
@@ -131,7 +136,7 @@ export function DirectoryTree({
             )
           })}
         </SidebarMenu>
-        {entries.length === 0 && (
+        {!status && entries.length === 0 && (
           <p className="px-2 pt-2 text-xs text-muted-foreground">
             {wiki ? "暂无条目。" : "暂无资料。"}
           </p>

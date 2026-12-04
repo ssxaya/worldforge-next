@@ -32,7 +32,7 @@ import type { WorldDraft } from "@/components/module-view"
 
 const taskTitle = "校对星钟异常处理规则"
 
-function ResourceRow({
+export function ResourceRow({
   href,
   title,
   description,
@@ -56,7 +56,7 @@ function ResourceRow({
   )
 }
 
-function Page({
+export function Page({
   title,
   description,
   children,
@@ -80,22 +80,24 @@ export function HomeDashboard({
   world,
   changes,
   draft,
+  live,
 }: {
   world: World
   changes: Change[]
   draft?: WorldDraft
+  live?: { wikiCount: number; fileCount: number; recent: ReactNode }
 }) {
   const demo = world.id === sampleWorld.id
   const overview = [
     {
       label: "Wiki 条目",
-      count: demo ? articleIds.length : 0,
+      count: live?.wikiCount ?? (demo ? articleIds.length : 0),
       href: pathFor(world.id, "wiki", "index"),
       icon: BookOpen,
     },
     {
       label: "空间资料",
-      count: demo ? sourceIds.length : 0,
+      count: live?.fileCount ?? (demo ? sourceIds.length : 0),
       href: pathFor(world.id, "space", "files"),
       icon: Folder,
     },
@@ -159,7 +161,7 @@ export function HomeDashboard({
                   file
                 />
               </>
-            ) : (
+            ) : live?.recent || (
               <p className="panel-empty">这个世界还没有条目或资料。</p>
             )}
           </CardContent>

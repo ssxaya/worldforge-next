@@ -6,8 +6,8 @@ const reference = process.env.WORLDFORGE_DEMO_REFERENCE_URL;
 const output = path.resolve('test-results/mage-tower-demo-copy/screenshots');
 const states = ['home', 'wiki', 'ai'] as const;
 
-async function show(page: Page, origin: string, state: typeof states[number]) {
-  await page.goto(origin + (state === 'home' ? '/' : '/#wiki/clock'));
+async function show(page: Page, origin: string, state: typeof states[number], copy = false) {
+  await page.goto(origin + '/' + (copy ? '?demo=1' : '') + (state === 'home' ? '' : '#wiki/clock'));
   await expect(page.getByRole('heading', { name: state === 'home' ? '法师塔' : '星钟室', exact: true })).toBeVisible();
   if (state === 'ai') {
     await page.getByRole('button', { name: 'AI', exact: true }).click();
@@ -29,7 +29,7 @@ for (const width of [1440, 390]) {
         const apiRequests: string[] = [], errors: string[] = [];
         page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) apiRequests.push(request.url()); });
         page.on('pageerror', error => errors.push(error.message));
-        await show(page, origin, 'wiki');
+        await show(page, origin, 'wiki', origin === baseURL);
         const tree = width === 1440 ? page.getByRole('complementary', { name: '功能目录' }) : page.getByRole('dialog', { name: 'Wiki 目录' });
         const expose = async () => {
           if (width === 390) await page.getByRole('button', { name: '打开Wiki 目录' }).click();
@@ -85,7 +85,7 @@ for (const width of [1440, 390]) {
       try {
         const demo = await context.newPage(), copy = await context.newPage();
         await show(demo, reference!, state);
-        await show(copy, baseURL!, state);
+        await show(copy, baseURL!, state, true);
         const [left, right] = await Promise.all([
           demo.screenshot({ path: path.join(output, width + '-' + state + '-demo.png'), animations: 'disabled' }),
           copy.screenshot({ path: path.join(output, width + '-' + state + '-copy.png'), animations: 'disabled' }),

@@ -1,5 +1,8 @@
 import { useState } from "react"
 import { BookOpen, FileText, Search } from "lucide-react"
+import { api } from "@/api"
+import { ReadStatus } from "@/components/live-workspace"
+import { useWorkspaceRead } from "@/workspace-data"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -51,9 +54,14 @@ export function WorkspaceSearch({
         icon: FileText,
       }))
     : []
-  const results = [...entries, ...files].filter(({ title, text }) =>
+  const live = useWorkspaceRead(open && !sample && world.id && query ? world.id + ":" + query : "", () => api.search(world.id, query))
+  const results = sample ? [...entries, ...files].filter(({ title, text }) =>
     `${title} ${text}`.toLocaleLowerCase().includes(query)
-  )
+  ) : (live.data?.matches ?? []).map(match => ({
+    title: match.title, subtitle: match.source,
+    href: pathFor(world.id, match.kind === "entry" ? "wiki" : "space", match.id),
+    icon: match.kind === "entry" ? BookOpen : FileText,
+  }))
   function close() {
     setInput("")
     onClose()
@@ -93,7 +101,7 @@ export function WorkspaceSearch({
           </div>
         </form>
         <div className="grid gap-0.5">
-          {results.length ? (
+          {(live.loading || live.error) ? <ReadStatus {...live} /> : results.length ? (
             results.map(({ title, subtitle, href, icon: Icon }) => (
               <Button
                 key={href}

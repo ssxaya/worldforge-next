@@ -7,13 +7,13 @@
     "node": ">=24.19.0 <25"
   },
   "scripts": {
-    "dev": "npm run dev:web",
+    "dev": "node scripts/run.mjs dev",
     "dev:api": "tsx backend/server/index.ts",
     "dev:web": "vite --config frontend/vite.config.ts",
     "build": "npm run check && npm run build:api && npm run build:web && npm run api:export",
     "build:api": "tsc -p backend/tsconfig.json",
     "build:web": "tsc -p frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
-    "start": "npm run start:web",
+    "start": "node scripts/run.mjs start",
     "start:api": "node dist/api/backend/server/index.js",
     "start:web": "vite preview --config frontend/vite.config.ts",
     "check": "tsc --noEmit && tsc -p backend/tsconfig.json --noEmit && tsc -p frontend/tsconfig.json",
