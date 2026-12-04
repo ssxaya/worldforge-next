@@ -13,10 +13,10 @@ export function isLiveWorldTab(view: View) {
   return view.world && ["wiki", "space", "history"].includes(view.area)
 }
 
-export function LiveWorldTab({ view, world, active, revision, entries, toolbar, navigate, scroll, editorRef, quote }: {
+export function LiveWorldTab({ view, world, active, revision, entries, toolbar, navigate, scroll, editorRef, quote, pin }: {
   view: View; world: World; active: boolean; revision: number; entries: DirectoryEntry[];
   toolbar: HTMLElement | null; navigate(path: string): void;
-  scroll: Ref<HTMLDivElement>; editorRef: Ref<DirtyHandle>; quote(value: ResourceQuote): void;
+  scroll: Ref<HTMLDivElement>; editorRef: Ref<DirtyHandle>; quote(value: ResourceQuote): void; pin(entry: DirectoryEntry): void;
 }) {
   const { world: worldId, area, item } = view
   const common = { active, revision, worldId }
@@ -27,8 +27,7 @@ export function LiveWorldTab({ view, world, active, revision, entries, toolbar, 
     else if (item === "overview") page = <WorldOverview world={world} />
     else if (item === "index") page = <LiveWikiIndex ref={editorRef} {...wiki} />
     else if (item === "definitions") page = <LiveDefinitions ref={editorRef} {...wiki} />
-    else page = <LiveEntry ref={editorRef} {...wiki} id={item} toolbar={toolbar}
-      pin={(entry) => navigate(pathFor(entry.worldId, "wiki", entry.id))} />
+    else page = <LiveEntry ref={editorRef} {...wiki} id={item} toolbar={toolbar} pin={pin} />
   } else if (area === "space") {
     if (item === "checks") page = <ChecksPage isSample={false} />
     else if (item === "overview") page = <SpaceOverview world={world} />

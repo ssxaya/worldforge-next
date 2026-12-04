@@ -9,28 +9,27 @@ function gate() {
   return { wait, release };
 }
 
-test('empty formal home can save a draft and continue it in an independent browser context', async ({ page, browser, baseURL }) => {
+test('formal home can save a draft and continue it in an independent browser context', async ({ page, browser, baseURL }) => {
   const paths: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/core/')) paths.push(new URL(request.url()).pathname); });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: '我的世界' })).toBeVisible();
-  await expect(page.getByText('这里还没有世界。', { exact: false })).toBeVisible();
+  await expect(page.getByRole('link', { name: '创建世界', exact: true })).toBeVisible();
   expect(paths).toContain('/api/core/worlds');
   expect([...new Set(paths)]).toEqual(['/api/core/worlds']);
   await tab(page).getByRole('link', { name: '创建世界', exact: true }).click();
   await tab(page).getByRole('textbox', { name: '世界名称' }).fill('我的塔');
   await tab(page).getByRole('textbox', { name: '灵感描述' }).fill('起初只有一盏灯');
   await tab(page).getByRole('button', { name: '保存草案' }).click();
-  await expect(page).toHaveURL(/#world\/[a-f0-9-]+\/create\/draft$/);
+  await expect(page).toHaveURL(/#home\/drafts$/);
   const other = await browser.newContext({ baseURL });
   try {
     const reopened = await other.newPage();
     await reopened.goto('/');
     await tab(reopened).getByRole('link', { name: /我的塔.*草案/ }).click();
-    await tab(reopened).getByRole('link', { name: '继续世界草案' }).click();
     await expect(tab(reopened).getByRole('textbox', { name: '灵感描述' })).toHaveValue('起初只有一盏灯');
     await tab(reopened).getByRole('textbox', { name: '灵感描述' }).fill('灯已经点亮');
-    await tab(reopened).getByRole('button', { name: '确认创建世界' }).click();
+    await tab(reopened).getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(reopened).toHaveURL(/\/wiki\/index$/);
     await reopened.reload();
     await expect(tab(reopened).getByRole('heading', { name: 'Wiki', exact: true })).toBeVisible();
@@ -47,9 +46,9 @@ test('a failed world-list read has its own retry state and world input survives 
   await page.route('**/api/core/worlds', route => route.abort());
   await page.goto('/');
   await expect(tab(page).getByRole('alert')).toContainText('读取失败');
-  await expect(tab(page).getByText('这里还没有世界。', { exact: false })).toHaveCount(0);
+  await expect(tab(page).getByText('还没有世界。', { exact: true })).toHaveCount(0);
   await page.unroute('**/api/core/worlds');
-  await tab(page).getByRole('button', { name: '重新读取' }).click();
+  await tab(page).getByRole('button', { name: '重试', exact: true }).click();
   await expect(tab(page).getByRole('alert')).toHaveCount(0);
   await tab(page).getByRole('link', { name: '创建世界' }).click();
   await tab(page).getByRole('textbox', { name: '世界名称' }).fill('断线时的草案');
@@ -59,7 +58,8 @@ test('a failed world-list read has its own retry state and world input survives 
   await expect(tab(page).getByRole('textbox', { name: '世界名称' })).toHaveValue('断线时的草案');
   await page.unroute('**/api/core/commands');
   await tab(page).getByRole('button', { name: '核对并重试原保存' }).click();
-  await expect(page).toHaveURL(/#world\/[a-f0-9-]+\/create\/draft$/);
+  await expect(page).toHaveURL(/#home\/drafts$/);
+  await expect(tab(page).getByRole('link', { name: /断线时的草案/ })).toBeVisible();
 });
 
 test('narrow formal navigation can create a blank world and reconcile a lost draft receipt', async ({ page, request }) => {
@@ -81,11 +81,13 @@ test('narrow formal navigation can create a blank world and reconcile a lost dra
   });
   await tab(page).getByRole('button', { name: '保存草案' }).click();
   await tab(page).getByRole('button', { name: '核对并重试原保存' }).click();
-  await expect(page).toHaveURL(/\/create\/draft$/);
+  await expect(page).toHaveURL(/#home\/drafts$/);
   expect(new Set(requests).size).toBe(1);
   expect((await state(request)).worlds.length).toBe(before.worlds.length + 1);
   await page.unroute('**/api/core/commands');
-  await tab(page).getByRole('button', { name: '确认创建世界' }).click();
+  const saved = (await state(request)).worlds.find(world => !before.worlds.some(old => old.id === world.id));
+  await page.goto(pageFor(saved!.id, 'create', 'draft'));
+  await tab(page).getByRole('button', { name: '确认创建', exact: true }).click();
   await expect(page).toHaveURL(/\/wiki\/index$/);
   await expect(tab(page).getByText('这个世界还没有 Wiki 条目。')).toBeVisible();
 });

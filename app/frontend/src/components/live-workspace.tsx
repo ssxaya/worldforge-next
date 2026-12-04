@@ -22,12 +22,13 @@ export function fileLabel(path: string) {
   return { title: path.slice(slash + 1), group: slash < 0 ? "资料" : path.slice(0, slash).split("/").at(-1) ?? "资料" }
 }
 
-export function wikiRows(entries: DirectoryEntry[]) {
+export function wikiRows(entries: DirectoryEntry[], multipleLocations = false) {
   const titles = new Map(entries.map(entry => [entry.id, entry.title]))
-  return entries.filter(entry => entry.kind !== "world" && !entry.relationDefinition).map(entry => ({
-    id: entry.id, title: entry.title,
-    group: entry.locations.map(id => titles.get(id)).filter(Boolean).join("、") || "Wiki",
-  }))
+  return entries.filter(entry => entry.kind !== "world" && !entry.relationDefinition).flatMap(entry => {
+    const locations = entry.locations.flatMap(id => titles.get(id) ?? [])
+    const groups = multipleLocations && locations.length ? [...new Set(locations)] : [locations.join("、") || "Wiki"]
+    return groups.map(group => ({ id: entry.id, title: entry.title, group }))
+  })
 }
 
 export function LiveDirectory({ world, type, rows, status, children }: {
@@ -42,8 +43,8 @@ export function LiveDirectory({ world, type, rows, status, children }: {
     <Card size="sm" className="workspace-section">
       <CardContent className="asset-list">
         {status}
-        {rows.map(row => <ResourceRow key={row.id} href={pathFor(world, type, row.id)} title={row.title} description={row.group} file={type === "space"} />)}
-        {!status && !rows.length && <p className="panel-empty">{type === "wiki" ? "暂无 Wiki 条目。" : "暂无资料。"}</p>}
+        {rows.map(row => <ResourceRow key={row.id} href={pathFor(world, type, row.id)} title={row.title} description={row.group} file={type === "space"} accessibleLabel={row.title} />)}
+        {!status && !rows.length && <p className="panel-empty">{type === "wiki" ? "这个世界还没有 Wiki 条目。" : "暂无资料。"}</p>}
       </CardContent>
     </Card>
   </Page>

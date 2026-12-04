@@ -4,6 +4,7 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent,
+  type ReactNode,
 } from "react"
 import {
   ArrowUp,
@@ -68,131 +69,7 @@ export function AssistantDock({
   removeQuote: (quote: Quote) => void
   openFile: () => void
 }) {
-  const title = useRef<HTMLHeadingElement>(null)
-  const panel = useRef<HTMLElement>(null)
-  const drag = useRef<{ pointer: number; x: number; y: number } | null>(null)
-  const [position, setPosition] = useState<{ x: number; y: number }>()
-  const [dragging, setDragging] = useState(false)
-  useEffect(() => {
-    title.current?.focus()
-  }, [])
-
-  function moveTo(x: number, y: number) {
-    const window = panel.current
-    const bounds = window?.parentElement
-    if (!window || !bounds) return
-    setPosition({
-      x: Math.max(8, Math.min(x, bounds.clientWidth - window.offsetWidth - 8)),
-      y: Math.max(
-        8,
-        Math.min(y, bounds.clientHeight - window.offsetHeight - 8)
-      ),
-    })
-  }
-
-  function endDrag(event: PointerEvent<HTMLDivElement>) {
-    if (drag.current?.pointer !== event.pointerId) return
-    drag.current = null
-    setDragging(false)
-  }
-
-  return (
-    <aside
-      ref={panel}
-      className="assistant-dock"
-      id="assistant-dock"
-      data-floating={floating || undefined}
-      data-dragging={dragging || undefined}
-      style={
-        floating && position
-          ? ({
-              "--floating-left": `${position.x}px`,
-              "--floating-top": `${position.y}px`,
-            } as CSSProperties)
-          : undefined
-      }
-      aria-labelledby="assistant-title"
-    >
-      <header className="assistant-header">
-        <div
-          className="assistant-titlebar"
-          title={floating ? "拖动浮窗" : undefined}
-          onPointerDown={(event) => {
-            if (
-              !floating ||
-              !event.isPrimary ||
-              event.button !== 0 ||
-              !panel.current
-            )
-              return
-            drag.current = {
-              pointer: event.pointerId,
-              x: event.clientX - panel.current.offsetLeft,
-              y: event.clientY - panel.current.offsetTop,
-            }
-            event.currentTarget.setPointerCapture(event.pointerId)
-            title.current?.focus({ preventScroll: true })
-            setDragging(true)
-          }}
-          onPointerMove={(event) => {
-            const gesture = drag.current
-            if (gesture?.pointer === event.pointerId) {
-              moveTo(event.clientX - gesture.x, event.clientY - gesture.y)
-            }
-          }}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onLostPointerCapture={endDrag}
-        >
-          <Sparkles aria-hidden className="size-4 text-primary" />
-          <h2
-            id="assistant-title"
-            ref={title}
-            tabIndex={floating ? 0 : -1}
-            aria-keyshortcuts={
-              floating ? "ArrowLeft ArrowRight ArrowUp ArrowDown" : undefined
-            }
-            className="grow text-sm font-semibold"
-            onKeyDown={(event) => {
-              if (!floating || !panel.current) return
-              const step = 24
-              const offset = {
-                ArrowLeft: [-step, 0],
-                ArrowRight: [step, 0],
-                ArrowUp: [0, -step],
-                ArrowDown: [0, step],
-              }[event.key]
-              if (!offset) return
-              event.preventDefault()
-              moveTo(
-                panel.current.offsetLeft + offset[0],
-                panel.current.offsetTop + offset[1]
-              )
-            }}
-          >
-            AI 协作
-          </h2>
-        </div>
-        <Button
-          className="assistant-mode"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={floating ? "停靠 AI 面板" : "浮动 AI 面板"}
-          title={floating ? "停靠到右侧" : "切换为可拖动浮窗"}
-          onClick={toggleFloating}
-        >
-          {floating ? <Minimize2 /> : <Maximize2 />}
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="收起 AI"
-          onClick={close}
-        >
-          <PanelRightClose />
-        </Button>
-      </header>
-      <Separator />
+  return <AssistantFrame floating={floating} toggleFloating={toggleFloating} close={close}>
       <ScrollArea className="assistant-scroll">
         {isSample ? (
           <div className="conversation">
@@ -327,6 +204,141 @@ export function AssistantDock({
           模型未连接
         </div>
       </footer>
+  </AssistantFrame>
+}
+
+export function AssistantFrame({ floating, toggleFloating, close, children }: {
+  floating: boolean
+  toggleFloating(): void
+  close(): void
+  children: ReactNode
+}) {
+  const title = useRef<HTMLHeadingElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const drag = useRef<{ pointer: number; x: number; y: number } | null>(null)
+  const [position, setPosition] = useState<{ x: number; y: number }>()
+  const [dragging, setDragging] = useState(false)
+  useEffect(() => {
+    title.current?.focus()
+  }, [])
+
+  function moveTo(x: number, y: number) {
+    const window = panel.current
+    const bounds = window?.parentElement
+    if (!window || !bounds) return
+    setPosition({
+      x: Math.max(8, Math.min(x, bounds.clientWidth - window.offsetWidth - 8)),
+      y: Math.max(
+        8,
+        Math.min(y, bounds.clientHeight - window.offsetHeight - 8)
+      ),
+    })
+  }
+
+  function endDrag(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current?.pointer !== event.pointerId) return
+    drag.current = null
+    setDragging(false)
+  }
+
+  return (
+    <aside
+      ref={panel}
+      className="assistant-dock"
+      id="assistant-dock"
+      data-floating={floating || undefined}
+      data-dragging={dragging || undefined}
+      style={
+        floating && position
+          ? ({
+              "--floating-left": `${position.x}px`,
+              "--floating-top": `${position.y}px`,
+            } as CSSProperties)
+          : undefined
+      }
+      aria-labelledby="assistant-title"
+    >
+      <header className="assistant-header">
+        <div
+          className="assistant-titlebar"
+          title={floating ? "拖动浮窗" : undefined}
+          onPointerDown={(event) => {
+            if (
+              !floating ||
+              !event.isPrimary ||
+              event.button !== 0 ||
+              !panel.current
+            )
+              return
+            drag.current = {
+              pointer: event.pointerId,
+              x: event.clientX - panel.current.offsetLeft,
+              y: event.clientY - panel.current.offsetTop,
+            }
+            event.currentTarget.setPointerCapture(event.pointerId)
+            title.current?.focus({ preventScroll: true })
+            setDragging(true)
+          }}
+          onPointerMove={(event) => {
+            const gesture = drag.current
+            if (gesture?.pointer === event.pointerId) {
+              moveTo(event.clientX - gesture.x, event.clientY - gesture.y)
+            }
+          }}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
+        >
+          <Sparkles aria-hidden className="size-4 text-primary" />
+          <h2
+            id="assistant-title"
+            ref={title}
+            tabIndex={floating ? 0 : -1}
+            aria-keyshortcuts={
+              floating ? "ArrowLeft ArrowRight ArrowUp ArrowDown" : undefined
+            }
+            className="grow text-sm font-semibold"
+            onKeyDown={(event) => {
+              if (!floating || !panel.current) return
+              const step = 24
+              const offset = {
+                ArrowLeft: [-step, 0],
+                ArrowRight: [step, 0],
+                ArrowUp: [0, -step],
+                ArrowDown: [0, step],
+              }[event.key]
+              if (!offset) return
+              event.preventDefault()
+              moveTo(
+                panel.current.offsetLeft + offset[0],
+                panel.current.offsetTop + offset[1]
+              )
+            }}
+          >
+            AI 协作
+          </h2>
+        </div>
+        <Button
+          className="assistant-mode"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={floating ? "停靠 AI 面板" : "浮动 AI 面板"}
+          title={floating ? "停靠到右侧" : "切换为可拖动浮窗"}
+          onClick={toggleFloating}
+        >
+          {floating ? <Minimize2 /> : <Maximize2 />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="收起 AI"
+          onClick={close}
+        >
+          <PanelRightClose />
+        </Button>
+      </header>
+      <Separator />
+      {children}
     </aside>
   )
 }

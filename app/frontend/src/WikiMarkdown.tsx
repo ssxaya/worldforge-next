@@ -86,6 +86,7 @@ export function WikiMarkdown({ text, state, onOpen, unstyled }: { text: string; 
         return target ? <WikiLink id={id} state={state} onOpen={onOpen}>{children}</WikiLink>
           : <span className="wiki-missing-link" title="引用目标不存在；不会自动创建条目">{children}（缺失）</span>;
       }
+      if (href?.startsWith('#')) return <a href={href}>{children}</a>;
       return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
     },
   }}>{text}</ReactMarkdown>;

@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { SettingsSelect } from "@/components/settings-select"
 import {
   articleIds,
   articles,
@@ -27,15 +28,19 @@ export function WorkspaceSearch({
   onClose,
   world,
   navigate,
+  formal = false,
 }: {
   open: boolean
   onClose: () => void
   world: World
   navigate: (path: string) => void
+  formal?: boolean
 }) {
   const [input, setInput] = useState("")
-  const query = input.trim().toLocaleLowerCase()
+  const [field, setField] = useState("")
+  const [submitted, submit] = useState<{ input: string; field: string }>()
   const sample = world.id === sampleWorld.id
+  const query = !formal ? input.trim().toLocaleLowerCase() : submitted?.field ? submitted.input : submitted?.input.trim() ?? ""
   const entries = sample
     ? articleIds.map((id) => ({
         title: articles[id].name,
@@ -54,8 +59,10 @@ export function WorkspaceSearch({
         icon: FileText,
       }))
     : []
-  const live = useWorkspaceRead(open && !sample && world.id && query ? world.id + ":" + query : "", () => api.search(world.id, query))
-  const results = sample ? [...entries, ...files].filter(({ title, text }) =>
+  const definitions = useWorkspaceRead(open && formal ? world.id : "", () => api.entry(world.id, world.id))
+  const live = useWorkspaceRead(open && formal && world.id && query ? JSON.stringify([world.id, query, submitted?.field]) : "",
+    () => api.search(world.id, query, submitted?.field || undefined))
+  const results = !formal ? [...entries, ...files].filter(({ title, text }) =>
     `${title} ${text}`.toLocaleLowerCase().includes(query)
   ) : (live.data?.matches ?? []).map(match => ({
     title: match.title, subtitle: match.source,
@@ -64,6 +71,8 @@ export function WorkspaceSearch({
   }))
   function close() {
     setInput("")
+    setField("")
+    submit(undefined)
     onClose()
   }
   return (
@@ -75,7 +84,7 @@ export function WorkspaceSearch({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>搜索</DialogTitle>
+          <DialogTitle>{formal ? "搜索世界" : "搜索"}</DialogTitle>
           <DialogDescription>
             {world.name}的 Wiki 条目和空间资料
           </DialogDescription>
@@ -83,7 +92,8 @@ export function WorkspaceSearch({
         <form
           onSubmit={(event) => {
             event.preventDefault()
-            if (results[0]) {
+            if (formal) submit({ input, field })
+            else if (results[0]) {
               navigate(results[0].href)
               close()
             }
@@ -99,6 +109,13 @@ export function WorkspaceSearch({
               placeholder="搜索条目和资料…"
             />
           </div>
+          {formal && world.id && <>
+            <SettingsSelect label="按字段精确查找" value={field} onChange={setField} options={[
+              { value: "", label: "所有内容" }, ...(definitions.data?.definitions.filter(item => !item.system)
+                .map(item => ({ value: item.id, label: item.name })) ?? []),
+            ]} />
+            <Button type="submit" size="sm" variant="outline">搜索</Button>
+          </>}
         </form>
         <div className="grid gap-0.5">
           {(live.loading || live.error) ? <ReadStatus {...live} /> : results.length ? (

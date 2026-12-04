@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import {
   Ellipsis,
   ListTree,
@@ -8,18 +9,24 @@ import {
   Sparkles,
 } from "lucide-react"
 import { AssistantDock, type Quote } from "@/components/assistant-dock"
+import { LiveAssistantDock } from "@/components/live-assistant-dock"
+import { BlueprintTaskProgress, LiveCollaborationSettings, LiveTasks, statuses } from "@/components/live-collaboration"
+import { SettingsDirectory } from "@/components/settings-directory"
+import { CollaborationContext, useCollaboration } from "@/hooks/use-collaboration"
+import { useCreationChat } from "@/hooks/use-creation-chat"
 import { ReadingPage, SelectedSource } from "@/components/article-view"
 import { DirectoryTree } from "@/components/directory-tree"
 import { fileLabel, ReadStatus, wikiRows } from "@/components/live-workspace"
 import { isLiveWorldTab, LiveWorldTab } from "@/components/live-world-tabs"
 import type { ResourceQuote } from "@/components/live-space"
-import type { DirtyHandle } from "@/hooks/useDirtyGuard"
+import { useDirtyGuard, type DirtyHandle } from "@/hooks/useDirtyGuard"
 import { api, WORKSPACE_CHANGED } from "@/api"
-import { errorText, readEntryNotes, saveWorkspace, useWorkspaceRead } from "@/workspace-data"
+import { emptyState, entryNotes, errorText, readEntryNotes, saveWorkspace, useWorkspaceRead, workspaceState } from "@/workspace-data"
+import { WikiPreviewCard, WikiPreviewLoader } from "@/WikiMarkdown"
 import { WorldForm } from "@/components/live-world"
 import { WorldSwitch } from "@/components/world-switch"
 import { useWorldFavorites } from "@/hooks/use-world-favorites"
-import type { WorldList, WorldSummary } from "../../contracts/workspace-read"
+import type { DirectoryEntry, WorldList, WorldSummary } from "../../contracts/workspace-read"
 import { NavigationSheet } from "@/components/navigation-sheet"
 import { OpenTabs } from "@/components/open-tabs"
 import {
@@ -65,11 +72,13 @@ import {
   pathFor,
   readSession,
   sampleWorld,
+  settingSections,
   viewTitle,
   writeSession,
   type ArticleId,
   type Change,
   type SourceId,
+  type SettingSection,
   type World,
 } from "@/world"
 
@@ -115,6 +124,7 @@ export default function App() {
   const worlds = demo ? demoWorlds : liveWorlds
   const { current, tabs, openTabs, open, close, move, expansion } = useWorkbenchNavigation(worlds, demo)
   const { area, item } = current
+  const currentSummary = list?.worlds.find(entry => entry.id === current.world)
   const deleted = list?.deletedWorlds?.find(entry => entry.id === current.world)
   const blueprint = useWorkspaceRead(demo ? "" : current.world, async () => readEntryNotes(await api.entry(current.world, current.world)), !deleted && (area === "home" || item === "overview"), revision)
   const world =
@@ -141,16 +151,22 @@ export default function App() {
   const activeTab = viewKey(current)
   const [toolbar, setToolbar] = useState<HTMLSpanElement | null>(null)
   const editors = useRef(new Map<string, DirtyHandle>())
-  const [resourceQuotes, setResourceQuotes] = useState<ResourceQuote[]>([])
   const scroll = useRef<HTMLDivElement>(null)
   const assistantToggle = useRef<HTMLButtonElement>(null)
   const returnAssistantFocus = useRef(false)
   const [drawer, setDrawer] = useState<"main" | "tree" | null>(null)
+  const [pins, setPins] = useState<DirectoryEntry[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   const [assistantMode, setAssistantMode] = useState<
     "closed" | "docked" | "floating"
   >("closed")
   const assistantOpen = assistantMode !== "closed"
+  const chat = useCreationChat()
+  const collaboration = useCollaboration(!demo && (assistantOpen || Boolean(current.world) && area === "home" || openTabs.some(tab => ["tasks", "settings", "create"].includes(tab.area))),
+    () => setRevision(value => value + 1))
+  const worldTasks = collaboration.view?.tasks.filter(task => (task.conversation?.worldId ?? task.command?.worldId) === current.world) ?? []
+  const lastTask = worldTasks.at(-1)
+  useDirtyGuard(undefined, () => !demo && chat.dirty)
   const [log, setLog] = useState(() =>
     readSession<EditLog>(storage.log, {
       editions: readSession<Edits>("mage-tower-workbench.editions", {}),
@@ -198,7 +214,9 @@ export default function App() {
   }
 
   async function setWorldDeleted(entry: WorldSummary, isDeleted: boolean) {
-    if (isDeleted && openTabs.some(tab => tab.world === entry.id && editors.current.get(viewKey(tab))?.dirty())) {
+    const conversation = chat.draft(entry.id)
+    if (isDeleted && (conversation.message.trim() || conversation.quotes.length || conversation.pending ||
+        openTabs.some(tab => tab.world === entry.id && editors.current.get(viewKey(tab))?.dirty()))) {
       throw new Error("这个世界有未保存内容。请先保存或取消编辑。")
     }
     try {
@@ -217,9 +235,12 @@ export default function App() {
   }
 
   function quoteResource(quote: ResourceQuote) {
-    setResourceQuotes(list => list.some(item => item.resourceId === quote.resourceId && item.version === quote.version && item.start === quote.start && item.end === quote.end)
-      ? list : [...list, quote])
+    chat.addQuote(quote)
     setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+  }
+
+  function pinEntry(entry: DirectoryEntry) {
+    setPins(previous => previous.some(item => item.id === entry.id) ? previous : [...previous, entry])
   }
 
   function closeAssistant() {
@@ -316,21 +337,21 @@ export default function App() {
     />
   )
   const treeType = directoryFor(current)
-  const treeTitle = treeType === "wiki" ? "Wiki 目录" : "资料目录"
-  const tree = treeType && (
+  const treeTitle = !demo && area === "settings" ? "设置" : treeType === "wiki" ? "Wiki 目录" : "资料目录"
+  const tree = !demo && area === "settings" ? <SettingsDirectory view={current} navigate={navigate} /> : treeType && (
     <DirectoryTree
       key={treeType}
       current={current}
       type={treeType}
       expansion={expansion}
       navigate={navigate}
-      liveEntries={demo ? undefined : treeType === "wiki" ? wikiEntries : fileEntries}
+      liveEntries={demo ? undefined : treeType === "wiki" ? wikiRows(entries, true) : fileEntries}
       status={demo ? undefined : <ReadStatus {...(treeType === "wiki" ? wiki : files)} />}
     />
   )
 
   return (
-    <TooltipProvider delayDuration={350}>
+    <CollaborationContext.Provider value={collaboration}><TooltipProvider delayDuration={350}>
       <SidebarProvider className="workbench-provider">
         <div
           className="workbench-grid"
@@ -389,8 +410,9 @@ export default function App() {
                   select={navigate}
                   close={closeTab}
                   move={move}
-                  labelFor={demo ? undefined : (view) => (view.area === "wiki" ? wikiEntries : view.area === "space" ? fileEntries : [])
-                    .find(row => row.id === view.item)?.title ?? viewTitle(view)}
+                  labelFor={demo ? undefined : (view) => settingSections.find(([section]) => view.area === "settings" && section === view.item)?.[1] ??
+                    (view.area === "wiki" ? wikiEntries : view.area === "space" ? fileEntries : [])
+                      .find(row => row.id === view.item)?.title ?? viewTitle(view)}
                 />
                 <div className="workspace-actions">
                   {!demo && <span className="article-toolbar-slot" ref={setToolbar} />}
@@ -478,6 +500,15 @@ export default function App() {
               </header>
               {(demo ? tabs : openTabs).map((tab) => {
                 const key = viewKey(tab)
+                if (!demo && tab.area === "settings") {
+                  const active = key === activeTab
+                  return <TabsContent forceMount value={key} key={key} hidden={!active}
+                    className="workspace-scroll live-tab" ref={active ? scroll : undefined}>
+                    <LiveCollaborationSettings section={tab.item as SettingSection} worldId={tab.world} revision={revision}
+                      active={active} changed={() => setRevision(value => value + 1)}
+                      ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />
+                  </TabsContent>
+                }
                 if (!demo && tab.area === "create") {
                   const archived = list?.deletedWorlds?.find(entry => entry.id === tab.world)
                   const draft = list?.worlds.find(entry => entry.id === tab.world) ?? archived
@@ -489,14 +520,19 @@ export default function App() {
                     </Page> : <ReadStatus {...worldList} /> :
                       <WorldForm world={draft} list={list} active={active} revision={revision} refresh={setConfirmed}
                         navigate={navigate} section={tab.item} archived={Boolean(archived)}
+                        begin={archived ? undefined : quote => {
+                          if (quote) quoteResource(quote)
+                          else setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+                        }}
                         ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />}
+                    {!archived && <BlueprintTaskProgress worldId={draft?.id} />}
                   </TabsContent>
                 }
                 if (!demo && isLiveWorldTab(tab)) return <LiveWorldTab key={key} view={tab}
                   world={worlds.find(candidate => candidate.id === tab.world) ?? emptyWorld}
                   active={key === activeTab} revision={revision} entries={tab.world === current.world ? entries : []} toolbar={toolbar} scroll={scroll}
                   editorRef={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }}
-                  navigate={navigate} quote={quoteResource} />
+                  navigate={navigate} quote={quoteResource} pin={pinEntry} />
                 return key === activeTab ? null : (
                   <TabsContent key={key} value={key} />
                 )
@@ -504,8 +540,8 @@ export default function App() {
               {!demo && deleted && <div className="px-4 py-2 text-sm" role="status">
                 此世界已删除。可以在世界菜单的「管理世界」中恢复。
               </div>}
-              {(demo || !isLiveWorldTab(current) && area !== "create") && <TabsContent
-                className="workspace-scroll"
+              {(demo || !isLiveWorldTab(current) && area !== "create" && area !== "settings") && <TabsContent
+                className={demo ? "workspace-scroll" : "workspace-scroll live-tab"}
                 value={activeTab}
                 ref={scroll}
               >
@@ -519,6 +555,12 @@ export default function App() {
                       draft={savedDraft}
                       live={demo ? undefined : {
                         wikiCount: wikiEntries.length, fileCount: fileEntries.length,
+                        tasks: worldTasks.length,
+                        task: lastTask && <ResourceRow href={pathFor(world.id, "tasks", lastTask.id)} title={lastTask.title} description={statuses[lastTask.status]} />,
+                        blueprint: <div className="mt-4">
+                          <ReadStatus {...blueprint} />
+                          <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, "create")}>编辑世界蓝图</a></Button>
+                        </div>,
                         recent: (wikiEntries.length || fileEntries.length || wiki.error || files.error || wiki.loading || files.loading) ? <>
                           <ReadStatus {...wiki} /><ReadStatus {...files} />
                           {wikiEntries.slice(0, 3).map(row => <ResourceRow key={row.id} href={pathFor(world.id, "wiki", row.id)} title={row.title} description="Wiki" />)}
@@ -527,11 +569,7 @@ export default function App() {
                       }}
                     />
                   ))}
-                {!demo && area === "home" && world.id && item === "worlds" && <Page title="世界蓝图">
-                  <ReadStatus {...blueprint} />
-                  <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, "create")}>编辑世界蓝图</a></Button>
-                </Page>}
-                {area === "tasks" && <TaskQueue isSample={isSample} />}
+                {area === "tasks" && (demo ? <TaskQueue isSample={isSample} /> : <LiveTasks worldId={current.world} selected={item} />)}
                 {area === "history" && (
                   <ChangeHistory changes={isSample ? log.changes : []} />
                 )}
@@ -602,7 +640,21 @@ export default function App() {
               </TabsContent>}
             </Tabs>
           </main>
-          {assistantOpen && (
+          {assistantOpen && !demo && <LiveAssistantDock
+            worldId={currentSummary?.id ?? ""} revision={revision} navigate={navigate}
+            floating={assistantMode === "floating"}
+            toggleFloating={() => setAssistantMode(assistantMode === "floating" ? "docked" : "floating")}
+            close={closeAssistant} draft={chat.draft(current.world)}
+            edit={change => chat.edit(current.world, change)}
+            send={(session, modelRevision, mode) => {
+              if (currentSummary) void chat.send(currentSummary.id, currentSummary.name, session, modelRevision, collaboration.act, mode)
+            }}
+            removeQuote={quote => chat.removeQuote(current.world, quote)}
+            openFile={quote => navigate(pathFor(quote.worldId, "space", quote.resourceId, quote.version,
+              quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined))}
+            files={files.data?.files ?? []} quoteFile={quoteResource}
+          />}
+          {assistantOpen && demo && (
             <AssistantDock
               key={world.id}
               isSample={isSample}
@@ -633,9 +685,26 @@ export default function App() {
             onClose={() => setSearchOpen(false)}
             world={world}
             navigate={navigate}
+            formal={!demo}
           />
+          {!demo && current.world && pins.length > 0 && createPortal(
+            <div className="wiki-previews" aria-label="固定的 Wiki 预览">
+              <WikiPreviewLoader.Provider value={async id => {
+                const owner = [...entries, ...pins].find(entry => entry.id === id)?.worldId ?? current.world
+                return entryNotes(await api.entry(owner, id))
+              }}>
+                {pins.filter(entry => entry.worldId === current.world).map((entry, index) => <WikiPreviewCard key={entry.id}
+                  id={entry.id} index={index} state={workspaceState({
+                    object: { id: "", worldId: current.world, fields: {} }, linked: [], revision: 0,
+                    definitions: emptyState.definitions, resources: [], versions: [],
+                  }, [...entries, ...pins])}
+                  onOpen={id => navigate(pathFor(entries.find(item => item.id === id)?.worldId ?? entry.worldId, "wiki", id))}
+                  onClose={() => setPins(previous => previous.filter(item => item.id !== entry.id))} />)}
+              </WikiPreviewLoader.Provider>
+            </div>, document.body
+          )}
         </div>
       </SidebarProvider>
-    </TooltipProvider>
+    </TooltipProvider></CollaborationContext.Provider>
   )
 }

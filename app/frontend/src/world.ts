@@ -102,6 +102,8 @@ export const areas = {
   settings: "设置",
 } as const
 export type Area = keyof typeof areas
+export const settingSections = [["collaboration", "协作设置"], ["model", "模型连接"], ["protection", "内容保护"]] as const
+export type SettingSection = (typeof settingSections)[number][0]
 export const initialItems: Record<Area, string> = {
   home: "worlds",
   tasks: "queue",
@@ -130,15 +132,16 @@ export function pathFor(world: string, area: Area, item = initialItems[area], ve
 
 export function routeFor(hash: string, worlds: World[], demo = true): View {
   const segments = hash.slice(1).split("/")
-  if (!demo && segments[0] === "wiki" && worldIdentity.test(segments[1] ?? "")) {
-    return { world: segments[1], area: "wiki", item: worldIdentity.test(segments[2] ?? "") ? segments[2] : "index" }
+  const [prefix, worldId = "", legacyEntry = ""] = segments
+  if (!demo && prefix === "wiki" && worldIdentity.test(worldId)) {
+    return { world: worldId, area: "wiki", item: worldIdentity.test(legacyEntry) ? legacyEntry : "index" }
   }
-  const nested = segments[0] === "world"
+  const nested = prefix === "world"
   const world =
-    nested && (demo ? worlds.some((entry) => entry.id === segments[1]) : worldIdentity.test(segments[1] ?? ""))
-      ? segments[1]
+    nested && (demo ? worlds.some((entry) => entry.id === worldId) : worldIdentity.test(worldId))
+      ? worldId
       : demo ? sampleWorld.id : ""
-  const [section, item, versionPart] = nested ? segments.slice(2) : segments
+  const [section = "", item = "", versionPart = ""] = nested ? segments.slice(2) : segments
   if (!Object.hasOwn(areas, section))
     return { world, area: "home", item: "worlds" }
   const area = section as Area
@@ -149,15 +152,15 @@ export function routeFor(hash: string, worlds: World[], demo = true): View {
     create: ["draft", "notes", "outline"],
     wiki: ["overview", "index", ...(demo ? articleIds : ["definitions"]), "timeline"],
     space: ["overview", "files", "checks", ...(demo ? sourceIds : [])],
-    settings: ["collaboration"],
+    settings: demo ? ["collaboration"] : settingSections.map(([key]) => key),
   }
-  const parsed = !demo && area === "space" ? /^v([1-9]\d*)(?:-(\d+)-(\d+))?$/.exec(versionPart ?? "") : null
+  const parsed = !demo && area === "space" ? /^v([1-9]\d*)(?:-(\d+)-(\d+))?$/.exec(versionPart) : null
   const version = Number(parsed?.[1])
   const start = Number(parsed?.[2]), end = Number(parsed?.[3])
   return {
     world,
     area,
-    item: items[area].includes(item) || (!demo && world && ["wiki", "space", "history", "tasks"].includes(area) && worldIdentity.test(item ?? "")) ? item : initialItems[area],
+    item: items[area].includes(item) || (!demo && (world || area === "tasks") && ["wiki", "space", "history", "tasks"].includes(area) && worldIdentity.test(item)) ? item : initialItems[area],
     version: Number.isSafeInteger(version) && version > 0 ? version : undefined,
     selection: Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start ? { start, end } : undefined,
   }

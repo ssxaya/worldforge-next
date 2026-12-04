@@ -14,6 +14,7 @@ import { Page, ResourceRow } from './workspace-pages.tsx';
 import { LiveDirectory, ReadStatus } from './live-workspace.tsx';
 import { Button } from './ui/button.tsx';
 import { Card, CardContent } from './ui/card.tsx';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx';
 import { Input } from './ui/input.tsx';
 
 type WikiProps = {
@@ -192,14 +193,18 @@ export function LiveHistory({ worldId, id, entries, active, revision }: Pick<Wik
 }
 
 function HistoryRow({ record }: { record: EntryHistoryRecord }) {
-  const [open, setOpen] = useState(false);
-  return <details className="live-box" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>修订 {record.revision} · {new Date(record.createdAt).toLocaleString()}</summary>
-    {open && record.changes.map(change => <Fragment key={change.id}>
-      <div><h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
-      <div><h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>
-    </Fragment>)}
-  </details>;
+  return <Collapsible className="live-box">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span>修订 {record.revision} · {new Date(record.createdAt).toLocaleString()}</span>
+      <CollapsibleTrigger asChild><Button variant="outline" size="sm">查看变更</Button></CollapsibleTrigger>
+    </div>
+    <CollapsibleContent>
+      {record.changes.map(change => <Fragment key={change.id}>
+        <div><h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
+        <div><h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>
+      </Fragment>)}
+    </CollapsibleContent>
+  </Collapsible>;
 }
 
 function HistoryVersion({ object, snapshot }: { object: ContentObject | null; snapshot: HistoricalEntry | null }) {

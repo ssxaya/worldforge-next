@@ -1,0 +1,178 @@
+import { forwardRef, useId, useRef, useState } from 'react';
+import type { AgentAction, AgentTask, Target } from '../../../contracts/collaboration.ts';
+import { PolicyForm } from './policy-form.tsx';
+import { useDirtyGuard, type DirtyHandle } from '../hooks/useDirtyGuard.ts';
+import { api } from '../api.ts';
+import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
+import { errorText, useWorkspaceRead } from '../workspace-data.ts';
+import { ReadStatus } from './live-workspace.tsx';
+import { ModelSettingsPanel } from './live-model-settings.tsx';
+import { pathFor, settingSections, type SettingSection } from '../world.ts';
+import { CreationProposal, ProposedStructure } from './creation-proposal.tsx';
+import { SettingsSelect } from './settings-select.tsx';
+import { LiveSettingsFrame as SettingsPage } from './module-view.tsx';
+import { Page, TaskRecord } from './workspace-pages.tsx';
+import { Button } from './ui/button.tsx';
+import { Input } from './ui/input.tsx';
+import { Label } from './ui/label.tsx';
+
+export const statuses: Record<AgentTask['status'], string> = {
+  queued: '排队中', running: '执行中', waiting: '等待授权', blocked: '权限禁止',
+  paused: '已暂停', interrupted: '等待继续', conflict: '资料有冲突',
+  failed: '执行失败', completed: '已完成', cancelled: '已取消',
+};
+const operationLabels = { read: '读取', create: '创建', modify: '修改', delete: '删除', save: '保存', apply: '应用成果' };
+
+export function CollaborationStatus() {
+  const { view, connection, error, retry } = useLiveCollaboration();
+  return <ReadStatus loading={!view && connection === 'opening'} error={error || (connection === 'offline' ? '协作连接暂时中断。' : undefined)} retry={retry} />;
+}
+
+export const LiveCollaborationSettings = forwardRef<DirtyHandle, { section: SettingSection; worldId?: string; revision: number; active: boolean; changed(): void }>(function LiveCollaborationSettings({ section, worldId, revision, active, changed }, ref) {
+  const { view, act } = useLiveCollaboration();
+  const nameId = useId();
+  const [scope, setScope] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [protectionKind, setProtectionKind] = useState<Target['kind']>('object');
+  const [targetId, setTargetId] = useState('');
+  const [objectId, setObjectId] = useState('');
+  const sessionId = useRef<string | undefined>(undefined);
+  const policyForm = useRef<DirtyHandle>(null);
+  const modelForm = useRef<DirtyHandle>(null);
+  useDirtyGuard(ref, () => busy || Boolean(name || policyForm.current?.dirty() || modelForm.current?.dirty() || targetId));
+  const protectionWorld = section === 'protection' ? worldId ?? '' : '';
+  const directory = useWorkspaceRead(protectionWorld, () => api.directory(protectionWorld), active, revision);
+  const root = useWorkspaceRead(protectionWorld, () => api.entry(protectionWorld, protectionWorld), active, revision);
+  const policy = scope ? view?.sessions.find(session => session.id === scope)?.policy : view?.defaults;
+  const entries = directory.data?.entries ?? [];
+  const definitions = (root.data?.definitions ?? []).filter(definition => !definition.system);
+  const files = useWorkspaceRead(protectionWorld, () => api.files(protectionWorld), active, revision);
+  const resources = Array.from(new Map([...(root.data?.resources ?? []), ...(files.data?.files ?? [])]
+    .filter(resource => resource.worldId === worldId).map(file => [file.id, file])).values());
+  const options = protectionKind === 'object' ? entries.map(entry => ({ id: entry.id, name: entry.title }))
+    : protectionKind === 'resource' ? resources.map(file => ({ id: file.id, name: file.path })) : definitions;
+  const targetName = (target: Target) => entries.find(entry => entry.id === target.id)?.title ?? definitions.find(field => field.id === target.id)?.name ?? resources.find(file => file.id === target.id)?.path;
+  const protectedTargets = view?.protections.filter(item => item.enabled && targetName(item.target)
+    && (!item.target.objectId || entries.some(entry => entry.id === item.target.objectId))) ?? [];
+
+  async function save(action: AgentAction) {
+    setBusy(true); setError(''); setNotice('');
+    try { return await act(action); } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  }
+  const title = settingSections.find(([key]) => key === section)?.[1] ?? '设置';
+  return <SettingsPage title={title}>
+    {section === 'model' ? <ModelSettingsPanel active={active} ref={modelForm} changed={changed} /> : <CollaborationStatus />}
+    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {view && section === 'collaboration' && <>
+      <SettingsSelect label="设置范围" accessibleLabel="协作设置范围" disabled={busy} value={scope}
+        onChange={value => { if (!policyForm.current?.dirty() || window.confirm('放弃尚未保存的协作设置？')) setScope(value); }}
+        options={[{ value: '', label: '新会话默认设置' }, ...view.sessions.map(session => ({ value: session.id, label: session.name }))]} />
+      {policy && <PolicyForm workbench ref={policyForm} key={scope} busy={busy} policy={policy} save={async (input, expectedVersion) => {
+        const updated = await save({ type: 'policy.update', ...(scope ? { sessionId: scope } : {}), policy: input, expectedVersion });
+        if (!updated) return;
+        setNotice('协作设置已保存。');
+        return scope ? updated.sessions.find(session => session.id === scope)?.policy : updated.defaults;
+      }} />}
+      <form className="settings-section" onSubmit={async event => {
+        event.preventDefault();
+        if (!name.trim() || policyForm.current?.dirty() && !window.confirm('放弃尚未保存的协作设置并新建会话？')) return;
+        const id = sessionId.current ?? crypto.randomUUID();
+        sessionId.current = id;
+        if (await save({ type: 'session.create', id, name: name.trim() })) { sessionId.current = undefined; setName(''); setScope(id); }
+      }}><div className="preference-row"><Label htmlFor={nameId}>新协作会话名称</Label><Input className="settings-control" id={nameId} required value={name} maxLength={100} disabled={busy} onChange={event => { setName(event.target.value); sessionId.current = undefined; }} /></div>
+        <div className="settings-actions"><Button size="sm" variant="outline" disabled={busy || !name.trim()}>新建协作会话</Button></div></form>
+    </>}
+    {section === 'protection' && (!worldId ? <p className="reading-description">选择一个世界后，可以设置它的内容保护。</p> : view && <section>
+        <p className="reading-description">保护跨会话生效。AI 修改受保护内容需要本任务的明确授权。</p>
+        <ReadStatus {...directory} /><ReadStatus {...root} /><ReadStatus {...files} />
+        <form onSubmit={async event => {
+          event.preventDefault();
+          if (!targetId) return;
+          const target: Target = { kind: protectionKind, id: targetId, ...(protectionKind === 'field' && objectId ? { objectId } : {}) };
+          const previous = view.protections.find(item => item.target.kind === target.kind && item.target.id === target.id && item.target.objectId === target.objectId);
+          if (await save({ type: 'protection.set', target, enabled: true, expectedVersion: previous?.version ?? 0 })) { setTargetId(''); setNotice('内容保护已保存。'); }
+        }}>
+          <SettingsSelect label="保护范围" disabled={busy} value={protectionKind} onChange={next => { setProtectionKind(next as Target['kind']); setTargetId(''); setObjectId(''); }}
+            options={[{ value: 'object', label: '条目或世界蓝图' }, { value: 'field', label: '字段值' }, { value: 'definition', label: '字段定义及其值' }, { value: 'resource', label: '资料或正文文件' }]} />
+          <SettingsSelect label="保护内容" disabled={busy} value={targetId} onChange={setTargetId}
+            options={[{ value: '', label: '请选择' }, ...options.map(option => ({ value: option.id, label: option.name }))]} />
+          {protectionKind === 'field' && <SettingsSelect label="字段所在条目" disabled={busy} value={objectId} onChange={setObjectId}
+            options={[{ value: '', label: '所有采用此字段的条目' }, ...entries.map(entry => ({ value: entry.id, label: entry.title }))]} />}
+          <div className="settings-actions"><Button size="sm" disabled={busy || !targetId}>保护所选内容</Button></div>
+        </form>
+        <ul>{protectedTargets.map(item => <li className="preference-row" key={item.key}>
+          <span>{targetName(item.target)}{item.target.objectId && ' · ' + targetName({ kind: 'object', id: item.target.objectId })}</span>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void save({ type: 'protection.set', target: item.target, enabled: false, expectedVersion: item.version })}>取消保护</Button>
+        </li>)}</ul>
+      </section>)}
+  </SettingsPage>;
+});
+
+export function LiveTaskCard({ task, children }: { task: AgentTask; children?: React.ReactNode }) {
+  const { act } = useLiveCollaboration();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function control(type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel') {
+    setBusy(true); setError('');
+    try { await act({ type, id: task.id, expectedVersion: task.version }); }
+    catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  }
+  return <article className="task-record" id={task.id} data-task-id={task.id}>
+    <TaskRecord title={task.title} status={statuses[task.status]} step={task.step}>
+    {error && <p role="alert">{error}</p>}{task.error && <p role="alert">{task.error}</p>}
+    {children}
+    {task.conversation?.reply?.blueprint && <details className="wiki-document" open={task.needed.length > 0}>
+      <summary>查看蓝图建议</summary><pre className="live-notes">{task.conversation.reply.blueprint}</pre>
+    </details>}
+    <CreationProposal task={task} />
+    {task.needed.length > 0 && <ul>{task.needed.map(item => <li key={item.key}>{operationLabels[item.operation]}{item.target && ' · ' + item.target.id} · {item.reason}</li>)}</ul>}
+    <div className="live-actions">
+      {['waiting', 'blocked'].includes(task.status) && <Button size="sm" disabled={busy} onClick={() => void control('task.approve')}>仅授权本任务列出的操作</Button>}
+      {['running', 'queued', 'waiting', 'blocked'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.pause')}>暂停任务</Button>}
+      {(['paused', 'interrupted'].includes(task.status) || task.status === 'failed' && task.retryable !== false) && <Button size="sm" disabled={busy} onClick={() => void control('task.resume')}>继续原任务</Button>}
+      {!['completed', 'cancelled'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</Button>}
+    </div>
+    </TaskRecord>
+  </article>;
+}
+
+export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: string }) {
+  const { view } = useLiveCollaboration();
+  const { data: directory } = useWorkspaceRead(worldId ?? '', () => api.directory(worldId!));
+  const tasks = view?.tasks.filter(task => !worldId || (task.conversation?.worldId ?? task.command?.worldId) === worldId) ?? [];
+  const ordered = [...tasks].reverse().sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
+  return <Page title="任务">
+    <CollaborationStatus />
+    {view && ordered.length === 0 && <p className="panel-empty">暂无任务。</p>}
+    {ordered.map(task => <LiveTaskCard key={task.id} task={task}>
+      {task.conversation?.reply && <p className="live-notes">{task.conversation.reply.message}</p>}
+      {directory && task.command?.changes.filter(change => change.type === 'object.update').map(change => <p key={change.id}>拟修改 {directory.entries.find(entry => entry.id === change.id)?.title ?? change.id}</p>)}
+    </LiveTaskCard>)}
+  </Page>;
+}
+
+export function BlueprintTaskProgress({ worldId }: { worldId?: string }) {
+  const { view } = useLiveCollaboration();
+  if (!worldId) return null;
+  const tasks = view?.tasks.filter(item => item.conversation?.worldId === worldId) ?? [];
+  const latest = tasks.at(-1);
+  const applied = tasks.findLast(item => item.receipt && item.conversation?.reply?.structure?.entries.length)?.conversation?.reply?.structure;
+  const proposals = tasks.filter(item => item.conversation?.mode === 'suggest' && item.status === 'completed' &&
+    (item.conversation.reply?.blueprint || item.conversation.reply?.structure));
+  if (!latest) return null;
+  return <section className="reading-page live-panel" aria-label="蓝图协作进度" data-task-id={latest.id}>
+    <h2>蓝图协作进度</h2>
+    <p role="status">{statuses[latest.status]}。{latest.step}</p>
+    <a href={pathFor(worldId, 'tasks', latest.id)}>查看蓝图协作任务</a>
+    {applied && <div className="live-box"><h3>上次写入的条目与关系</h3><ProposedStructure structure={applied} applied /></div>}
+    {proposals.length > 0 && <div className="live-box" aria-label="蓝图待确认建议">
+      <p>确认创建只使用已保存的草案。这里的建议可以先编辑、采纳或稍后处理。</p>
+      {proposals.map(proposal => <div key={proposal.id} className="live-box"><h3>{proposal.title}</h3><CreationProposal task={proposal} editable /></div>)}
+    </div>}
+  </section>;
+}

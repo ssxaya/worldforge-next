@@ -37,16 +37,18 @@ export function ResourceRow({
   title,
   description,
   file = false,
+  accessibleLabel,
 }: {
   href: string
   title: string
   description?: string
   file?: boolean
+  accessibleLabel?: string
 }) {
   const Icon = file ? FileText : BookOpen
   return (
     <Button asChild variant="ghost" className="asset-row">
-      <a href={href}>
+      <a href={href} aria-label={accessibleLabel}>
         <Icon />
         <span className="min-w-0 grow truncate">{title}</span>
         {description && <span className="asset-folder">{description}</span>}
@@ -76,6 +78,20 @@ export function Page({
   )
 }
 
+export function TaskRecord({ title, status, step, children }: {
+  title: string; status: string; step: string; children: ReactNode
+}) {
+  return <Card size="sm" className="workspace-section">
+    <CardHeader><CardTitle role="heading" aria-level={3}>{title}</CardTitle></CardHeader>
+    <CardContent className="grid justify-items-start gap-3">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Badge variant="secondary">{status}</Badge><span>{step}</span>
+      </div>
+      {children}
+    </CardContent>
+  </Card>
+}
+
 export function HomeDashboard({
   world,
   changes,
@@ -85,7 +101,7 @@ export function HomeDashboard({
   world: World
   changes: Change[]
   draft?: WorldDraft
-  live?: { wikiCount: number; fileCount: number; recent: ReactNode }
+  live?: { wikiCount: number; fileCount: number; recent: ReactNode; blueprint?: ReactNode; tasks?: number; task?: ReactNode }
 }) {
   const demo = world.id === sampleWorld.id
   const overview = [
@@ -103,7 +119,7 @@ export function HomeDashboard({
     },
     {
       label: "任务记录",
-      count: demo ? 1 : 0,
+      count: live?.tasks ?? (demo ? 1 : 0),
       href: pathFor(world.id, "tasks"),
       icon: ClipboardList,
     },
@@ -180,7 +196,7 @@ export function HomeDashboard({
                   <ChevronRight />
                 </a>
               </Button>
-            ) : (
+            ) : live?.task || (
               <p className="panel-empty">暂无任务。</p>
             )}
             {draft && (
@@ -198,6 +214,7 @@ export function HomeDashboard({
           </CardContent>
         </Card>
       </div>
+      {live?.blueprint}
     </section>
   )
 }

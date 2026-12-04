@@ -1,0 +1,96 @@
+import { useRef, useState } from 'react';
+import { ApiClientError } from '../../../client/index.ts';
+import type { AgentAction, AgentTask } from '../../../contracts/collaboration.ts';
+import type { CreationStructure } from '../../../contracts/creation-chat.ts';
+import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
+import { errorText } from '../workspace-data.ts';
+import { pathFor } from '../world.ts';
+import { Button } from './ui/button.tsx';
+import { Input } from './ui/input.tsx';
+import { Textarea } from './ui/textarea.tsx';
+
+const empty: CreationStructure = { entries: [], relations: [] };
+
+export function ProposedStructure({ structure, applied = false }: { structure: CreationStructure; applied?: boolean }) {
+  const names = new Map(structure.entries.map(entry => [entry.key, entry.title]));
+  return <>
+    {structure.entries.length > 0 && <ul aria-label={applied ? '已写入条目' : '拟新增条目'}>{structure.entries.map(entry => <li key={entry.key}>
+      <strong>{entry.title}</strong>{entry.body && <p className="live-notes">{entry.body}</p>}
+      {entry.fields?.map((field, i) => <p key={i}>{field.name} · {field.value}</p>)}
+    </li>)}</ul>}
+    {structure.relations.length > 0 && <ul aria-label={applied ? '已写入关系' : '拟新增关系'}>{structure.relations.map((relation, i) => <li key={i}>
+      {names.get(relation.source)} → {relation.title} → {names.get(relation.target)}
+    </li>)}</ul>}
+    {!!structure.openQuestions?.length && <ul aria-label="待决定的问题">{structure.openQuestions.map((question, i) => <li key={i}>{question}</li>)}</ul>}
+  </>;
+}
+
+function ProposalEditor({ task }: { task: AgentTask }) {
+  const reply = task.conversation!.reply!;
+  const { act } = useLiveCollaboration();
+  const [blueprint, setBlueprint] = useState(reply.blueprint ?? '');
+  const [structure, setStructure] = useState(reply.structure ?? empty);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef<Extract<AgentAction, { type: 'task.adopt' }> | undefined>(undefined);
+  const locked = busy || Boolean(pending.current);
+  const hasChanges = Boolean(blueprint.trim() || structure.entries.length);
+  const updateEntry = (index: number, entry: CreationStructure['entries'][number]) => setStructure(old => ({ ...old, entries: old.entries.map((item, i) => i === index ? entry : item) }));
+  const updateRelation = (index: number, relation: CreationStructure['relations'][number]) => setStructure(old => ({ ...old, relations: old.relations.map((item, i) => i === index ? relation : item) }));
+  async function apply() {
+    if (busy) return;
+    pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, blueprint: blueprint.trim() || undefined, structure };
+    setBusy(true); setError('');
+    try { await act(pending.current); pending.current = undefined; }
+    catch (cause) {
+      if (cause instanceof ApiClientError && cause.status < 500) pending.current = undefined;
+      setError(errorText(cause));
+    } finally { setBusy(false); }
+  }
+  return <details className="live-box">
+    <summary>编辑并采纳建议</summary>
+    <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void apply(); }}>
+      <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>
+      {blueprint && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setBlueprint('')}>移除蓝图建议</Button>}
+      {structure.entries.map((entry, i) => <fieldset key={entry.key} className="live-box" disabled={locked}>
+        <legend>拟新增条目 {i + 1}</legend>
+        <label>条目名称<Input required value={entry.title} maxLength={120} onChange={event => updateEntry(i, { ...entry, title: event.target.value })} /></label>
+        <label>正文<Textarea value={entry.body ?? ''} maxLength={4000} onChange={event => updateEntry(i, { ...entry, body: event.target.value })} /></label>
+        {entry.fields?.map((field, j) => <div key={j} className="grid gap-1">
+          <label>字段名称<Input required value={field.name} maxLength={80} onChange={event => updateEntry(i, { ...entry, fields: entry.fields!.map((item, k) => k === j ? { ...item, name: event.target.value } : item) })} /></label>
+          <label>字段值<Input required value={field.value} maxLength={1000} onChange={event => updateEntry(i, { ...entry, fields: entry.fields!.map((item, k) => k === j ? { ...item, value: event.target.value } : item) })} /></label>
+          <Button type="button" variant="ghost" size="sm" onClick={() => updateEntry(i, {
+            ...entry, fields: entry.fields?.filter((_, index) => index !== j),
+          })}>移除此字段建议</Button>
+        </div>)}
+        <Button type="button" variant="ghost" size="sm" onClick={() => setStructure(old => ({ ...old, entries: old.entries.filter(item => item.key !== entry.key), relations: old.relations.filter(item => item.source !== entry.key && item.target !== entry.key) }))}>移除此条目及关联建议</Button>
+      </fieldset>)}
+      {structure.relations.map((relation, i) => <fieldset className="live-box" key={i} disabled={locked}>
+        <legend>拟新增关系 {i + 1}</legend>
+        <label>关系名称<Input required value={relation.title} maxLength={120} onChange={event => updateRelation(i, { ...relation, title: event.target.value })} /></label>
+        {(['source', 'target'] as const).map(key => <label key={key}>{key === 'source' ? '起点' : '终点'}<select value={relation[key]} onChange={event => updateRelation(i, { ...relation, [key]: event.target.value })}>
+          {structure.entries.map(entry => <option key={entry.key} value={entry.key}>{entry.title}</option>)}
+        </select></label>)}
+        <Button type="button" variant="ghost" size="sm" onClick={() => setStructure(old => ({ ...old, relations: old.relations.filter((_, index) => index !== i) }))}>移除此关系建议</Button>
+      </fieldset>)}
+      {error && <p role="alert">{error}</p>}
+      <Button type="submit" disabled={busy || !hasChanges}>{pending.current ? '核对并重试原申请' : '采纳并申请写入'}</Button>
+    </form>
+  </details>;
+}
+
+export function CreationProposal({ task, editable = false }: { task: AgentTask; editable?: boolean }) {
+  const conversation = task.conversation;
+  const { view } = useLiveCollaboration();
+  const reply = conversation?.reply;
+  if (!conversation || !reply) return null;
+  const adopted = view?.tasks.findLast(item => item.adoption?.proposalId === task.id && !['cancelled', 'conflict', 'failed'].includes(item.status));
+  return <>
+    {conversation.quotes.length > 0 && <ul aria-label="建议依据">{conversation.quotes.map((quote, i) => <li key={i}>
+      <a href={pathFor(quote.worldId, 'space', quote.resourceId, quote.version, quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined)}>引用资料 {i + 1} · v{quote.version}</a>
+    </li>)}</ul>}
+    {reply.structure && <ProposedStructure structure={reply.structure} />}
+    {adopted && <a href={pathFor(conversation.worldId, 'tasks', adopted.id)}>查看采纳任务</a>}
+    {editable && !adopted && reply.basedOnRevision !== undefined && (reply.blueprint || !!reply.structure?.entries.length) && <ProposalEditor key={task.id} task={task} />}
+  </>;
+}

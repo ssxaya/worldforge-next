@@ -1,4 +1,5 @@
 import { Settings } from "lucide-react"
+import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -31,6 +32,17 @@ const preferences = [
     values: ["提供建议", "协助起草", "深入共创"],
   },
 ] as const
+
+export function LiveSettingsFrame({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="reading-page form-page settings-page">
+    <header className="reading-header">
+      <div className="reading-kicker"><Settings />设置</div>
+      <h1>{title}</h1>
+    </header>
+    <Separator />
+    {children}
+  </section>
+}
 
 export function DraftPage({
   section,

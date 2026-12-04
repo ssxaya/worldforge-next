@@ -24,3 +24,30 @@
 .live-tab :is(.wiki-note, small) { color: var(--muted-foreground); }
 .live-tab [role="alert"] { color: var(--destructive); }
 .live-tab .entry-directory-details summary { cursor: pointer; }
+.settings-page .settings-control { width: min(60%, 16rem); min-width: 0; }
+.settings-page :is(.settings-actions, .settings-section), .task-record .live-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px;
+}
+.settings-page .settings-section { display: block; border-top: 1px solid var(--border); }
+.settings-page :is(.settings-details, .settings-help) { padding-block: 8px; }
+.settings-page [role="alert"], .assistant-dock .task-record [role="alert"] { color: var(--destructive); }
+.task-record { max-width: 100%; margin-block: 10px; overflow-wrap: anywhere; }
+:is(.task-record, .live-tab) .live-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+.assistant-dock .assistant-select { min-width: 0; max-width: 8rem; height: 26px; font-size: 12px; }
+.world-manager-list { display: grid; gap: 6px; max-height: 50dvh; overflow: auto; }
+.world-manager-list > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.wiki-previews { position: fixed; inset: 0; pointer-events: none; z-index: 30; }
+:is(.wiki-previews > aside, .wiki-hover-preview) {
+  position: fixed; width: min(340px, calc(100vw - 24px)); max-height: min(430px, calc(100vh - 24px));
+  padding: 14px; overflow: auto; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); color: var(--foreground); box-shadow: 0 8px 30px #0005;
+}
+.wiki-previews > aside { pointer-events: auto; }
+.wiki-hover-preview { z-index: 40; }
+.wiki-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.wiki-previews .wiki-preview-heading { cursor: move; touch-action: none; }
+.wiki-preview-heading button { padding: 4px 8px; border-radius: 6px; background: var(--secondary); color: var(--secondary-foreground); }
+@media (max-width: 420px) {
+  .settings-page .preference-row { display: grid; gap: 6px; }
+  .settings-page .settings-control { width: 100%; }
+}

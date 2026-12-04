@@ -11,9 +11,11 @@ test('copied dashboard reads real Wiki data and the favorite restores after relo
   await expect(dashboard.getByRole('link', { name: /Wiki 条目 1/ })).toBeVisible();
   await expect(dashboard.getByRole('link', { name: '继续阅读的真实条目' })).toHaveAttribute('href', pageFor(world, 'wiki', entry).slice(1));
   await expect(dashboard.getByText('任务动态')).toBeVisible();
-  await page.getByRole('button', { name: '收藏当前世界' }).press('Enter');
+  const switcher = page.getByRole('button', { name: '选择世界 · 仪表盘验收' });
+  await switcher.press('Enter');
+  await page.getByRole('menuitem', { name: '收藏当前世界' }).press('Enter');
   const favorite = page.getByRole('navigation', { name: '工作台导航' }).getByRole('link', { name: '仪表盘验收' });
-  await expect(favorite).toBeFocused();
+  await expect(switcher).toBeFocused();
   await page.reload();
   await expect(favorite).toBeVisible();
   await page.getByRole('button', { name: '选择世界 · 仪表盘验收' }).click();
