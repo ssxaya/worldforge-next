@@ -1,17 +1,9 @@
 import type { ReactNode } from "react"
-import { BookOpenText, FileText, Link2 } from "lucide-react"
-import ReactMarkdown from "react-markdown"
-import { api } from "@/api"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Page, ResourceRow } from "@/components/workspace-pages"
-import { emptyState, readEntryNotes, useWorkspaceRead, workspaceState } from "@/workspace-data"
 import { pathFor } from "@/world"
-import { resourceText, textResourceKind, titleOf } from "../../../client/wiki"
 import type { DirectoryEntry } from "../../../contracts/workspace-read"
-import type { Resource } from "../../../contracts/workspace"
 
 export function ReadStatus({ error, loading, retry }: {
   error?: string
@@ -55,72 +47,4 @@ export function LiveDirectory({ world, type, rows, status, children }: {
       </CardContent>
     </Card>
   </Page>
-}
-
-export function LiveArticle({ world, id, revision, entries }: {
-  world: string; id: string; revision: number; entries: DirectoryEntry[]
-}) {
-  const entry = useWorkspaceRead(id, async () => {
-    const detail = await api.entry(world, id)
-    return { detail, ...await readEntryNotes(detail) }
-  }, true, revision)
-  if (!entry.data) return <Page title="Wiki"><ReadStatus {...entry} /></Page>
-  const { detail, notes, notesUnavailable } = entry.data
-  const title = titleOf(workspaceState(detail), detail.object)
-  const group = wikiRows(entries).find(row => row.id === id)?.group ?? "Wiki"
-  const edges = <div className="flex flex-wrap gap-2">
-    {detail.linked.map(link => <Button key={link.id} variant="outline" size="sm" asChild>
-      <a href={pathFor(link.worldId, "wiki", link.id)}><BookOpenText />{link.title}</a>
-    </Button>)}
-  </div>
-  return <article className="reading-page entry-page" aria-labelledby="entry-title">
-    <header className="reading-header">
-      <div className="reading-kicker"><BookOpenText aria-hidden /> {group}</div>
-      <h1 id="entry-title">{title}</h1>
-    </header>
-    <ReadStatus {...entry} />
-    <Tabs defaultValue="reading" className="gap-0">
-      <TabsList variant="line" aria-label="条目视图" className="entry-tabs">
-        <TabsTrigger value="reading">正文</TabsTrigger>
-        <TabsTrigger value="fields">字段</TabsTrigger>
-        <TabsTrigger value="links">关系</TabsTrigger>
-      </TabsList>
-      <TabsContent value="reading">
-        <div className="rich-text">{notesUnavailable ? <p>正文保留为原件。</p> : <ReactMarkdown skipHtml disallowedElements={["img"]}>{notes}</ReactMarkdown>}</div>
-        {detail.linked.length > 0 && <section className="entry-related">
-          <h2><Link2 className="size-4" aria-hidden />关联条目</h2>{edges}
-        </section>}
-      </TabsContent>
-      <TabsContent value="fields">
-        <dl className="property-list">
-          {detail.definitions.filter(def => !def.id.startsWith("sys.") && detail.object.fields[def.id]?.length).map(def =>
-            <div className="contents" key={def.id}><dt>{def.name}</dt><dd>{detail.object.fields[def.id].map(value => typeof value === "object" ? JSON.stringify(value) : String(value)).join("、")}</dd></div>)}
-        </dl>
-      </TabsContent>
-      <TabsContent value="links" className="pt-5">{edges}</TabsContent>
-    </Tabs>
-  </article>
-}
-
-export function LiveFile({ file, revision }: { file: Resource; revision: number }) {
-  const { title, group } = fileLabel(file.path)
-  const version = useWorkspaceRead(file.id + ":" + file.version, () => api.resourceVersion(file.worldId, file.id, file.version), true, revision)
-  const mime = version.data?.mime
-  const kind = mime && textResourceKind(file.path, mime)
-  let content: string | undefined
-  if (kind && version.data) {
-    try { content = resourceText({ ...emptyState, resourceVersions: [version.data] }, file.id, file.version) }
-    catch { /* Keep the original available through the file API. */ }
-  }
-  return <article className="reading-page entry-page" aria-labelledby="file-title">
-    <header className="reading-header">
-      <div className="reading-kicker"><FileText aria-hidden /> {group}</div>
-      <h1 id="file-title">{title}</h1>
-      {mime && <Badge variant="outline">{kind === "markdown" ? "Markdown" : mime}</Badge>}
-    </header>
-    <ReadStatus {...version} />
-    <div className="rich-text">
-      {content === undefined ? version.data && <p>此资料无法预览。</p> : kind === "markdown" ? <ReactMarkdown skipHtml disallowedElements={["img"]}>{content}</ReactMarkdown> : <pre>{content}</pre>}
-    </div>
-  </article>
 }

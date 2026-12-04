@@ -112,7 +112,8 @@ export const initialItems: Record<Area, string> = {
   settings: "collaboration",
 }
 
-export type View = { world: string; area: Area; item: string }
+export type SourceSelection = { start: number; end: number }
+export type View = { world: string; area: Area; item: string; version?: number; selection?: SourceSelection }
 
 export function directoryFor({ area, item }: View) {
   if (area === "wiki" && item !== "overview" && item !== "timeline")
@@ -122,8 +123,9 @@ export function directoryFor({ area, item }: View) {
   return null
 }
 
-export function pathFor(world: string, area: Area, item = initialItems[area]) {
-  return `#${!world || world === sampleWorld.id ? "" : `world/${world}/`}${area}/${item}`
+export function pathFor(world: string, area: Area, item = initialItems[area], version?: number, selection?: SourceSelection) {
+  return `#${!world || world === sampleWorld.id ? "" : `world/${world}/`}${area}/${item}` +
+    (version ? `/v${version}${selection ? `-${selection.start}-${selection.end}` : ""}` : "")
 }
 
 export function routeFor(hash: string, worlds: World[], demo = true): View {
@@ -136,7 +138,7 @@ export function routeFor(hash: string, worlds: World[], demo = true): View {
     nested && (demo ? worlds.some((entry) => entry.id === segments[1]) : worldIdentity.test(segments[1] ?? ""))
       ? segments[1]
       : demo ? sampleWorld.id : ""
-  const [section, item] = nested ? segments.slice(2) : segments
+  const [section, item, versionPart] = nested ? segments.slice(2) : segments
   if (!Object.hasOwn(areas, section))
     return { world, area: "home", item: "worlds" }
   const area = section as Area
@@ -145,19 +147,25 @@ export function routeFor(hash: string, worlds: World[], demo = true): View {
     tasks: ["queue"],
     history: ["changes"],
     create: ["draft", "notes", "outline"],
-    wiki: ["overview", "index", ...(demo ? articleIds : []), "timeline"],
+    wiki: ["overview", "index", ...(demo ? articleIds : ["definitions"]), "timeline"],
     space: ["overview", "files", "checks", ...(demo ? sourceIds : [])],
     settings: ["collaboration"],
   }
+  const parsed = !demo && area === "space" ? /^v([1-9]\d*)(?:-(\d+)-(\d+))?$/.exec(versionPart ?? "") : null
+  const version = Number(parsed?.[1])
+  const start = Number(parsed?.[2]), end = Number(parsed?.[3])
   return {
     world,
     area,
     item: items[area].includes(item) || (!demo && world && ["wiki", "space", "history", "tasks"].includes(area) && worldIdentity.test(item ?? "")) ? item : initialItems[area],
+    version: Number.isSafeInteger(version) && version > 0 ? version : undefined,
+    selection: Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start ? { start, end } : undefined,
   }
 }
 
 export function viewTitle(view: View) {
   if (view.item === "overview") return areas[view.area]
+  if (view.item === "definitions") return "字段定义"
   if (view.area === "wiki")
     return view.item === "timeline"
       ? "时间线"

@@ -10,7 +10,10 @@ import {
 import { AssistantDock, type Quote } from "@/components/assistant-dock"
 import { ReadingPage, SelectedSource } from "@/components/article-view"
 import { DirectoryTree } from "@/components/directory-tree"
-import { fileLabel, LiveArticle, LiveDirectory, LiveFile, ReadStatus, wikiRows } from "@/components/live-workspace"
+import { fileLabel, ReadStatus, wikiRows } from "@/components/live-workspace"
+import { isLiveWorldTab, LiveWorldTab } from "@/components/live-world-tabs"
+import type { ResourceQuote } from "@/components/live-space"
+import type { DirtyHandle } from "@/hooks/useDirtyGuard"
 import { api, WORKSPACE_CHANGED } from "@/api"
 import { useWorkspaceRead } from "@/workspace-data"
 import { NavigationSheet } from "@/components/navigation-sheet"
@@ -100,7 +103,7 @@ export default function App() {
     .filter(world => world.status === "created")
     .map(world => ({ id: world.id, name: world.name, notes: "" })), [worldList.data])
   const worlds = demo ? demoWorlds : liveWorlds
-  const { current, tabs, open, close, move, expansion } = useWorkbenchNavigation(worlds, demo)
+  const { current, tabs, openTabs, open, close, move, expansion } = useWorkbenchNavigation(worlds, demo)
   const { area, item } = current
   const world =
     worlds.find((entry) => entry.id === current.world) ?? (demo ? sampleWorld : emptyWorld)
@@ -109,11 +112,6 @@ export default function App() {
   const entries = wiki.data?.entries ?? []
   const wikiEntries = wikiRows(entries)
   const fileEntries = files.data?.files.map(file => ({ id: file.id, ...fileLabel(file.path) })) ?? []
-  const activeFile = files.data?.files.find(file => file.id === item)
-  const wikiDirectory = <LiveDirectory world={current.world} type="wiki" rows={wikiEntries}
-    status={(wiki.error || wiki.loading) && <ReadStatus {...wiki} />} />
-  const fileDirectory = <LiveDirectory world={current.world} type="space" rows={fileEntries}
-    status={(files.error || files.loading) && <ReadStatus {...files} />} />
   const worldLanding = <Page title="我的世界">
     <ReadStatus {...worldList} />
     {worlds.map(entry => <ResourceRow key={entry.id} href={pathFor(entry.id, "home")} title={entry.name} />)}
@@ -122,6 +120,9 @@ export default function App() {
   </Page>
   const isSample = world.id === sampleWorld.id
   const activeTab = viewKey(current)
+  const [toolbar, setToolbar] = useState<HTMLSpanElement | null>(null)
+  const editors = useRef(new Map<string, DirtyHandle>())
+  const [resourceQuotes, setResourceQuotes] = useState<ResourceQuote[]>([])
   const scroll = useRef<HTMLDivElement>(null)
   const assistantToggle = useRef<HTMLButtonElement>(null)
   const returnAssistantFocus = useRef(false)
@@ -170,6 +171,17 @@ export default function App() {
       setAssistantMode((mode) => (mode === "docked" ? "closed" : mode))
     }
     open(path)
+  }
+
+  function closeTab(path: string) {
+    if (editors.current.get(path)?.dirty() && !window.confirm("放弃此页签尚未保存的修改？")) return
+    close(path)
+  }
+
+  function quoteResource(quote: ResourceQuote) {
+    setResourceQuotes(list => list.some(item => item.resourceId === quote.resourceId && item.version === quote.version && item.start === quote.start && item.end === quote.end)
+      ? list : [...list, quote])
+    setAssistantMode(mode => mode === "closed" ? "docked" : mode)
   }
 
   function closeAssistant() {
@@ -333,12 +345,13 @@ export default function App() {
                   tabs={tabs}
                   current={activeTab}
                   select={navigate}
-                  close={close}
+                  close={closeTab}
                   move={move}
                   labelFor={demo ? undefined : (view) => (view.area === "wiki" ? wikiEntries : view.area === "space" ? fileEntries : [])
                     .find(row => row.id === view.item)?.title ?? viewTitle(view)}
                 />
                 <div className="workspace-actions">
+                  {!demo && <span className="article-toolbar-slot" ref={setToolbar} />}
                   <span role="status" className="save-notice">
                     {notice}
                   </span>
@@ -421,13 +434,18 @@ export default function App() {
                   )}
                 </div>
               </header>
-              {tabs.map((tab) => {
+              {(demo ? tabs : openTabs).map((tab) => {
                 const key = viewKey(tab)
+                if (!demo && isLiveWorldTab(tab)) return <LiveWorldTab key={key} view={tab}
+                  world={worlds.find(candidate => candidate.id === tab.world) ?? emptyWorld}
+                  active={key === activeTab} revision={revision} entries={tab.world === current.world ? entries : []} toolbar={toolbar} scroll={scroll}
+                  editorRef={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }}
+                  navigate={navigate} quote={quoteResource} />
                 return key === activeTab ? null : (
                   <TabsContent key={key} value={key} />
                 )
               })}
-              <TabsContent
+              {(demo || !isLiveWorldTab(current)) && <TabsContent
                 className="workspace-scroll"
                 value={activeTab}
                 ref={scroll}
@@ -455,9 +473,7 @@ export default function App() {
                   <ChangeHistory changes={isSample ? log.changes : []} />
                 )}
                 {area === "wiki" &&
-                  (!demo ? (!current.world ? worldLanding : item === "timeline" ? <TimelinePage /> :
-                    item === "overview" ? <><WorldOverview world={world} />{wikiDirectory}</> : item === "index" ? wikiDirectory :
-                    <LiveArticle key={item} world={current.world} id={item} revision={revision} entries={entries} />) :
+                  (!demo ? worldLanding :
                   articleId ? (
                     <ReadingPage
                       id={articleId}
@@ -475,11 +491,7 @@ export default function App() {
                     <WikiIndex isSample={isSample} />
                   ))}
                 {area === "space" &&
-                  (!demo ? (!current.world ? worldLanding : activeFile ?
-                    <LiveFile key={activeFile.id} file={activeFile} revision={revision} /> :
-                    item === "checks" ? <ChecksPage isSample={false} /> :
-                    item === "overview" ? <><SpaceOverview world={world} />{fileDirectory}</> : item === "files" ? fileDirectory :
-                    <Page title="资料">{files.data && <p role="alert">找不到此资料。</p>}<ReadStatus {...files} /></Page>) :
+                  (!demo ? worldLanding :
                   sourceId ? (
                     <SelectedSource
                       key={sourceId}
@@ -524,7 +536,7 @@ export default function App() {
                     }}
                   />
                 )}
-              </TabsContent>
+              </TabsContent>}
             </Tabs>
           </main>
           {assistantOpen && (

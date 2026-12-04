@@ -11,3 +11,6 @@ const app = await createApplication({
 app.server.listen(Number(process.env.WORLDFORGE_API_PORT), '127.0.0.1');
 process.once('SIGINT', () => void app.close());
 process.once('SIGTERM', () => void app.close());
+process.on('message', async message => {
+  if (message?.type === 'shutdown') { await app.close(); process.disconnect?.(); }
+});

@@ -1,0 +1,40 @@
+import type { Ref } from "react"
+import type { DirectoryEntry } from "../../../contracts/workspace-read"
+import type { DirtyHandle } from "@/hooks/useDirtyGuard"
+import { viewKey } from "@/hooks/use-workbench-navigation"
+import { LiveFile, LiveSpace, type ResourceQuote } from "@/components/live-space"
+import { LiveDefinitions, LiveEntry, LiveHistory, LiveWikiIndex } from "@/components/live-wiki"
+import { ChecksPage, SpaceOverview, TimelinePage, WorldOverview } from "@/components/workspace-pages"
+import { TabsContent } from "@/components/ui/tabs"
+import { pathFor, type View, type World } from "@/world"
+import "@/styles/live-controls.css"
+
+export function isLiveWorldTab(view: View) {
+  return view.world && ["wiki", "space", "history"].includes(view.area)
+}
+
+export function LiveWorldTab({ view, world, active, revision, entries, toolbar, navigate, scroll, editorRef, quote }: {
+  view: View; world: World; active: boolean; revision: number; entries: DirectoryEntry[];
+  toolbar: HTMLElement | null; navigate(path: string): void;
+  scroll: Ref<HTMLDivElement>; editorRef: Ref<DirtyHandle>; quote(value: ResourceQuote): void;
+}) {
+  const { world: worldId, area, item } = view
+  const common = { active, revision, worldId }
+  const wiki = { ...common, entries, navigate }
+  let page
+  if (area === "wiki") {
+    if (item === "timeline") page = <TimelinePage />
+    else if (item === "overview") page = <WorldOverview world={world} />
+    else if (item === "index") page = <LiveWikiIndex ref={editorRef} {...wiki} />
+    else if (item === "definitions") page = <LiveDefinitions ref={editorRef} {...wiki} />
+    else page = <LiveEntry ref={editorRef} {...wiki} id={item} toolbar={toolbar}
+      pin={(entry) => navigate(pathFor(entry.worldId, "wiki", entry.id))} />
+  } else if (area === "space") {
+    if (item === "checks") page = <ChecksPage isSample={false} />
+    else if (item === "overview") page = <SpaceOverview world={world} />
+    else if (item === "files") page = <LiveSpace ref={editorRef} {...common} worldName={world.name} overview={false} />
+    else page = <LiveFile ref={editorRef} {...common} id={item} initialVersion={view.version} focus={view.selection} quote={quote} />
+  } else page = <LiveHistory {...common} entries={entries} id={item === "changes" ? undefined : item} />
+  return <TabsContent forceMount value={viewKey(view)} hidden={!active}
+    className="workspace-scroll live-tab" ref={active ? scroll : undefined}>{page}</TabsContent>
+}

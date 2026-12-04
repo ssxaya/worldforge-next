@@ -38,7 +38,7 @@ function revealNavigation(expanded: Record<string, boolean>, view: View) {
 }
 
 export function viewKey(view: View) {
-  return pathFor(view.world, view.area, view.item)
+  return pathFor(view.world, view.area, view.item, view.version, view.selection)
 }
 
 export function useWorkbenchNavigation(worlds: World[], demo: boolean) {
@@ -103,5 +103,5 @@ export function useWorkbenchNavigation(worlds: World[], demo: boolean) {
     })
   }
 
-  return { current, tabs, open, close, move, expansion }
+  return { current, tabs, openTabs, open, close, move, expansion }
 }
