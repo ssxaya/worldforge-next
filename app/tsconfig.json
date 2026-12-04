@@ -14,5 +14,5 @@
     "paths": { "@/*": ["./frontend/src/*"] },
     "types": ["node", "vite/client"]
   },
-  "include": ["backend", "frontend", "contracts", "client", "tests", "scripts/*.ts", "playwright.config.ts"]
+  "include": ["backend", "contracts", "client", "tests", "scripts/*.ts", "playwright.config.ts"]
 }
