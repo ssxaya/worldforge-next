@@ -356,6 +356,7 @@ export default function App() {
         <div
           className="workbench-grid"
           data-assistant={assistantMode}
+          data-formal={!demo || undefined}
           data-context={Boolean(tree)}
         >
           <Sidebar

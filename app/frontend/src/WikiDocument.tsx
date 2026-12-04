@@ -6,6 +6,7 @@ import { WikiMarkdown, type OpenEntry } from './WikiMarkdown.tsx';
 import type { DirtyHandle } from './hooks/useDirtyGuard.ts';
 import { useWorkspaceRead } from './workspace-data.ts';
 import { Button } from './components/ui/button.tsx';
+import { Textarea } from './components/ui/textarea.tsx';
 export interface DocumentHandle extends DirtyHandle { collect(): BodyDraft[]; flush(): void }
 const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx').then(module => ({ default: module.MarkdownEditor })));
 const bodyKey = (ref: ReturnType<typeof bodyRefs>[number]) => `${ref.fieldId}:${ref.resource}:${ref.version}`;
@@ -51,16 +52,27 @@ export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; 
       : text.trim() ? <WikiMarkdown text={text} state={state} onOpen={onOpen} unstyled /> : <p className="reading-description">还没有正文。</p>}
   </section>;
   return <section className="wiki-document" aria-label="条目正文">
-    {loaded.error && <button type="button" onClick={loaded.retry}>重新读取正文</button>}
-    <div className="wiki-toolbar"><div className="view-tabs"><button aria-pressed={mode === 'read' || !editing} onClick={() => changeMode('read')}>阅读正文</button><button disabled={Boolean(readError)} aria-pressed={editing && mode === 'edit'} onClick={() => changeMode('edit')}>编辑正文</button><button disabled={Boolean(readError)} aria-pressed={editing && mode === 'source'} onClick={() => changeMode('source')}>正文源码</button></div></div>
-    {refs.length > 1 && <label>正文资源<select aria-label="选择正文资源" value={active} onChange={e => { flush(); setSelected(e.target.value); if (loadVersion) setMode('read'); setGeneration(n => n + 1); }}>{refs.map(r => <option key={bodyKey(r)} value={bodyKey(r)}>{r.fieldName} · {r.resource.slice(0, 8)} · v{r.version}</option>)}</select></label>}
-    {!refs.length && <p className="wiki-note">还没有正文。编辑并保存条目时会一同添加。</p>}
+    <div className="wiki-document-toolbar">
+      <h3>正文</h3>
+      <div className="wiki-editor-modes" role="group" aria-label="正文显示方式">
+        <Button size="sm" variant="ghost" aria-pressed={mode === 'read' || !editing} onClick={() => changeMode('read')}>阅读正文</Button>
+        <Button size="sm" variant="ghost" aria-pressed={editing && mode === 'edit'} disabled={Boolean(readError)} onClick={() => changeMode('edit')}>编辑正文</Button>
+        <Button size="sm" variant="ghost" aria-pressed={editing && mode === 'source'} disabled={Boolean(readError)} onClick={() => changeMode('source')}>正文源码</Button>
+      </div>
+    </div>
+    {loaded.error && <Button size="sm" variant="outline" onClick={loaded.retry}>重新读取正文</Button>}
+    {refs.length > 1 && <label className="wiki-control">正文资源<select aria-label="选择正文资源" value={active} onChange={e => { flush(); setSelected(e.target.value); if (loadVersion) setMode('read'); setGeneration(n => n + 1); }}>{refs.map(r => <option key={bodyKey(r)} value={bodyKey(r)}>{r.fieldName} · {r.resource.slice(0, 8)} · v{r.version}</option>)}</select></label>}
     {readError && <p className="inline-error" role={loaded.loading ? 'status' : 'alert'}>{readError}</p>}
-    {!readError && editing && mode !== 'read' && <div className="wiki-link-insert"><select aria-label="插入双链目标" value={linkId} onChange={e => setLinkId(e.target.value)}><option value="">选择已有条目</option>{state.objects.filter(o => o.id !== object.id).map(o => <option key={o.id} value={o.id}>{titleOf(state, o)}</option>)}</select><button disabled={!linkId} onClick={() => {
+    {!readError && editing && mode !== 'read' && <div className="wiki-action-row"><select aria-label="插入双链目标" value={linkId} onChange={e => setLinkId(e.target.value)}><option value="">选择已有条目</option>{state.objects.filter(o => o.id !== object.id).map(o => <option key={o.id} value={o.id}>{titleOf(state, o)}</option>)}</select><Button size="sm" variant="outline" disabled={!linkId} onClick={() => {
       const current = mode === 'edit' ? editor.current?.read() ?? text : text, target = state.objects.find(o => o.id === linkId);
       if (!target) return;
       store(current + `\n[[${target.id}|${titleOf(state, target).replace(/[\[\]|\n]/g, '')}]]`); setGeneration(n => n + 1);
-    }}>插入条目引用</button></div>}
-    {!readError && <div className="wiki-paper">{!editing || mode === 'read' ? <WikiMarkdown text={text} state={state} onOpen={onOpen} /> : mode === 'source' ? <textarea className="source-editor" aria-label="条目Markdown源码" value={text} onChange={e => store(e.target.value)} /> : <Suspense fallback={<p role="status">正在打开编辑器…</p>}><MarkdownEditor key={`${active}:${generation}`} ref={editor} value={text} onChange={store} /></Suspense>}</div>}
+    }}>插入条目引用</Button></div>}
+    {!readError && (!editing || mode === 'read' ? <div className="wiki-paper">
+      {text.trim() ? <div className="rich-text"><WikiMarkdown text={text} state={state} onOpen={onOpen} unstyled /></div> : <p className="wiki-note">还没有正文。可用「编辑正文」或「正文源码」开始撰写。</p>}
+    </div> : mode === 'source' ? <Textarea className="source-editor" spellCheck={false} aria-label="条目Markdown源码" value={text} onChange={e => store(e.target.value)} /> :
+      <div className="wiki-paper wiki-paper-editable"><Suspense fallback={<p role="status">正在打开编辑器…</p>}>
+        <MarkdownEditor key={`${active}:${generation}`} ref={editor} value={text} onChange={store} />
+      </Suspense></div>)}
   </section>;
 });

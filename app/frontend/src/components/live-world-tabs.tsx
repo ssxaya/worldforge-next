@@ -8,6 +8,7 @@ import { ChecksPage, SpaceOverview, TimelinePage, WorldOverview } from "@/compon
 import { TabsContent } from "@/components/ui/tabs"
 import { pathFor, type View, type World } from "@/world"
 import "@/styles/live-controls.css"
+import "@/styles/wiki-controls.css"
 
 export function isLiveWorldTab(view: View) {
   return view.world && ["wiki", "space", "history"].includes(view.area)

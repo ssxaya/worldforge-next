@@ -227,12 +227,17 @@ export function LiveReadingPage({
           </TabsContent>
           <TabsContent value="fields">{fields}</TabsContent>
           <TabsContent value="links" forceMount hidden={tab !== "links"} className="pt-5">
-            {related.length ? edges : <p className="reading-description">暂无结构化关系。</p>}
-            <div className="wiki-workbench">{relations}</div>
+            <div className="wiki-relation-tools">
+              <section className="wiki-relation-overview" aria-label="关联条目">
+                <h2><Link2 aria-hidden />关联条目</h2>
+                {related.length ? edges : <p className="wiki-note">暂无结构化关系。</p>}
+              </section>
+              {relations}
+            </div>
           </TabsContent>
         </Tabs>
       {editor !== undefined && (
-        <div className="entry-editor wiki-workbench grid gap-3">{editor}</div>
+        <div className="entry-editor">{editor}</div>
       )}
     </article>
   )

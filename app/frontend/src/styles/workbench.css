@@ -222,6 +222,18 @@ a:focus-visible {
   width: 13px;
   height: 13px;
 }
+[data-formal] .open-tab [role="tab"] {
+  background: transparent;
+  border-color: transparent;
+}
+[data-formal] .open-tab:has(> [role="tab"]:focus-visible) {
+  outline: 1px solid var(--ring);
+  outline-offset: -2px;
+}
+[data-formal] .open-tab > [role="tab"]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .save-notice {
   color: var(--muted-foreground);
   font-size: 11px;

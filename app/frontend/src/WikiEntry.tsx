@@ -79,10 +79,12 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
         tab={readingTab} changeTab={setReadingTab} body={article} fields={fieldList}
         related={workbench.related} relations={workbench.details}
         editor={editing ? <section className="wiki-entry-editor" aria-label="条目阅读与编辑">
-          <h2 ref={editorHeading} tabIndex={-1} className="entry-editor-heading">编辑条目</h2>
-          <p className="wiki-note">正文和字段共同保存。切换正文显示方式不会丢掉草稿。</p>
+          <header className="wiki-editor-heading">
+            <h2 ref={editorHeading} tabIndex={-1} className="entry-editor-heading">编辑条目</h2>
+            <p className="wiki-note">正文和字段一起保存。</p>
+          </header>
           {base.revision !== state.revision && <p className="wiki-note">资料版本已变化；本地输入保留，保存时会核对冲突。</p>}
-          <div inert={busy || Boolean(pending)}>{article}{fieldList}</div>
+          <div className="wiki-editor-sections" inert={busy || Boolean(pending)}>{article}{fieldList}</div>
         </section> : undefined} />
     </>;
   }

@@ -31,20 +31,22 @@ export function wikiRows(entries: DirectoryEntry[], multipleLocations = false) {
   })
 }
 
-export function LiveDirectory({ world, type, rows, status, children }: {
+export function LiveDirectory({ world, type, rows, status, actions, empty, children }: {
   world: string
   type: "wiki" | "space"
   rows: { id: string; title: string; group: string }[]
   status?: ReactNode
+  actions?: ReactNode
+  empty?: ReactNode
   children?: ReactNode
 }) {
-  return <Page title={type === "wiki" ? "Wiki" : "资料"}>
+  return <Page title={type === "wiki" ? "Wiki" : "资料"} actions={actions}>
     {children}
     <Card size="sm" className="workspace-section">
       <CardContent className="asset-list">
         {status}
         {rows.map(row => <ResourceRow key={row.id} href={pathFor(world, type, row.id)} title={row.title} description={row.group} file={type === "space"} accessibleLabel={row.title} />)}
-        {!status && !rows.length && <p className="panel-empty">{type === "wiki" ? "这个世界还没有 Wiki 条目。" : "暂无资料。"}</p>}
+        {!status && !rows.length && (empty ?? <p className="panel-empty">{type === "wiki" ? "这个世界还没有 Wiki 条目。" : "暂无资料。"}</p>)}
       </CardContent>
     </Card>
   </Page>

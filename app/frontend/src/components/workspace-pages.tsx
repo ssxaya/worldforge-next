@@ -61,16 +61,18 @@ export function ResourceRow({
 export function Page({
   title,
   description,
+  actions,
   children,
 }: {
   title: string
   description?: ReactNode
+  actions?: ReactNode
   children: ReactNode
 }) {
   return (
     <section className="reading-page">
       <header className="reading-header">
-        <h1>{title}</h1>
+        {actions ? <div className="reading-title-row"><h1>{title}</h1>{actions}</div> : <h1>{title}</h1>}
         {description && <p className="reading-description">{description}</p>}
       </header>
       {children}

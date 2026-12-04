@@ -1,5 +1,5 @@
-import { Fragment, forwardRef, useRef, useState } from 'react';
-import { History } from 'lucide-react';
+import { Fragment, forwardRef, useId, useRef, useState } from 'react';
+import { BookOpen, ChevronRight, Folder, History, Link2, Plus, SlidersHorizontal } from 'lucide-react';
 import { newObject, relocate, resourceText, titleOf, valuesFor } from '../../../client/wiki.ts';
 import type { DirectoryEntry, EntryHistoryRecord, HistoricalEntry } from '../../../contracts/workspace-read.ts';
 import type { ContentObject, WorkspaceCommand } from '../../../contracts/workspace.ts';
@@ -34,6 +34,10 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ id: string; command: WorkspaceCommand }>();
+  const [creating, setCreating] = useState(false);
+  const formId = useId();
+  const createTrigger = useRef<HTMLButtonElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   useDirtyGuard(ref, () => busy || Boolean(pending) || !!name);
   async function create() {
     if (!root.data || busy) return;
@@ -43,7 +47,7 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
       const work = pending ?? newObject(state, worldId, name, 'entry', [], [], folder, location || undefined);
       setPending(work);
       await saveWorkspace(work.command, () => api.entry(worldId, work.id));
-      setPending(undefined); setName(''); navigate(pathFor(worldId, 'wiki', work.id));
+      setPending(undefined); setName(''); setCreating(false); navigate(pathFor(worldId, 'wiki', work.id));
     } catch (cause) {
       if (!(cause instanceof UncertainWorkspaceSave)) setPending(undefined);
       setError(errorText(cause));
@@ -51,19 +55,36 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
   }
   const visible = entries.filter(entry => entry.kind !== 'world');
   const names = new Map(visible.map(entry => [entry.id, entry.title]));
-  return <LiveDirectory world={worldId} type="wiki" rows={visible.map(entry => ({
+  const openCreate = () => {
+    if (creating) nameInput.current?.focus();
+    else setCreating(true);
+  };
+  const actions = <div className="wiki-actions">
+    <Button size="sm" variant="outline" asChild><a href={pathFor(worldId, 'wiki', 'definitions')}><SlidersHorizontal />字段定义</a></Button>
+    <Button ref={createTrigger} size="sm" onClick={openCreate} aria-expanded={creating} aria-controls={creating ? formId : undefined}><Plus />新建条目</Button>
+  </div>;
+  return <LiveDirectory world={worldId} type="wiki" actions={actions}
+    empty={<div className="wiki-directory-empty"><BookOpen aria-hidden /><p>这个世界还没有 Wiki 条目。</p></div>}
+    rows={visible.map(entry => ({
     id: entry.id, title: entry.title,
     group: entry.locations.map(id => names.get(id)).filter(Boolean).join('、') || 'Wiki',
   }))}>
-    <div className="dashboard-actions"><Button size="sm" asChild variant="outline"><a href={pathFor(worldId, 'wiki', 'definitions')}>字段定义</a></Button></div>
-    <form className="live-box" onSubmit={event => { event.preventDefault(); void create(); }}>
-      <label>条目名称<input value={name} required disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} /></label>
-      <label>条目类型<select value={folder ? 'folder' : 'entry'} disabled={busy || Boolean(pending)} onChange={event => setFolder(event.target.value === 'folder')}><option value="entry">普通条目</option><option value="folder">文件夹</option></select></label>
-      <label>初始位置<select value={location} disabled={busy || Boolean(pending)} onChange={event => setLocation(event.target.value)}><option value="">待整理</option>{entries.filter(entry => entry.folder).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>
-      <Button disabled={!root.data || busy || !name.trim()}>{pending ? '核对并重试原保存' : folder ? '创建文件夹' : '创建条目'}</Button>
+    {!creating && <ReadStatus {...root} />}
+    {creating && <form id={formId} className="wiki-form-card" onSubmit={event => { event.preventDefault(); void create(); }}>
+      <label className="wiki-control">条目名称<Input autoFocus ref={nameInput} value={name} required disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} /></label>
+      <div className="wiki-form-grid">
+        <label className="wiki-control">条目类型<select value={folder ? 'folder' : 'entry'} disabled={busy || Boolean(pending)} onChange={event => setFolder(event.target.value === 'folder')}><option value="entry">普通条目</option><option value="folder">文件夹</option></select></label>
+        <label className="wiki-control">初始位置<select value={location} disabled={busy || Boolean(pending)} onChange={event => setLocation(event.target.value)}><option value="">待整理</option>{entries.filter(entry => entry.folder).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</select></label>
+      </div>
       <ReadStatus {...root} />
       {error && <p role="alert">未保存。{error}</p>}
-    </form>
+      <div className="wiki-actions">
+        <Button type="button" size="sm" variant="ghost" disabled={busy || Boolean(pending)} onClick={() => {
+          setCreating(false); setName(''); setFolder(false); setLocation(''); setError(''); createTrigger.current?.focus();
+        }}>取消</Button>
+        <Button size="sm" disabled={!root.data || busy || !name.trim()}>{pending ? '核对并重试原保存' : folder ? '创建文件夹' : '创建条目'}</Button>
+      </div>
+    </form>}
   </LiveDirectory>;
 });
 
@@ -109,18 +130,25 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
   const related = detail.linked.map(link => ({ href: pathFor(link.worldId, 'wiki', link.id), title: link.title }));
   const details = <>
     {detail.object.fields['sys.kind']?.[0] !== 'relation' && <AddRelation ref={relation} state={state} worldId={worldId} id={id} entries={entries} execute={execute} />}
-    <details className="entry-directory-details"><summary>目录位置</summary>
-      <label>添加到<select value={destination} onChange={event => setDestination(event.target.value)} disabled={busy || Boolean(pending)}>
-        <option value="">选择文件夹</option>{entries.filter(entry => entry.folder && entry.id !== id).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-      </select></label>
-      <Button size="sm" variant="outline" disabled={busy || (!destination && !pending)} onClick={() => void updatePosition(false)}>{pending ? '核对并重试原保存' : '添加位置'}</Button>
-      <label>已有位置<select value={source} onChange={event => setSource(event.target.value)} disabled={busy || Boolean(pending)}>
-        <option value="">选择要移除的位置</option>{summary?.locations.map(parent => <option key={parent} value={parent}>{entries.find(entry => entry.id === parent)?.title ?? parent}</option>)}
-      </select></label>
-      <Button size="sm" variant="outline" disabled={busy || !source || Boolean(pending)} onClick={() => void updatePosition(true)}>移除此位置</Button>
-      {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    <details className="wiki-disclosure">
+      <summary><Folder aria-hidden />目录位置<ChevronRight aria-hidden /></summary>
+      <div className="wiki-disclosure-body">
+        <div className="wiki-action-row">
+          <label className="wiki-control">添加到<select value={destination} onChange={event => setDestination(event.target.value)} disabled={busy || Boolean(pending)}>
+            <option value="">选择文件夹</option>{entries.filter(entry => entry.folder && entry.id !== id).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+          </select></label>
+          <Button size="sm" variant="outline" disabled={busy || (!destination && !pending)} onClick={() => void updatePosition(false)}>{pending ? '核对并重试原保存' : '添加位置'}</Button>
+        </div>
+        <div className="wiki-action-row">
+          <label className="wiki-control">已有位置<select value={source} onChange={event => setSource(event.target.value)} disabled={busy || Boolean(pending)}>
+            <option value="">选择要移除的位置</option>{summary?.locations.map(parent => <option key={parent} value={parent}>{entries.find(entry => entry.id === parent)?.title ?? parent}</option>)}
+          </select></label>
+          <Button size="sm" variant="outline" disabled={busy || !source || Boolean(pending)} onClick={() => void updatePosition(true)}>移除此位置</Button>
+        </div>
+        {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+      </div>
     </details>
-    <Button asChild variant="outline" size="sm"><a href={pathFor(worldId, 'history', id)}><History />查看修改历史</a></Button>
+    <div className="wiki-actions wiki-history-action"><Button asChild variant="ghost" size="sm"><a href={pathFor(worldId, 'history', id)}><History />查看修改历史</a></Button></div>
   </>;
   return <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
     <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
@@ -153,16 +181,18 @@ const AddRelation = forwardRef<DirtyHandle, {
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
-  return <details className="entry-directory-details">
-    <summary>添加关系</summary>
-    <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <label>关系名称<Input value={name} required disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} /></label>
-      <label>关系目标<select value={target} required disabled={busy || Boolean(pending)} onChange={event => setTarget(event.target.value)}>
-        <option value="">选择条目</option>
-        {entries.filter(entry => entry.kind === 'entry' && entry.id !== id && !entry.relationDefinition).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-      </select></label>
-      <Button size="sm" variant="outline" disabled={busy || (!name.trim() || !target) && !pending}>{pending ? '核对并重试原保存' : '保存关系'}</Button>
+  return <details className="wiki-disclosure">
+    <summary><Link2 aria-hidden />添加关系<ChevronRight aria-hidden /></summary>
+    <form className="wiki-disclosure-body" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <div className="wiki-form-grid">
+        <label className="wiki-control">关系名称<Input value={name} required disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} /></label>
+        <label className="wiki-control">关系目标<select value={target} required disabled={busy || Boolean(pending)} onChange={event => setTarget(event.target.value)}>
+          <option value="">选择条目</option>
+          {entries.filter(entry => entry.kind === 'entry' && entry.id !== id && !entry.relationDefinition).map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+        </select></label>
+      </div>
       {error && <p role="alert">未保存。{error}</p>}
+      <div className="wiki-actions"><Button size="sm" disabled={busy || (!name.trim() || !target) && !pending}>{pending ? '核对并重试原保存' : '保存关系'}</Button></div>
     </form>
   </details>;
 });
@@ -173,11 +203,11 @@ async function entryNotesFromSummary(entries: DirectoryEntry[], worldId: string,
 
 export const LiveDefinitions = forwardRef<DirtyHandle, WikiProps>(function LiveDefinitions({ worldId, entries, active, revision }, ref) {
   const root = useWorkspaceRead(worldId, () => api.entry(worldId, worldId), active, revision);
-  return <section className="reading-page live-panel wiki-workbench"><ReadStatus {...root} />{root.data && <WikiDefinitions ref={ref} state={workspaceState(root.data, entries)} worldId={worldId} execute={command => saveWorkspace(command, async () => {
+  return <Page title="字段定义"><ReadStatus {...root} />{root.data && <WikiDefinitions ref={ref} state={workspaceState(root.data, entries)} worldId={worldId} execute={command => saveWorkspace(command, async () => {
     const next = await api.entry(worldId, worldId);
     root.retry();
     return workspaceState(next, entries);
-  })} />}</section>;
+  })} />}</Page>;
 });
 
 export function LiveHistory({ worldId, id, entries, active, revision }: Pick<WikiProps, 'worldId' | 'entries' | 'active' | 'revision'> & { id?: string }) {
