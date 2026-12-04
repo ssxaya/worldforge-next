@@ -15,7 +15,11 @@ import { isLiveWorldTab, LiveWorldTab } from "@/components/live-world-tabs"
 import type { ResourceQuote } from "@/components/live-space"
 import type { DirtyHandle } from "@/hooks/useDirtyGuard"
 import { api, WORKSPACE_CHANGED } from "@/api"
-import { useWorkspaceRead } from "@/workspace-data"
+import { errorText, readEntryNotes, saveWorkspace, useWorkspaceRead } from "@/workspace-data"
+import { WorldForm } from "@/components/live-world"
+import { WorldSwitch } from "@/components/world-switch"
+import { useWorldFavorites } from "@/hooks/use-world-favorites"
+import type { WorldList, WorldSummary } from "../../contracts/workspace-read"
 import { NavigationSheet } from "@/components/navigation-sheet"
 import { OpenTabs } from "@/components/open-tabs"
 import {
@@ -96,17 +100,26 @@ export default function App() {
     if (demo) return
     const changed = () => setRevision(value => value + 1)
     window.addEventListener(WORKSPACE_CHANGED, changed)
-    return () => window.removeEventListener(WORKSPACE_CHANGED, changed)
+    window.addEventListener("focus", changed)
+    return () => {
+      window.removeEventListener(WORKSPACE_CHANGED, changed)
+      window.removeEventListener("focus", changed)
+    }
   }, [])
   const worldList = useWorkspaceRead(demo ? "" : "worlds", api.worlds, true, revision)
-  const liveWorlds = useMemo(() => (worldList.data?.worlds ?? [])
-    .filter(world => world.status === "created")
-    .map(world => ({ id: world.id, name: world.name, notes: "" })), [worldList.data])
+  const [confirmed, setConfirmed] = useState<WorldList>()
+  const list = confirmed && confirmed.revision >= (worldList.data?.revision ?? -1) ? confirmed : worldList.data
+  const liveWorlds = useMemo(() => (list?.worlds ?? [])
+    .map(world => ({ id: world.id, name: world.name, notes: "" })), [list])
+  const { favorites, toggleFavorite } = useWorldFavorites()
   const worlds = demo ? demoWorlds : liveWorlds
   const { current, tabs, openTabs, open, close, move, expansion } = useWorkbenchNavigation(worlds, demo)
   const { area, item } = current
+  const deleted = list?.deletedWorlds?.find(entry => entry.id === current.world)
+  const blueprint = useWorkspaceRead(demo ? "" : current.world, async () => readEntryNotes(await api.entry(current.world, current.world)), !deleted && (area === "home" || item === "overview"), revision)
   const world =
     worlds.find((entry) => entry.id === current.world) ?? (demo ? sampleWorld : emptyWorld)
+  const displayedWorld = !demo && blueprint.data ? { ...world, notes: blueprint.data.notes } : world
   const wiki = useWorkspaceRead(demo ? "" : current.world, () => api.directory(current.world), true, revision)
   const files = useWorkspaceRead(demo ? "" : current.world, () => api.files(current.world), true, revision)
   const entries = wiki.data?.entries ?? []
@@ -114,8 +127,14 @@ export default function App() {
   const fileEntries = files.data?.files.map(file => ({ id: file.id, ...fileLabel(file.path) })) ?? []
   const worldLanding = <Page title="我的世界">
     <ReadStatus {...worldList} />
-    {worlds.map(entry => <ResourceRow key={entry.id} href={pathFor(entry.id, "home")} title={entry.name} />)}
+    {list?.worlds.map(entry => <ResourceRow key={entry.id} href={pathFor(entry.id, entry.status === "draft" ? "create" : "home")} title={entry.name} description={entry.status === "draft" ? "草案" : undefined} />)}
     {worldList.data && worlds.length === 0 && <p className="panel-empty">还没有世界。</p>}
+    <Button size="sm" asChild><a href={pathFor("", "create")}>创建世界</a></Button>
+  </Page>
+  const draftsLanding = <Page title="草案">
+    <ReadStatus {...worldList} />
+    {list?.worlds.filter(entry => entry.status === "draft").map(entry => <ResourceRow key={entry.id} href={pathFor(entry.id, "create")} title={entry.name} description="继续草案" />)}
+    {list && !list.worlds.some(entry => entry.status === "draft") && <p className="panel-empty">还没有保存的草案。</p>}
     <Button size="sm" asChild><a href={pathFor("", "create")}>创建世界</a></Button>
   </Page>
   const isSample = world.id === sampleWorld.id
@@ -176,6 +195,25 @@ export default function App() {
   function closeTab(path: string) {
     if (editors.current.get(path)?.dirty() && !window.confirm("放弃此页签尚未保存的修改？")) return
     close(path)
+  }
+
+  async function setWorldDeleted(entry: WorldSummary, isDeleted: boolean) {
+    if (isDeleted && openTabs.some(tab => tab.world === entry.id && editors.current.get(viewKey(tab))?.dirty())) {
+      throw new Error("这个世界有未保存内容。请先保存或取消编辑。")
+    }
+    try {
+      const latest = await api.worlds()
+      const source = isDeleted ? latest.worlds : latest.deletedWorlds
+      const updated = source?.some(world => world.id === entry.id) ? await saveWorkspace({
+        operationId: crypto.randomUUID(), baseRevision: latest.revision, worldId: entry.id,
+        changes: [{ type: "world.set-deleted", id: entry.id, deleted: isDeleted }],
+      }, () => api.worlds()) : latest
+      setConfirmed(updated)
+      if (isDeleted && current.world === entry.id) navigate(pathFor("", "home"))
+    } catch (error) {
+      worldList.retry()
+      throw new Error(errorText(error))
+    }
   }
 
   function quoteResource(quote: ResourceQuote) {
@@ -266,6 +304,10 @@ export default function App() {
       worlds={worlds}
       expansion={expansion}
       live={!demo}
+      favorites={liveWorlds.filter(entry => favorites.includes(entry.id))}
+      worldSwitch={demo ? undefined : <WorldSwitch world={world} worlds={list?.worlds ?? []} deletedWorlds={list?.deletedWorlds ?? []}
+        onNavigate={navigate} setDeleted={setWorldDeleted} favorite={favorites.includes(world.id)}
+        toggleFavorite={() => toggleFavorite(world.id)} />}
       onNavigate={navigate}
       onSearch={() => {
         setDrawer(null)
@@ -436,6 +478,20 @@ export default function App() {
               </header>
               {(demo ? tabs : openTabs).map((tab) => {
                 const key = viewKey(tab)
+                if (!demo && tab.area === "create") {
+                  const archived = list?.deletedWorlds?.find(entry => entry.id === tab.world)
+                  const draft = list?.worlds.find(entry => entry.id === tab.world) ?? archived
+                  const active = key === activeTab
+                  return <TabsContent forceMount value={key} key={key} hidden={!active}
+                    className="workspace-scroll live-tab" ref={active ? scroll : undefined}>
+                    {tab.world && !draft ? list ? <Page title="找不到这个世界">
+                      <Button asChild variant="outline" size="sm"><a href={pathFor("", "home")}>返回所有世界</a></Button>
+                    </Page> : <ReadStatus {...worldList} /> :
+                      <WorldForm world={draft} list={list} active={active} revision={revision} refresh={setConfirmed}
+                        navigate={navigate} section={tab.item} archived={Boolean(archived)}
+                        ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />}
+                  </TabsContent>
+                }
                 if (!demo && isLiveWorldTab(tab)) return <LiveWorldTab key={key} view={tab}
                   world={worlds.find(candidate => candidate.id === tab.world) ?? emptyWorld}
                   active={key === activeTab} revision={revision} entries={tab.world === current.world ? entries : []} toolbar={toolbar} scroll={scroll}
@@ -445,17 +501,20 @@ export default function App() {
                   <TabsContent key={key} value={key} />
                 )
               })}
-              {(demo || !isLiveWorldTab(current)) && <TabsContent
+              {!demo && deleted && <div className="px-4 py-2 text-sm" role="status">
+                此世界已删除。可以在世界菜单的「管理世界」中恢复。
+              </div>}
+              {(demo || !isLiveWorldTab(current) && area !== "create") && <TabsContent
                 className="workspace-scroll"
                 value={activeTab}
                 ref={scroll}
               >
                 {area === "home" &&
-                  (!demo && !world.id ? worldLanding : item === "drafts" ? (
+                  (!demo && item === "drafts" ? draftsLanding : !demo && !world.id ? worldLanding : item === "drafts" ? (
                     <DraftsIndex world={world} draft={savedDraft} />
                   ) : (
                     <HomeDashboard
-                      world={world}
+                      world={displayedWorld}
                       changes={log.changes}
                       draft={savedDraft}
                       live={demo ? undefined : {
@@ -468,6 +527,10 @@ export default function App() {
                       }}
                     />
                   ))}
+                {!demo && area === "home" && world.id && item === "worlds" && <Page title="世界蓝图">
+                  <ReadStatus {...blueprint} />
+                  <Button asChild variant="outline" size="sm"><a href={pathFor(world.id, "create")}>编辑世界蓝图</a></Button>
+                </Page>}
                 {area === "tasks" && <TaskQueue isSample={isSample} />}
                 {area === "history" && (
                   <ChangeHistory changes={isSample ? log.changes : []} />
@@ -505,7 +568,7 @@ export default function App() {
                   ) : (
                     <SourcesIndex isSample={isSample} />
                   ))}
-                {area === "create" && (!demo ? <Page title="创建世界"><p>创建流程尚未接通。</p></Page> :
+                {area === "create" && (
                   <DraftPage
                     section={item}
                     draft={worldDraft}

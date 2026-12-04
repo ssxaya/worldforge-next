@@ -64,7 +64,8 @@ type NavProps = {
   onSearch: () => void
   expansion: NavigationExpansion
   live?: boolean
-  worldActions?: ReactNode
+  worldSwitch?: ReactNode
+  favorites?: World[]
 }
 
 function FunctionMenu({
@@ -127,7 +128,8 @@ export function WorkspaceNavigation({
   onSearch,
   expansion,
   live,
-  worldActions,
+  worldSwitch,
+  favorites = [],
 }: NavProps) {
   const href = (area: View["area"], item?: string) =>
     pathFor(world.id, area, item)
@@ -175,7 +177,7 @@ export function WorkspaceNavigation({
   return (
     <>
       <SidebarHeader className="world-header">
-        <DropdownMenu>
+        {worldSwitch ?? <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -216,9 +218,8 @@ export function WorkspaceNavigation({
               <Plus />
               创建世界
             </DropdownMenuItem>
-            {worldActions}
           </DropdownMenuContent>
-        </DropdownMenu>
+        </DropdownMenu>}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -241,6 +242,7 @@ export function WorkspaceNavigation({
         <SidebarGroup aria-label="快捷入口">
           <SidebarMenu>
             {row("主页", House, href("home"))}
+            {live && row("草案", SquarePen, pathFor("", "home", "drafts"))}
             {row("任务", ClipboardList, href("tasks"))}
             {row("修改历史", History, href("history"))}
           </SidebarMenu>
@@ -287,6 +289,10 @@ export function WorkspaceNavigation({
               {subRow("检查", ListChecks, href("space", "checks"))}
             </FunctionMenu>
           </SidebarMenu>
+        </SidebarGroup>}
+        {live && favorites.length > 0 && <SidebarGroup>
+          <SidebarGroupLabel>收藏</SidebarGroupLabel>
+          <SidebarMenu>{favorites.map(entry => row(entry.name, Star, pathFor(entry.id, "home")))}</SidebarMenu>
         </SidebarGroup>}
         {!live && <SidebarGroup>
           <SidebarGroupLabel>收藏</SidebarGroupLabel>
