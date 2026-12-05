@@ -1,6 +1,8 @@
 import { useId, useState, type KeyboardEvent } from 'react';
+import { DraftGraphDots } from './draft-graph-dots.tsx';
 import type { DraftRelations, DraftStructureRow } from './draft-relations.ts';
 import { Button } from './ui/button.tsx';
+import { constrainGraphBox, useDraftGraphDrag, type GraphBox } from './use-draft-graph-drag.ts';
 
 const width = 548;
 const nodeWidth = 152;
@@ -8,7 +10,8 @@ const nodeHeight = 52;
 const rowGap = 72;
 const middle = width / 2;
 const tagWidth = 108;
-type Node = { row: DraftStructureRow; x: number; y: number; left: boolean };
+const tagHeight = 24;
+type Node = GraphBox & { row: DraftStructureRow; left: boolean };
 
 function short(text: string, max: number) {
   const characters = Array.from(text);
@@ -25,7 +28,7 @@ function layout({ entries, edges }: DraftRelations) {
     const lane = left ? 0 : 1;
     const y = 18 + counts[lane]! * rowGap;
     counts[lane]! += 1;
-    nodes.set(id, { row, left, x: left ? 20 : width - 20 - nodeWidth, y });
+    nodes.set(id, { row, left, x: left ? 20 : width - 20 - nodeWidth, y, width: nodeWidth, height: nodeHeight });
   }
   for (const { source, target } of edges) {
     const side = source.map(id => nodes.get(id)).find(Boolean)?.left
@@ -37,19 +40,36 @@ function layout({ entries, edges }: DraftRelations) {
   return nodes;
 }
 
-function branch(node: Node, y: number, target: boolean) {
-  const x = node.left ? node.x + nodeWidth : node.x;
-  const port = node.y + nodeHeight / 2 + (target ? 9 : -9);
-  const tag = middle + (node.left ? -tagWidth / 2 : tagWidth / 2);
-  const bend = (x + tag) / 2;
-  return target ? `M${tag} ${y} C${bend} ${y} ${bend} ${port} ${x} ${port}`
-    : `M${x} ${port} C${bend} ${port} ${bend} ${y} ${tag} ${y}`;
+function branch(node: GraphBox, tag: GraphBox, target: boolean) {
+  const center = (box: GraphBox) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  const a = center(node), b = center(tag);
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const horizontal = Math.abs(dx) >= (node.width + tag.width) / 2 || Math.abs(dy) < (node.height + tag.height) / 2;
+  const direction = (horizontal ? dx : dy) >= 0 ? 1 : -1;
+  const shift = target ? 1 : -1;
+  const nodePort = horizontal ? { x: a.x + direction * node.width / 2, y: a.y + shift * 9 }
+    : { x: a.x + shift * 9, y: a.y + direction * node.height / 2 };
+  const tagPort = horizontal ? { x: b.x - direction * tag.width / 2, y: b.y + shift * 3 }
+    : { x: b.x + shift * 3, y: b.y - direction * tag.height / 2 };
+  const bend = Math.min(56, Math.max(10, Math.hypot(tagPort.x - nodePort.x, tagPort.y - nodePort.y) * 0.45)) * direction;
+  const nodeCurve = { x: nodePort.x + (horizontal ? bend : 0), y: nodePort.y + (horizontal ? 0 : bend) };
+  const tagCurve = { x: tagPort.x - (horizontal ? bend : 0), y: tagPort.y - (horizontal ? 0 : bend) };
+  const [start, first, second, end] = target ? [tagPort, tagCurve, nodeCurve, nodePort] : [nodePort, nodeCurve, tagCurve, tagPort];
+  return `M${start.x} ${start.y} C${first.x} ${first.y} ${second.x} ${second.y} ${end.x} ${end.y}`;
 }
 
-export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel }: {
+function DragSurface({ x, y, width, height }: GraphBox) {
+  return <foreignObject x={x} y={y} width={width} height={height} aria-hidden="true">
+    <div className="draft-graph-drag-surface" data-graph-handle="" />
+  </foreignObject>;
+}
+
+export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel, positions, move }: {
   data: DraftRelations; locked: boolean; archived: boolean;
   edit(row: DraftStructureRow, trigger: HTMLElement | SVGElement): void;
   typeLabel(row: DraftStructureRow): string;
+  positions: ReadonlyMap<string, { x: number; y: number }>;
+  move(id: string, point: { x: number; y: number }): void;
 }) {
   const marker = useId();
   const [highlight, setHighlight] = useState('');
@@ -70,41 +90,59 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
     return { ...edge, y: lastTag };
   });
   const height = Math.max(100, lastTag + 30, ...[...nodes.values()].map(node => node.y + nodeHeight + 18));
-  const action = archived ? '查看' : '编辑';
-  const activate = (event: KeyboardEvent<SVGElement>, row: DraftStructureRow) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    if (!locked) edit(row, event.currentTarget);
+  const movable = !locked && !archived;
+  const drag = useDraftGraphDrag(width, height, movable, move);
+  const position = (id: string, box: GraphBox) => {
+    if (drag.preview?.id === id) return drag.preview.box;
+    const stored = positions.get(id);
+    return stored ? constrainGraphBox(box, stored, width, height) : box;
   };
-  const interaction = (row: DraftStructureRow, label: string) => ({
+  const action = archived ? '查看' : '编辑';
+  const interaction = (row: DraftStructureRow, label: string, box: GraphBox) => ({
+    ...drag.capture(row.id, box),
     role: 'button', tabIndex: locked ? -1 : 0, 'aria-disabled': locked,
+    'aria-keyshortcuts': movable ? 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight' : undefined,
+    'data-dragging': drag.preview?.id === row.id,
     'aria-label': label, onClick: (event: React.MouseEvent<SVGElement>) => { if (!locked) edit(row, event.currentTarget); },
-    onKeyDown: (event: KeyboardEvent<SVGElement>) => activate(event, row),
+    onKeyDown: (event: KeyboardEvent<SVGGElement>) => {
+      if (drag.keyDown(event, row.id, box) || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+      if (!locked) edit(row, event.currentTarget);
+    },
     onFocus: () => setHighlight(row.id), onBlur: () => setHighlight(''),
   });
   if (!nodes.size && !relations.length && !data.loading) return <p className="draft-table-empty">还没有条目或关系。</p>;
   return <>
     {nodes.size > 0 && <div className="draft-graph-scroll" role="region" aria-label="条目关系图" tabIndex={0}>
       <svg className="draft-graph" viewBox={`0 0 ${width} ${height}`} aria-label="条目和关系的方向" onPointerLeave={() => setHighlight('')}>
+        <DraftGraphDots width={width} height={height} dragged={drag.preview?.box} />
         <defs><marker id={marker} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
           <path d="M1 1l7 4-7 4" fill="none" stroke="context-stroke" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </marker></defs>
-        {tags.map(edge => <g key={edge.row.id} className="draft-graph-edge" data-highlighted={highlight === edge.row.id ||
-          [...edge.source, ...edge.target].some(node => node.row.id === highlight)} onPointerEnter={() => setHighlight(edge.row.id)}
-          {...interaction(edge.row, `${action}关系 ${edge.row.title}：${edge.description}`)}>
-          <title>{`${edge.row.title}：${edge.description}`}</title>
-          {edge.source.map(node => <path key={`s:${node.row.id}`} className="draft-graph-line" d={branch(node, edge.y, false)} />)}
-          {edge.target.map(node => <path key={`t:${node.row.id}`} className="draft-graph-line" d={branch(node, edge.y, true)} markerEnd={`url(#${marker})`} />)}
-          <rect x={middle - tagWidth / 2} y={edge.y - 12} width={tagWidth} height="24" rx="8" />
-          <text x={middle} y={edge.y} textAnchor="middle" dominantBaseline="central">{short(edge.row.title, 8)}</text>
-        </g>)}
-        {[...nodes.values()].map(({ row, x, y }) => <g key={row.id} className="draft-graph-node" onPointerEnter={() => setHighlight(row.id)}
-          {...interaction(row, `${action} ${row.title}`)}>
-          <title>{row.title}</title>
-          <rect x={x} y={y} width={nodeWidth} height={nodeHeight} rx="10" />
-          <text x={x + 12} y={y + 21}>{short(row.title, 10)}</text>
-          <text x={x + 12} y={y + 39} className="draft-graph-type">{row.staged || row.changed ? '待保存' : typeLabel(row)}</text>
-        </g>)}
+        {tags.map(edge => {
+          const box = position(edge.row.id, { x: middle - tagWidth / 2, y: edge.y - tagHeight / 2, width: tagWidth, height: tagHeight });
+          return <g key={edge.row.id} className="draft-graph-edge" data-highlighted={highlight === edge.row.id || drag.preview?.id === edge.row.id ||
+            [...edge.source, ...edge.target].some(node => node.row.id === highlight || node.row.id === drag.preview?.id)} onPointerEnter={() => setHighlight(edge.row.id)}
+            {...interaction(edge.row, `${action}关系 ${edge.row.title}：${edge.description}`, box)}>
+            <title>{`${edge.row.title}：${edge.description}`}</title>
+            {edge.source.map(node => <path key={`s:${node.row.id}`} className="draft-graph-line" d={branch(position(node.row.id, node), box, false)} />)}
+            {edge.target.map(node => <path key={`t:${node.row.id}`} className="draft-graph-line" d={branch(position(node.row.id, node), box, true)} markerEnd={`url(#${marker})`} />)}
+            <rect data-graph-card="" {...box} rx="8" />
+            <text x={box.x + tagWidth / 2} y={box.y + tagHeight / 2} textAnchor="middle" dominantBaseline="central">{short(edge.row.title, 8)}</text>
+            {movable && <DragSurface {...box} />}
+          </g>;
+        })}
+        {[...nodes.values()].map(({ row, ...node }) => {
+          const { x, y } = position(row.id, node);
+          return <g key={row.id} className="draft-graph-node" onPointerEnter={() => setHighlight(row.id)}
+            {...interaction(row, `${action} ${row.title}`, { x, y, width: nodeWidth, height: nodeHeight })}>
+            <title>{row.title}</title>
+            <rect data-graph-card="" x={x} y={y} width={nodeWidth} height={nodeHeight} rx="10" />
+            <text x={x + 12} y={y + 21}>{short(row.title, 10)}</text>
+            <text x={x + 12} y={y + 39} className="draft-graph-type">{row.staged || row.changed ? '待保存' : typeLabel(row)}</text>
+            {movable && <DragSurface x={x} y={y} width={nodeWidth} height={nodeHeight} />}
+          </g>;
+        })}
       </svg>
     </div>}
     {data.loading && <p className="draft-muted" role="status">正在读取关系…</p>}

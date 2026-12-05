@@ -81,12 +81,17 @@
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: radial-gradient(circle, var(--border) 1px, transparent 1.2px) var(--background) 0 0 / 16px 16px;
+  background: var(--card);
 }
-.draft-graph { display: block; width: 100%; min-width: 400px; max-width: 640px; margin-inline: auto; }
+.draft-graph { display: block; width: 100%; min-width: 360px; max-width: 720px; margin-inline: auto; user-select: none; }
+.draft-graph-dots { pointer-events: none; opacity: .43; }
+.draft-graph-dots circle { fill: var(--muted-foreground); }
 .draft-graph-node, .draft-graph-edge { cursor: pointer; outline: none; }
 .draft-graph [aria-disabled="true"] { cursor: default; }
-.draft-graph rect { fill: var(--card); stroke: var(--border); }
+.draft-graph [data-graph-card] { fill: var(--background); stroke: var(--border); }
+.draft-graph-drag-surface { width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.draft-graph [data-dragging="true"] :is([data-graph-card], .draft-graph-drag-surface) { cursor: grabbing; }
+.draft-graph [data-dragging="true"] [data-graph-card] { fill: var(--accent); stroke: var(--ring); }
 .draft-graph text { fill: var(--foreground); font-size: 14px; pointer-events: none; }
 .draft-graph .draft-graph-type { fill: var(--muted-foreground); font-size: 11px; }
 .draft-graph .draft-graph-edge text { font-size: 12px; }
@@ -95,8 +100,8 @@
   stroke: var(--foreground);
   stroke-width: 2;
 }
-.draft-graph :is(.draft-graph-node, .draft-graph-edge):is(:hover, :focus-visible) rect { fill: var(--accent); stroke: var(--ring); }
-.draft-graph :is(.draft-graph-node, .draft-graph-edge):focus-visible rect { stroke-width: 2; }
+.draft-graph :is(.draft-graph-node, .draft-graph-edge):is(:hover, :focus-visible) [data-graph-card] { fill: var(--accent); stroke: var(--ring); }
+.draft-graph :is(.draft-graph-node, .draft-graph-edge):focus-visible [data-graph-card] { stroke-width: 2; }
 .draft-field-attach { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .draft-field-select[data-slot="select-trigger"] { width: 100%; min-width: 0; background: var(--card); }
 .draft-field-select [data-slot="select-value"] { min-width: 0; }
@@ -115,7 +120,7 @@
   .draft-edit-dialog[data-state="closed"] { animation: draft-dialog-out 120ms ease-in both; }
   .draft-edit-dialog[data-state="open"] .draft-table-view { animation: draft-view-in 140ms var(--motion-out, ease-out) both; }
   .draft-relation-arrow { transition: color var(--control-transition, 140ms ease-out); }
-  .draft-graph rect { transition: fill 140ms ease-out, stroke 140ms ease-out; }
+  .draft-graph [data-graph-card] { transition: fill 140ms ease-out, stroke 140ms ease-out; }
   .draft-graph-line { transition: stroke 140ms ease-out, stroke-width 140ms ease-out; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -167,6 +172,7 @@
 .draft-quick-form .wiki-fields { min-width: 0; margin-top: 4px; }
 .draft-quick-form .preference-row { padding-block: 4px; }
 .draft-quick-form [data-slot="dialog-footer"] { margin-top: 4px; }
+.draft-quick-form.draft-table-view [data-slot="dialog-footer"] { border-top: 0; background: transparent; }
 .draft-progress { display: grid; gap: 8px; }
 .draft-progress h2 { font-size: 15px; font-weight: 600; }
 .draft-materials li {

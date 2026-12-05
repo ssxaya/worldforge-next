@@ -16,6 +16,7 @@ import { SettingsSelect } from './settings-select.tsx';
 import { Button } from './ui/button.tsx';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx';
 import { Input } from './ui/input.tsx';
+import { useDraftGraphPositions } from './use-draft-graph-drag.ts';
 
 const newRelation = 'new-relation';
 const newEntry = 'new-entry';
@@ -64,6 +65,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   const [selection, setSelection] = useState('');
   const [showTable, setShowTable] = useState(true);
   const [view, setView] = useState<'graph' | 'list'>('graph');
+  const graphPositions = useDraftGraphPositions(worldId);
   const trigger = useRef<HTMLElement | SVGElement>(null);
   const attemptedSave = useRef(false);
   const relationReads = useRef(new Map<string, { revision: number; request: Promise<EntryDetail> }>());
@@ -138,7 +140,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
           <Button size="xs" variant={view === 'list' ? 'secondary' : 'ghost'} aria-pressed={view === 'list'} onClick={() => setView('list')}>列表</Button>
         </div>
       </div>
-      {view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived}
+      {view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived} {...graphPositions}
         archived={archived} edit={(row, element) => {
           if (archived) window.location.hash = pathFor(worldId, 'wiki', row.id);
           else open('entries', element, row.id);
