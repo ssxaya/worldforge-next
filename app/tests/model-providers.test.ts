@@ -21,7 +21,7 @@ const proposal = { message: '建议已准备', blueprint: '星钟指引夜航。
 async function runComposition(model: CreationModel) {
   const request = { worldId: crypto.randomUUID(), prompt: '整理蓝图', mode: 'suggest' as const, quotes: [], expectedModelRevision: 1, modelIdentity: model.identify().identity };
   const task = { conversation: request } as unknown as AgentTask;
-  return askCreationModel(model.adapter(), task, request, { world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] }, [], new AbortController().signal);
+  return askCreationModel(model.adapter(), task, request, () => ({ world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] }), [], new AbortController().signal);
 }
 
 for (const provider of Object.keys(provided) as (keyof typeof provided)[]) {

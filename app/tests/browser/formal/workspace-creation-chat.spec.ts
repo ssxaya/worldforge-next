@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
 import type { ModelRequest } from '../../../contracts/demo.ts';
+import type { CollaborationView } from '../../../contracts/collaboration.ts';
 import type { WorkspaceView } from '../../../contracts/workspace.ts';
 import { titleOf, valuesFor } from '../../../client/wiki.ts';
 
@@ -75,30 +76,45 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await page.goto('/');
     await page.getByRole('tabpanel').getByRole('link', { name: '创建世界', exact: true }).click();
     await tab().getByRole('textbox', { name: '世界名称' }).fill('星湾共创测试');
-    await tab().getByRole('textbox', { name: '灵感描述' }).fill('手工填写的灯塔灵感');
-    await tab().getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({ name: '潮汛旧稿.md', mimeType: 'text/markdown', buffer: Buffer.from('灯塔只在新月开放。') });
-    await tab().getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({ name: '港湾守卫.txt', mimeType: 'text/plain', buffer: Buffer.from('灰港的守卫叫阿岚。') });
+    await tab().getByRole('textbox', { name: '世界设定' }).fill('手工填写的灯塔灵感');
+    await expect(page.getByLabel('添加 TXT 或 Markdown 旧稿')).toHaveCount(0);
     const start = tab().getByRole('button', { name: '构思', exact: true });
     await start.click();
+    const materials = page.getByRole('dialog', { name: '构思材料' });
+    const upload = materials.getByLabel('添加 TXT 或 Markdown 旧稿');
+    const nextStep = materials.getByRole('button', { name: '继续构思' });
+    await upload.setInputFiles([
+      { name: '潮汛旧稿.md', mimeType: 'text/markdown', buffer: Buffer.from('灯塔只在新月开放。') },
+      { name: '港湾守卫.txt', mimeType: 'text/plain', buffer: Buffer.from('灰港的守卫叫阿岚。') },
+    ]);
+    await expect(materials.getByRole('list', { name: '待保存的材料' })).toContainText('港湾守卫.txt');
+    await nextStep.click();
     const launch = page.getByRole('dialog', { name: '开始构思' });
-    await expect(launch).toContainText('潮汛旧稿.md');
-    await expect(launch).toContainText('港湾守卫.txt');
+    await expect(launch).toHaveAccessibleDescription('提问与获准权限，通过交流初始化、创建并完善你的世界观');
+    await expect(launch.getByRole('button')).toHaveText(['取消', '仅生成建议', '按授权应用建议', '全部授权']);
     await page.screenshot({ path: testInfo.outputPath('01-构思授权.png'), animations: 'disabled' });
     await launch.getByRole('button', { name: '取消' }).click();
     await expect(start).toBeFocused();
-    await expect(tab().getByRole('list', { name: '待保存的材料' })).toContainText('港湾守卫.txt');
     expect(recorded).toHaveLength(1);
     await start.click();
+    await expect(materials).toContainText('潮汛旧稿.md');
+    await expect(materials).toContainText('港湾守卫.txt');
+    await nextStep.click();
     await launch.getByRole('button', { name: '仅生成建议' }).click();
     await expect(page).toHaveURL(/#world\/[a-f0-9-]+\/create\/draft$/);
     const worldId = new URL(page.url()).hash.split('/')[1]!;
-    await expect(tab().getByRole('textbox', { name: '灵感描述' })).toHaveValue('手工填写的灯塔灵感');
+    await expect(tab().getByRole('textbox', { name: '世界设定' })).toHaveValue('手工填写的灯塔灵感');
     const dock = page.getByRole('complementary', { name: 'AI 协作' });
     const card = dock.locator('[data-task-id]').first();
     await expect(card.getByText('等待授权', { exact: true })).toBeVisible();
     const id = await card.getAttribute('data-task-id');
     await expect(card).toContainText('潮汛旧稿.md');
+    const disclosure = card.getByRole('button', { name: /展开全部/ });
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await page.screenshot({ path: testInfo.outputPath('05-授权摘要.png'), animations: 'disabled' });
+    await disclosure.click();
     await expect(card).toContainText('港湾守卫.txt');
+    await card.getByRole('button', { name: '收起详情' }).click();
     await expect(tab().getByRole('link', { name: '查看蓝图协作任务' })).toHaveAttribute('href', '#world/' + worldId + '/tasks/' + id);
     expect(recorded).toHaveLength(1);
     await card.getByRole('button', { name: '本对话允许读取' }).click();
@@ -107,8 +123,16 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await page.screenshot({ path: testInfo.outputPath('03-消息中断原地恢复.png') });
     await dock.getByRole('button', { name: '继续原任务' }).click();
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
-    await dock.getByRole('button', { name: 'fixture-model' }).click();
-    const quick = page.getByRole('dialog', { name: 'fixture-model' });
+    const modelTrigger = dock.getByRole('button', { name: 'fixture-model' });
+    await modelTrigger.click();
+    const quick = page.getByRole('dialog', { name: '模型快捷设置' });
+    await expect(modelTrigger).toBeFocused();
+    await expect(quick).toHaveAttribute('data-side', 'top');
+    await expect(quick).toHaveCSS('padding-top', '10px');
+    await tab().getByRole('textbox', { name: '世界名称' }).click();
+    await expect(quick).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('06-模型快捷卡.png'), animations: 'disabled' });
+    await quick.locator('summary').click();
     await expect(quick.getByRole('combobox', { name: '协作主动性' })).toBeVisible();
     await expect(quick.getByRole('combobox', { name: '协作操作权限' })).toBeVisible();
     await expect(quick.getByRole('combobox', { name: '协作创作参与度' })).toBeVisible();
@@ -116,13 +140,14 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(dock.getByRole('button', { name: 'fixture-model' })).toBeFocused();
     const questions = dock.locator('.question-card');
     await expect(questions).toContainText('1/2');
-    await expect(tab().getByRole('region', { name: '世界结构' })).toContainText('潮塔');
+    await expect(tab().getByRole('region', { name: '蓝图协作进度' })).toContainText('潮塔');
     await page.screenshot({ path: testInfo.outputPath('02-中央草案与询问卡.png') });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(questions).toContainText('1/2');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.screenshot({ path: testInfo.outputPath('04-窄屏询问卡.png') });
     await questions.getByRole('button', { name: '只在新月' }).click();
+    await expect(questions.getByRole('button', { name: '提交回答' })).toHaveCount(0);
     await questions.getByRole('button', { name: '下一题' }).click();
     await questions.getByLabel('自主回答').fill('海雾守夜');
     await questions.getByRole('button', { name: '上一题' }).click();
@@ -152,7 +177,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await adoption.getByRole('button', { name: '仅本次' }).click();
     await expect(tab().getByText('建议已采纳', { exact: true })).toBeVisible();
     await dock.getByRole('button', { name: '收起 AI' }).click();
-    await expect(tab().getByRole('textbox', { name: '灵感描述' })).toHaveValue('灯塔照亮整个星湾，春分换灯。');
+    await expect(tab().getByRole('textbox', { name: '世界设定' })).toHaveValue('灯塔照亮整个星湾，春分换灯。');
     await expect(tab().getByRole('list', { name: '已写入条目' })).toContainText('新月潮塔');
     await tab().getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(page).toHaveURL(/\/wiki\/index$/);
@@ -177,20 +202,34 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
 
     await page.goto('/#create/draft');
     await tab().getByRole('textbox', { name: '世界名称' }).fill('只有旧稿的草案');
-    await tab().getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({
+    await start.click();
+    await upload.setInputFiles({
       name: '只存原件.md', mimeType: 'text/markdown', buffer: Buffer.from('先归档，再从原件构思。'),
     });
-    await tab().getByRole('button', { name: '保存草案' }).click();
+    await materials.getByRole('button', { name: '仅保存草案' }).click();
     await expect(page).toHaveURL(/#home\/drafts$/);
     await tab().getByRole('link', { name: '只有旧稿的草案 继续草案', exact: true }).click();
-    await expect(tab().getByRole('list', { name: '已保存的材料' })).toContainText('只存原件.md');
     expect(recorded).toHaveLength(7);
-    await tab().getByRole('button', { name: '构思', exact: true }).click();
-    await expect(launch).toContainText('只存原件.md');
+    await start.click();
+    await expect(materials.getByRole('list', { name: '已保存的材料' })).toContainText('只存原件.md');
+    await nextStep.click();
     await launch.getByRole('button', { name: '仅生成建议' }).click();
     await dock.getByRole('button', { name: '仅本次', exact: true }).click();
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
     expect(recorded[8]?.messages.find(message => message.role === 'tool')?.content).toContain('先归档，再从原件构思。');
+
+    const reopenedDraftId = new URL(page.url()).hash.split('/')[1]!;
+    const readCollaboration = async () => (await (await request.get('/api/agent/state')).json()) as CollaborationView;
+    const beforeFull = await readCollaboration();
+    const current = beforeFull.tasks.findLast(item => item.conversation?.worldId === reopenedDraftId)!;
+    await start.click();
+    await nextStep.click();
+    await launch.getByRole('button', { name: '全部授权' }).click();
+    await expect.poll(async () => {
+      const view = await readCollaboration();
+      const task = view.tasks.findLast(item => item.conversation?.worldId === reopenedDraftId);
+      return task && [task.id !== current.id, task.sessionId, task.status, task.fullWorldGrant];
+    }).toEqual([true, current.sessionId, 'completed', true]);
   } finally {
     provider.closeAllConnections();
     await new Promise<void>(resolve => provider.close(() => resolve()));

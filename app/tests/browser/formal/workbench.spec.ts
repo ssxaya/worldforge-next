@@ -19,7 +19,7 @@ test('formal home can save a draft and continue it in an independent browser con
   expect([...new Set(paths)]).toEqual(['/api/core/worlds']);
   await tab(page).getByRole('link', { name: '创建世界', exact: true }).click();
   await tab(page).getByRole('textbox', { name: '世界名称' }).fill('我的塔');
-  await tab(page).getByRole('textbox', { name: '灵感描述' }).fill('起初只有一盏灯');
+  await tab(page).getByRole('textbox', { name: '世界设定' }).fill('起初只有一盏灯');
   await tab(page).getByRole('button', { name: '保存草案' }).click();
   await expect(page).toHaveURL(/#home\/drafts$/);
   const other = await browser.newContext({ baseURL });
@@ -27,8 +27,8 @@ test('formal home can save a draft and continue it in an independent browser con
     const reopened = await other.newPage();
     await reopened.goto('/');
     await tab(reopened).getByRole('link', { name: /我的塔.*草案/ }).click();
-    await expect(tab(reopened).getByRole('textbox', { name: '灵感描述' })).toHaveValue('起初只有一盏灯');
-    await tab(reopened).getByRole('textbox', { name: '灵感描述' }).fill('灯已经点亮');
+    await expect(tab(reopened).getByRole('textbox', { name: '世界设定' })).toHaveValue('起初只有一盏灯');
+    await tab(reopened).getByRole('textbox', { name: '世界设定' }).fill('灯已经点亮');
     await tab(reopened).getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(reopened).toHaveURL(/\/wiki\/index$/);
     await reopened.reload();
@@ -96,7 +96,7 @@ test('a blueprint save adopts the revision and inputs from the same read-back', 
   const world = await seedWorld(request, '并发蓝图');
   await page.goto(pageFor(world, 'create', 'draft'));
   const name = tab(page).getByRole('textbox', { name: '世界名称' });
-  const notes = tab(page).getByRole('textbox', { name: '灵感描述' });
+  const notes = tab(page).getByRole('textbox', { name: '世界设定' });
   await expect(name).toHaveValue('并发蓝图');
   const readBack = gate();
   const posted = page.waitForResponse(response => response.url().endsWith('/api/core/commands') && response.ok());
@@ -131,7 +131,7 @@ test('a blueprint can change its name while retaining an unsupported original bo
   await page.goto(pageFor(world, 'create', 'draft'));
   const name = tab(page).getByRole('textbox', { name: '世界名称' });
   await expect(name).toHaveValue('二进制世界');
-  await expect(tab(page).getByRole('textbox', { name: '灵感描述' })).toHaveAttribute('readonly', '');
+  await expect(tab(page).getByRole('textbox', { name: '世界设定' })).toHaveAttribute('readonly', '');
   await name.fill('仍能改名的世界');
   await tab(page).getByRole('button', { name: '保存蓝图' }).click();
   await expect(tab(page).getByText('世界已保存', { exact: true })).toBeVisible();
@@ -146,7 +146,7 @@ test('a blueprint rename retains the local text skipped while its body was binar
   const body = bodyRefs(before, before.objects.find(object => object.id === world)!)[0]!;
   await page.goto(pageFor(world, 'create', 'draft'));
   const name = tab(page).getByRole('textbox', { name: '世界名称' });
-  const notes = tab(page).getByRole('textbox', { name: '灵感描述' });
+  const notes = tab(page).getByRole('textbox', { name: '世界设定' });
   const save = tab(page).getByRole('button', { name: '保存蓝图' });
   await notes.fill('还没提交的本地灵感');
   const file = crypto.randomUUID();

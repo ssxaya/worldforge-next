@@ -7,7 +7,7 @@ export interface Policy {
   configured: boolean; initiative: 'respond' | 'suggest' | 'advance'; contribution: 'organize' | 'expand' | 'create';
   permissions: Record<Operation, Permission>; version: number;
 }
-export interface Session { id: string; name: string; policy: Policy; operationGrants?: Record<string, Operation[]> }
+export interface Session { id: string; name: string; policy: Policy; operationGrants?: Record<string, Operation[]>; fullWorldGrants?: string[] }
 export interface Target { kind: 'object' | 'field' | 'resource' | 'definition'; id: string; objectId?: string }
 export interface Protection { key: string; target: Target; enabled: boolean; version: number }
 export interface Requirement { key: string; operation: Operation; target?: Target; reason?: string; protection?: string; label?: string; sessionEligible?: boolean }
@@ -16,6 +16,8 @@ export interface AgentTask {
   id: string; sessionId: string; title: string; intent: 'read' | 'change'; reads: Target[]; command?: WorkspaceCommand;
   status: AgentTaskStatus; step: string; version: number; policy?: Policy; grants: string[]; needed: Requirement[];
   operationGrants?: Operation[];
+  fullWorldGrant?: boolean;
+  requestedFullWorldGrant?: true;
   createdAt: string; updatedAt: string; receipt?: Receipt; result?: { target: Target; value: unknown }[]; error?: string;
   /** Failed tasks may retry their unchanged plan; absent on legacy failures means recheck on resume. */
   retryable?: boolean;
@@ -29,7 +31,7 @@ export type AgentAction =
   | { type: 'session.clear-operation-grants'; id: string; worldId: string }
   | { type: 'protection.set'; target: Target; enabled: boolean; expectedVersion: number }
   | { type: 'task.enqueue'; id: string; sessionId: string; title: string; intent: 'read' | 'change'; reads: Target[]; command?: WorkspaceCommand }
-  | { type: 'task.compose'; id: string; sessionId: string; request: CreationRequest }
+  | { type: 'task.compose'; id: string; sessionId: string; request: CreationRequest; authorizeWorld?: true }
   | { type: 'task.adopt'; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
   | { type: 'task.reject'; id: string; expectedVersion: number }

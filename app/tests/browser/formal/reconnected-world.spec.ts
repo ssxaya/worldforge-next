@@ -5,16 +5,28 @@ test('create from blank or idea, save and resume old text and uploaded Markdown,
   const create = page.getByRole('link', { name: '创建世界' });
   await page.goto('/');
   await create.click();
+  await page.getByLabel('新条目名称').fill('古塔');
+  await page.getByRole('button', { name: '添加条目' }).click();
+  await page.getByLabel('新条目名称').fill('守塔人');
+  await page.getByRole('button', { name: '添加条目' }).click();
+  await expect(page.getByRole('list', { name: '待保存的条目' })).toContainText('古塔');
   await page.getByRole('button', { name: '确认创建' }).click();
   await expect(page).toHaveURL(/#world\/[\da-f-]+\/wiki\/index$/);
   await expect(page.getByRole('heading', { name: 'Wiki', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: '古塔', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: '守塔人', exact: true })).toBeVisible();
   for (const [name, notes] of [['旧稿世界', '粘贴的旧稿'], ['想法世界', '一座会移动的港口']] as const) {
     await page.goto('/#create/draft');
     await page.getByLabel('世界名称').fill(name);
-    await page.getByLabel('灵感描述').fill(notes);
-    if (name === '旧稿世界') await page.getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({
-      name: '序章.md', mimeType: 'text/markdown', buffer: Buffer.from('# 上传的旧稿'),
-    });
+    await page.getByLabel('世界设定').fill(notes);
+    if (name === '旧稿世界') {
+      await page.getByRole('button', { name: '构思', exact: true }).click();
+      const materials = page.getByRole('dialog', { name: '构思材料' });
+      await materials.getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles({
+        name: '序章.md', mimeType: 'text/markdown', buffer: Buffer.from('# 上传的旧稿'),
+      });
+      await materials.getByRole('button', { name: '返回', exact: true }).click();
+    }
     await page.getByRole('button', { name: '保存草案' }).click();
     await expect(page).toHaveURL(/#home\/drafts$/);
     await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
@@ -24,7 +36,7 @@ test('create from blank or idea, save and resume old text and uploaded Markdown,
     const another = await context.newPage();
     await another.goto('/#home/drafts');
     await another.getByRole('link', { name: /^旧稿世界/ }).click();
-    await expect(another.getByLabel('灵感描述')).toHaveValue('粘贴的旧稿');
+    await expect(another.getByLabel('世界设定')).toHaveValue('粘贴的旧稿');
     await another.getByRole('button', { name: '确认创建' }).click();
     await expect(another).toHaveURL(/#world\/[\da-f-]+\/wiki\/index$/);
     await another.goto(another.url().replace('/wiki/index', '/space/files'));

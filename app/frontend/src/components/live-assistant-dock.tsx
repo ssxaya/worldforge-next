@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from '../api.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
-import type { ComposeTurn, CreationDraft, Quote } from '../hooks/use-creation-chat.ts';
+import { currentConversation, type ComposeTurn, type CreationDraft, type Quote } from '../hooks/use-creation-chat.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
@@ -68,7 +68,7 @@ export function LiveAssistantDock({
   const knownSessions = new Set(view?.tasks.filter(task => task.conversation?.worldId === worldId).map(task => task.sessionId));
   const occupied = new Set(view?.tasks.map(task => task.sessionId));
   const worldSessions = sessions.filter(session => knownSessions.has(session.id) || !occupied.has(session.id));
-  const sessionId = draft.pending?.task.sessionId ?? (draft.sessionId || sessions.findLast(session => knownSessions.has(session.id))?.id || '');
+  const sessionId = currentConversation(worldId, draft, view);
   const tasks = view?.tasks.filter(task => task.conversation?.worldId === worldId && task.sessionId === sessionId) ?? [];
   const active = tasks.find(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status))
   const latest = active ?? tasks.at(-1)

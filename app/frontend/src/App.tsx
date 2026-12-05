@@ -13,7 +13,7 @@ import { LiveAssistantDock } from "@/components/live-assistant-dock"
 import { LiveCollaborationSettings, LiveTasks, statuses } from "@/components/live-collaboration"
 import { SettingsDirectory } from "@/components/settings-directory"
 import { CollaborationContext, useCollaboration } from "@/hooks/use-collaboration"
-import { useCreationChat } from "@/hooks/use-creation-chat"
+import { currentConversation, useCreationChat } from "@/hooks/use-creation-chat"
 import { ReadingPage, SelectedSource } from "@/components/article-view"
 import { DirectoryTree } from "@/components/directory-tree"
 import { fileLabel, ReadStatus, wikiRows } from "@/components/live-workspace"
@@ -534,11 +534,12 @@ export default function App() {
                           </ul>}
                         </div>}
                         begin={archived ? undefined : (id, name, quotes, modelRevision, mode) => {
-                          const session = chat.draft(id).sessionId || collaboration.view?.tasks.findLast(task => task.conversation?.worldId === id)?.sessionId || ""
+                          const session = currentConversation(id, chat.draft(id), collaboration.view)
                           setAssistantMode(value => value === "closed" ? "docked" : value)
-                          void chat.send(id, name, session, modelRevision, collaboration.act, mode, {
+                          void chat.send(id, name, session, modelRevision, collaboration.act, mode === "full" ? "apply" : mode, {
                             message: "请依据当前草案的灵感、设定和本轮材料开始构思。简要说明发现，整理可编辑的候选结构，并提出仍需我决定的问题。",
                             quotes,
+                            authorizeWorld: mode === "full" ? true : undefined,
                           })
                         }}
                         ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { ApiClientError } from '../../../client/index.ts';
-import type { AgentAction } from '../../../contracts/collaboration.ts';
+import type { AgentAction, CollaborationView } from '../../../contracts/collaboration.ts';
 import type { CreationRequest, SourceQuote } from '../../../contracts/creation-chat.ts';
 import { errorText } from '../workspace-data.ts';
 import type { QuestionAnswers } from '../components/question-card.tsx';
@@ -8,9 +8,16 @@ import type { QuestionAnswers } from '../components/question-card.tsx';
 export type Quote = SourceQuote & { path: string; text: string };
 const quoteKey = (quote: SourceQuote) => [quote.worldId, quote.resourceId, quote.version, quote.start, quote.end].join(':');
 const initial = { message: '', quotes: [] as Quote[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
-export type ComposeTurn = { message: string; quotes: Quote[]; question?: { id: string; answers: QuestionAnswers } };
+export type ComposeTurn = { message: string; quotes: Quote[]; authorizeWorld?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' }>; turn?: ComposeTurn };
 export type CreationDraft = typeof initial & { pending?: Pending };
+
+export function currentConversation(worldId: string, draft: CreationDraft, view?: CollaborationView) {
+  if (draft.pending) return draft.pending.task.sessionId;
+  if (draft.sessionId) return draft.sessionId;
+  const known = new Set(view?.tasks.filter(task => task.conversation?.worldId === worldId).map(task => task.sessionId));
+  return view?.sessions.findLast(session => known.has(session.id))?.id ?? '';
+}
 
 export function useCreationChat() {
   const [drafts, setDrafts] = useState<Record<string, CreationDraft>>({});
@@ -30,7 +37,7 @@ export function useCreationChat() {
     const session = sessionId ? undefined : { type: 'session.create' as const, id: crypto.randomUUID(), name: worldName.slice(0, 90) + ' · 共创' };
     const pending: Pending = current.pending ?? {
       session, turn,
-      task: { type: 'task.compose', id: crypto.randomUUID(), sessionId: session?.id ?? sessionId,
+      task: { type: 'task.compose', id: crypto.randomUUID(), sessionId: session?.id ?? sessionId, authorizeWorld: turn?.authorizeWorld,
         request: { worldId, prompt: message.trim(), mode: mode ?? current.mode, expectedModelRevision: modelRevision,
           quotes: quotes.map(({ path: _path, text: _text, ...item }) => item) } },
     };

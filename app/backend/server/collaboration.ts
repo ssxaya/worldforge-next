@@ -84,7 +84,11 @@ export class Collaboration {
           const current = action.sessionId ? this.session(action.sessionId).policy : this.read().defaults;
           if (current.version !== action.expectedVersion) fail('VERSION_CONFLICT', '协作设置已有更新，请重新读取。');
           const policy = { ...action.policy, version: current.version + 1 };
-          if (action.sessionId) this.save('agent_sessions', action.sessionId, { ...this.session(action.sessionId), policy });
+          if (action.sessionId) {
+            const session = this.session(action.sessionId);
+            const permissionsChanged = !current.configured || canonical(current.permissions) !== canonical(policy.permissions);
+            this.save('agent_sessions', action.sessionId, { ...session, policy, fullWorldGrants: permissionsChanged ? undefined : session.fullWorldGrants });
+          }
           else this.save('agent_policies', 'default', policy); break;
         }
         case 'session.create': {
@@ -94,10 +98,10 @@ export class Collaboration {
         }
         case 'session.clear-operation-grants': {
           const session = this.session(action.id);
-          if (!session.operationGrants?.[action.worldId]) return;
+          if (!session.operationGrants?.[action.worldId] && !session.fullWorldGrants?.includes(action.worldId)) return;
           const operationGrants = { ...session.operationGrants };
           delete operationGrants[action.worldId];
-          this.save('agent_sessions', session.id, { ...session, operationGrants });
+          this.save('agent_sessions', session.id, { ...session, operationGrants, fullWorldGrants: session.fullWorldGrants?.filter(id => id !== action.worldId) });
           break;
         }
         case 'protection.set': {
@@ -117,12 +121,12 @@ export class Collaboration {
           this.save('agent_tasks', action.id, { ...plan, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now }); break;
         }
         case 'task.compose': {
-          this.session(action.sessionId);
+          const session = this.session(action.sessionId);
           const existing = this.tasks().find(task => task.id === action.id);
           if (existing) {
             const saved = existing.conversation;
             const { reply: _reply, modelIdentity: _model, ...request } = saved ?? {};
-            if (!saved || existing.sessionId !== action.sessionId || canonical(request) !== canonical(action.request)) {
+            if (!saved || existing.sessionId !== action.sessionId || existing.requestedFullWorldGrant !== action.authorizeWorld || canonical(request) !== canonical(action.request)) {
               fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。');
             }
             return;
@@ -130,10 +134,14 @@ export class Collaboration {
           const provider = this.model.identify();
           if (provider.revision !== action.request.expectedModelRevision) fail('MODEL_CHANGED', '模型设置已有更新，请重新读取后再发送。');
           const reads = creationTargets(this.workspace.queries, action.request);
+          if (action.authorizeWorld && action.request.mode !== 'apply') fail('MODEL_INVALID', '全部授权只用于按授权应用的构思任务。', 422);
+          if (action.authorizeWorld && !session.fullWorldGrants?.includes(action.request.worldId)) {
+            this.save('agent_sessions', session.id, { ...session, fullWorldGrants: [...session.fullWorldGrants ?? [], action.request.worldId] });
+          }
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, {
             id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', reads,
-            conversation: { ...action.request, modelIdentity: provider.identity },
+            conversation: { ...action.request, modelIdentity: provider.identity }, requestedFullWorldGrant: action.authorizeWorld,
             status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
           } satisfies AgentTask);
           break;
@@ -222,7 +230,9 @@ export class Collaboration {
         if (kind === 'resource') return [...after.resources, ...before.resources].some(row => row.id === id && row.worldId === worldId);
         return [...after.definitions, ...before.definitions].some(row => row.id === id && row.scope === worldId);
       };
-      const missing = missingPermissions(task, all, this.read().protections, item => Boolean(task.operationGrants?.includes(item.operation) && inConversationWorld(item.target)));
+      const missing = missingPermissions(task, all, this.read().protections, item => inConversationWorld(item.target) && Boolean(
+        task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
+      ), task.fullWorldGrant ? before : undefined);
       const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
       const needed = missing.map(item => {
         const target = item.target;
@@ -250,7 +260,7 @@ export class Collaboration {
   private async compose(task: AgentTask) {
     const request = task.conversation!;
     const adapter = this.model.adapter(request.modelIdentity);
-    const context = creationContext(this.workspace.queries, task, request);
+    let context = creationContext(this.workspace.queries, task, request);
     const currentQuotes = new Set(request.quotes.map(quote => canonical(quote)));
     const readKeys = new Set(task.reads.map(targetKey));
     const previous: ModelRequest['messages'] = this.tasks().filter(job => job.id !== task.id && !job.adoption && job.sessionId === task.sessionId && job.status === 'completed' &&
@@ -263,7 +273,12 @@ export class Collaboration {
     this.modelCalls.set(task.id, controller);
     this.putTask(task.id, { step: '已核对读取授权，正在向配置的模型请求回复' });
     try {
-      const reply = { ...await askCreationModel(adapter, task, request, context.content, previous, controller.signal), basedOnRevision: context.revision };
+      const reply = { ...await askCreationModel(adapter, task, request, () => {
+        // The model may spend time deciding to read, so check protections again before sending bytes.
+        this.gate(task.id);
+        context = creationContext(this.workspace.queries, task, request);
+        return context.content;
+      }, previous, controller.signal), basedOnRevision: context.revision };
       if (controller.signal.aborted) throw new AppError('MODEL_ABORTED', '模型请求已停止。', 502);
       let command: AgentTask['command'];
       try {
@@ -288,7 +303,8 @@ export class Collaboration {
       if (!task || task.status !== 'queued') continue;
       const worldId = task.conversation?.worldId;
       const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
-      this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
+      const full = task.policy ? task.fullWorldGrant : worldId ? session.fullWorldGrants?.includes(worldId) : undefined;
+      this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, fullWorldGrant: full, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
       const run = this.run(task.id).finally(() => { this.active.delete(session.id); if (!this.closing) void this.pump(); }); this.active.set(session.id, run);
     }
   }

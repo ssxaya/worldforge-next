@@ -137,6 +137,97 @@ test('conversation approval covers ordinary reads in one world, withhold and rev
   } finally { await f.close(); }
 });
 
+test('full draft authorization persists for ordinary operations in the same conversation and world, until revoked', async () => {
+  const f = fixture('ask');
+  try {
+    const { model, repo, service, worldId } = f;
+    const first = { ...f.prepare('apply'), authorizeWorld: true as const };
+    service.action(first);
+    await f.wait(first.id, task => task.status === 'completed');
+    assert.deepEqual(service.read().sessions.find(session => session.id === first.sessionId)?.fullWorldGrants, [worldId]);
+
+    const next = f.prepare('apply');
+    service.action(next);
+    assert.equal((await f.wait(next.id, task => task.status === 'completed')).fullWorldGrant, true);
+
+    const target = { kind: 'object' as const, id: worldId };
+    service.action({ type: 'protection.set', target, enabled: true, expectedVersion: 0 });
+    const before = model.requests.length;
+    const guarded = f.prepare('apply');
+    service.action(guarded);
+    const protectedRead = await f.wait(guarded.id, task => task.status === 'waiting');
+    assert(protectedRead.needed.some(item => item.operation === 'read' && item.protection && !item.sessionEligible));
+    assert.equal(model.requests.length, before);
+    f.control('task.approve', protectedRead);
+    const protectedWrite = await f.wait(guarded.id, task => task.status === 'waiting' && task.version > protectedRead.version);
+    assert(protectedWrite.needed.some(item => item.operation === 'modify' && item.protection && !item.sessionEligible));
+    assert.equal(repo.history().filter(row => row.taskId === guarded.id).length, 0);
+    f.control('task.approve', protectedWrite);
+    await f.wait(guarded.id, task => task.status === 'completed');
+    service.action({ type: 'protection.set', target, enabled: false, expectedVersion: 1 });
+
+    const other = newWorld(repo.read(), '另一世界', '另一世界的设定');
+    repo.execute(other.command);
+    const cross = f.prepare('suggest');
+    cross.request.worldId = other.worldId;
+    service.action(cross);
+    const crossWait = await f.wait(cross.id, task => task.status === 'waiting');
+    assert.equal(Boolean(crossWait.fullWorldGrant), false);
+    f.control('task.cancel', crossWait);
+    const separate = f.prepare('suggest');
+    separate.sessionId = crypto.randomUUID();
+    service.action({ type: 'session.create', id: separate.sessionId, name: '新对话' });
+    service.action(separate);
+    await f.wait(separate.id, task => task.status === 'waiting');
+
+    service.action({ type: 'session.clear-operation-grants', id: first.sessionId, worldId });
+    service.action(first);
+    assert.equal(service.read().sessions.find(session => session.id === first.sessionId)?.fullWorldGrants?.includes(worldId) ?? false, false);
+    const revoked = f.prepare('suggest');
+    service.action(revoked);
+    f.control('task.cancel', await f.wait(revoked.id, task => task.status === 'waiting'));
+
+    const authorizedAgain = { ...f.prepare('apply'), authorizeWorld: true as const };
+    service.action(authorizedAgain);
+    await f.wait(authorizedAgain.id, task => task.status === 'completed');
+    const { version, ...preferences } = service.read().sessions.find(session => session.id === first.sessionId)!.policy;
+    service.action({ type: 'policy.update', sessionId: first.sessionId, expectedVersion: version,
+      policy: { ...preferences, permissions: { ...preferences.permissions, read: 'deny' } } });
+    const changed = f.prepare('suggest');
+    service.action(changed);
+    await f.wait(changed.id, task => task.status === 'blocked');
+  } finally { await f.close(); }
+});
+
+test('a new protection while the model is deciding to read stops the world context before transmission', async () => {
+  const f = fixture('ask');
+  let signalStarted!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { signalStarted = resolve; });
+  const proceed = new Promise<void>(resolve => { release = resolve; });
+  try {
+    f.model.action = async () => {
+      if (f.model.requests.length !== 1) return;
+      signalStarted();
+      await proceed;
+    };
+    const action = { ...f.prepare('apply'), authorizeWorld: true as const };
+    f.service.action(action);
+    await started;
+    f.service.action({ type: 'protection.set', target: { kind: 'object', id: f.worldId }, enabled: true, expectedVersion: 0 });
+    release();
+    const task = await f.wait(action.id, value => value.status === 'waiting');
+    assert(task.needed.some(item => item.operation === 'read' && item.protection));
+    assert.equal(f.model.requests.length, 1);
+    f.control('task.approve', task);
+    const write = await f.wait(action.id, value => value.status === 'waiting' && value.needed.some(item => item.operation === 'modify'));
+    assert(f.model.requests.some(request => request.messages.some(message => message.role === 'tool' && message.content.includes('起初的草案'))));
+    f.control('task.approve', write);
+    await f.wait(action.id, value => value.status === 'completed');
+    assert.equal(f.repo.history().filter(item => item.taskId === action.id).length, 1);
+  } finally { release(); await f.close(); }
+});
+
 test('a single long manuscript remains readable; combined oversized inputs fail before calling the model', async () => {
   const f = fixture();
   try {

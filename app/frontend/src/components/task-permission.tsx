@@ -1,9 +1,11 @@
 import { useState } from "react"
+import { ChevronDown, ShieldCheck } from "lucide-react"
 import type { AgentAction, AgentTask } from "../../../contracts/collaboration"
 import { useLiveCollaboration } from "../hooks/use-collaboration"
 import { errorText } from "../workspace-data"
 import { Button } from "./ui/button"
 import { Card, CardContent, CardHeader } from "./ui/card"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible"
 
 export const operationLabels = { read: "读取", create: "创建", modify: "修改", delete: "删除", save: "保存", apply: "应用成果" }
 const targetNames = { object: "条目", field: "字段", resource: "资料", definition: "字段定义" }
@@ -13,6 +15,7 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
   const { act } = useLiveCollaboration()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [expanded, setExpanded] = useState(false)
   if (!["waiting", "blocked"].includes(task.status) || !task.needed.length) return null
   const allowed = task.needed.find(item => item.sessionEligible)?.operation
   const control = async (action: AgentAction) => {
@@ -23,17 +26,29 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
     finally { setBusy(false) }
   }
   const base = { id: task.id, expectedVersion: task.version }
+  const previewCount = 3
+  const detailed = task.needed.length > previewCount
+  const rows = [...task.needed].sort((left, right) => Number(Boolean(right.protection)) - Number(Boolean(left.protection)))
+  function row({ key, operation, target, label, protection }: AgentTask["needed"][number]) {
+    const source = task.conversation?.quotes.find(quote => quote.resourceId === target?.id)
+    const name = label === undefined ? target && targetNames[target.kind] : target?.kind === "resource" ? label.split("/").at(-1) : label
+    const reason = protection ? "该内容受保护，需单独确认。" : task.policy?.permissions[operation] === "deny" ? `${purpose[operation]}。当前设置禁止，需为本任务单独确认。` : purpose[operation]
+    return <li key={key}><strong>{operationLabels[operation]}{name && `「${name}」`}{source && ` 第 ${source.version} 版`}</strong><span>{reason}</span></li>
+  }
   return <Card size="sm" className="permission-card" data-task-id={inChat ? task.id : undefined}>
-    <CardHeader><h3>{inChat ? "等待授权" : "请求操作"}</h3></CardHeader>
+    <CardHeader className="permission-header">
+      <ShieldCheck aria-hidden /><h3>{inChat ? "等待授权" : "请求操作"}</h3><span>{rows.length} 项操作</span>
+    </CardHeader>
     <CardContent className="permission-content">
-      <ul>{task.needed.map(({ key, operation, target, label, protection }) => {
-        const source = task.conversation?.quotes.find(quote => quote.resourceId === target?.id)
-        const name = label === undefined ? target && targetNames[target.kind] : target?.kind === "resource" ? label.split("/").at(-1) : label
-        return <li key={key}>
-          <strong>{operationLabels[operation]}{name && `「${name}」`}{source && ` 第 ${source.version} 版`}</strong>
-          <span>{protection ? "该内容受保护，需单独确认。" : task.policy?.permissions[operation] === "deny" ? `${purpose[operation]}。当前设置禁止，需为本任务单独确认。` : purpose[operation]}</span>
-        </li>
-      })}</ul>
+      <Collapsible open={expanded} onOpenChange={setExpanded}>
+        <ul>{rows.slice(0, previewCount).map(row)}</ul>
+        {detailed && <>
+          <CollapsibleContent className="permission-extra"><ul>{rows.slice(previewCount).map(row)}</ul></CollapsibleContent>
+          <CollapsibleTrigger asChild><Button className="permission-disclosure" size="sm" variant="ghost">
+            <ChevronDown />{expanded ? "收起详情" : `展开全部（另有 ${rows.length - previewCount} 项）`}
+          </Button></CollapsibleTrigger>
+        </>}
+      </Collapsible>
       {error && <p role="alert">{error}</p>}
       <div className="permission-actions">
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void control({ ...base, type: "task.reject" })}>不授权</Button>

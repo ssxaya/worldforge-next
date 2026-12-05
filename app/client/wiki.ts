@@ -108,6 +108,13 @@ export function newObject(state: WorkspaceState, worldId: string, name: string, 
   changes.push({ type: 'object.create', id, worldId, kind, fields });
   return { id, command: command(state, worldId, changes) };
 }
+
+export function addDraftEntries(state: WorkspaceState, draft: WorkspaceCommand, worldId: string, titles: string[]) {
+  for (const title of titles) {
+    const entry = newObject(candidateState(state, draft.changes), worldId, title, 'entry');
+    draft.changes.push(...entry.command.changes);
+  }
+}
 export interface BodyDraft { fieldId?: string; resourceId?: string; sourceVersion?: number; sourceHash?: string; text: string }
 export function saveEntry(state: WorkspaceState, object: ContentObject, fields: Record<string, unknown[]>, bodies: BodyDraft[] = []) {
   const changes: Change[] = [], set = structuredClone(fields);

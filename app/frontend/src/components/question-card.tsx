@@ -16,6 +16,7 @@ export function QuestionCard({ questions, saved = initial, change, send, disable
   const answer = responses[index] ?? ""
   if (!question || saved.submitted) return null
   const choose = (value: string) => change({ ...saved, responses: { ...responses, [index]: value } })
+  const last = index === questions.length - 1
   const message = questions.flatMap((item, i) => responses[i]?.trim() ? [`${item.title}\n${responses[i]!.trim()}`] : []).join("\n\n")
   return <Card size="sm" className="question-card" aria-label="构思询问">
     <CardHeader className="question-head">
@@ -23,7 +24,7 @@ export function QuestionCard({ questions, saved = initial, change, send, disable
       <div className="question-pager">
         <span aria-live="polite">{index + 1}/{questions.length}</span>
         <Button variant="ghost" size="icon-xs" aria-label="上一题" disabled={disabled || !index} onClick={() => change({ ...saved, index: index - 1 })}><ArrowLeft /></Button>
-        <Button variant="ghost" size="icon-xs" aria-label="下一题" disabled={disabled || index === questions.length - 1} onClick={() => change({ ...saved, index: index + 1 })}><ArrowRight /></Button>
+        <Button variant="ghost" size="icon-xs" aria-label="向后翻题" disabled={disabled || last} onClick={() => change({ ...saved, index: index + 1 })}><ArrowRight /></Button>
       </div>
     </CardHeader>
     <CardContent className="question-content">
@@ -35,7 +36,9 @@ export function QuestionCard({ questions, saved = initial, change, send, disable
       {message.length > 3900 && <p role="status">答案合计过长，请缩短部分回答再提交。</p>}
       <div className="question-pager">
         <Button variant="ghost" size="sm" disabled={disabled} onClick={() => change({ ...saved, submitted: true })}>暂缓</Button>
-        <Button size="sm" disabled={disabled || !message || message.length > 3900} onClick={() => send(message)}>提交回答</Button>
+        {last
+          ? <Button size="sm" disabled={disabled || !message || message.length > 3900} onClick={() => send(message)}>提交回答</Button>
+          : <Button size="sm" disabled={disabled} onClick={() => change({ ...saved, index: index + 1 })}>下一题</Button>}
       </div>
     </CardContent>
   </Card>

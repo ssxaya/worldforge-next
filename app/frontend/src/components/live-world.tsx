@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { editWorld, encodeBytes, newWorld, titleOf } from '../../../client/wiki.ts';
+import { BookOpen, Paperclip, Plus, Sparkles, X } from 'lucide-react';
+import { addDraftEntries, editWorld, encodeBytes, newWorld, titleOf } from '../../../client/wiki.ts';
 import { ApiClientError } from '../../../client/index.ts';
 import type { EntryDetail, WorldList, WorldSummary } from '../../../contracts/workspace-read.ts';
 import type { WorkspaceCommand } from '../../../contracts/workspace.ts';
@@ -11,6 +12,7 @@ import { pathFor, type View } from '../world.ts';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { Textarea } from './ui/textarea.tsx';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx';
 import { fileLabel, ReadStatus } from './live-workspace.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
@@ -57,15 +59,22 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const [conflict, setConflict] = useState(false);
   const [saved, setSaved] = useState(baseline);
   const [files, setFiles] = useState<File[]>([]);
-  const [ideation, setIdeation] = useState(false);
+  const [draftEntries, setDraftEntries] = useState<{ id: string; title: string }[]>([]);
+  const [entryTitle, setEntryTitle] = useState('');
+  const [launchStep, setLaunchStep] = useState<'materials' | 'confirm'>();
   const startButton = useRef<HTMLButtonElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const launchStepRef = useRef(launchStep);
+  const changeLaunchStep = (step?: typeof launchStep) => {
+    launchStepRef.current = step;
+    setLaunchStep(step);
+  };
+  const restoreLaunchFocus = () => { if (!launchStepRef.current) startButton.current?.focus(); };
   const saving = useRef(false);
   type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode };
   const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: 'save' | 'confirm' | 'chat'; launch?: Launch }>();
-  const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0;
+  const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || draftEntries.length > 0 || Boolean(entryTitle.trim());
   const sources = useWorkspaceRead(world?.id ?? '', () => api.files(world!.id), active && !archived, revision);
-  const model = useWorkspaceRead(ideation ? 'model-settings' : '', api.modelSettings);
+  const model = useWorkspaceRead(launchStep ? 'model-settings' : '', api.modelSettings, active, revision);
   const savedMaterials = sources.data?.files.filter(item => /^资料\/(?:构思\/[a-f0-9]{8}\/|[a-f0-9]{8}\/)?[^/]+\.(txt|md|markdown)$/i.test(item.path)) ?? [];
   const referenced = [...selectedQuotes, ...savedMaterials.filter(file => !selectedQuotes.some(quote => quote.resourceId === file.id)).map(file => ({
     worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: '',
@@ -96,13 +105,13 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         const confirm = intent === 'confirm';
         if (files.some(file => !/\.(txt|md|markdown)$/i.test(file.name) || file.size > 1_000_000)) throw new Error('请选择每份不超过 1 MB 的 TXT 或 Markdown。');
         if (files.reduce((size, file) => size + file.size, 0) > 1_400_000) throw new Error('单次保存的文件合计不能超过 1.4 MB，请分次保存。');
+        const state = saved.detail && world ? workspaceState(saved.detail) : { ...emptyState, revision: list?.revision ?? (await api.worlds()).revision };
         if (saved.detail && world) {
-          const state = workspaceState(saved.detail);
           prepared = { command: editWorld(state, saved.detail.object, name.trim(), notes, name !== saved.name, !saved.notesUnavailable && notes !== saved.notes, confirm), worldId: world.id, intent };
         } else {
-          const revision = list?.revision ?? (await api.worlds()).revision;
-          prepared = { ...newWorld({ ...emptyState, revision }, name, notes, undefined, confirm ? 'created' : 'draft'), intent };
+          prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft'), intent };
         }
+        addDraftEntries(state, prepared.command, prepared.worldId, [...draftEntries.map(item => item.title), entryTitle.trim()].filter(Boolean));
         const id = prepared.worldId;
         const added: ResourceQuote[] = [];
         for (const file of files) {
@@ -122,7 +131,8 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       });
       setPending(undefined);
       setFiles([]);
-      if (fileInput.current) fileInput.current.value = '';
+      setDraftEntries([]);
+      setEntryTitle('');
       refresh(result.worlds);
       if (world) {
         setSaved(result.latest);
@@ -167,45 +177,90 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     </>}
     <Button asChild size="sm" variant="outline"><a href={pathFor(world?.id ?? '', 'create')}>返回草案</a></Button>
   </Page>;
+  const locked = busy || Boolean(pending) || archived;
+  const tooManyMaterials = referenced.length + files.length > 12;
+  const canLaunch = Boolean(model.data?.configured && (!world || sources.data && !sources.error) && !tooManyMaterials);
   return <section className="reading-page draft-workspace">
-    <header className="reading-header"><h1>{world?.status === 'created' ? '世界蓝图' : '世界草案'}</h1></header>
-    <form id={fieldId} className="draft-workspace-form" inert={archived} onSubmit={event => { event.preventDefault(); void submit('save'); }}>
-      <label htmlFor={fieldId + '-name'}>世界名称</label>
-      <Input id={fieldId + '-name'} value={name} disabled={busy || Boolean(pending)} onChange={event => setName(event.target.value)} />
-      <div className="draft-materials">
-      <label htmlFor={fieldId + '-notes'}>灵感描述</label>
-      <Textarea id={fieldId + '-notes'} value={notes} className="min-h-28" disabled={busy || Boolean(pending)} readOnly={saved.notesUnavailable} onChange={event => setNotes(event.target.value)} />
-      {saved.notesUnavailable && <p className="wiki-note">灵感描述保留为原件。此处仍可编辑名称和创建进度。</p>}
-      <label htmlFor={fieldId + '-source'}>添加 TXT 或 Markdown 旧稿</label>
-      <Input ref={fileInput} id={fieldId + '-source'} type="file" multiple accept=".txt,.md,.markdown" disabled={busy || Boolean(pending)} onChange={event => {
-        const added = [...(event.target.files ?? [])];
-        setFiles(previous => [...previous, ...added]);
-        event.target.value = '';
-      }} />
-      {files.length > 0 && <ul aria-label="待保存的材料">{files.map((file, index) => <li key={index}><span>{file.name}</span><Button size="xs" type="button" variant="ghost" disabled={busy || Boolean(pending)} onClick={() => setFiles(previous => previous.filter((_, item) => item !== index))}>移除</Button></li>)}</ul>}
-      {savedMaterials.length > 0 && <ul aria-label="已保存的材料">{savedMaterials.map(file => <li key={file.id}><a href={pathFor(file.worldId, 'space', file.id)}>{materialName(file.path)}</a></li>)}</ul>}
-      </div>
-    </form>
-    <section className="draft-structure" aria-label="世界结构">
-      <h2>世界结构</h2>
-      {structure}
-      {world && !archived && <BlueprintTaskProgress worldId={world.id} embedded onAdopt={openAssistant} />}
-    </section>
-    <div className="draft-actions">
+    <header className="reading-header">
+      <h1>{world?.status === 'created' ? '世界蓝图' : '世界草案'}</h1>
+      <div className="draft-actions">
         {pending && !busy ? <Button type="button" onClick={() => void submit(pending.intent)}>核对并重试原保存</Button> : <>
           <Button type="submit" form={fieldId} variant="outline" disabled={busy || conflict || archived}>{world?.status === 'created' ? '保存蓝图' : '保存草案'}</Button>
+          {begin && <Button ref={startButton} type="button" variant="outline" disabled={busy || conflict || !ready} onClick={() => changeLaunchStep('materials')}><Sparkles />构思</Button>}
           {world?.status !== 'created' && <Button type="button" disabled={busy || conflict || archived} onClick={() => void submit('confirm')}>确认创建</Button>}
-          {begin && <Button ref={startButton} type="button" variant="secondary" disabled={busy || conflict || !ready} onClick={() => setIdeation(true)}>构思</Button>}
         </>}
-    </div>
-    <IdeationStart open={active && ideation} dismiss={() => setIdeation(false)} restoreFocus={() => startButton.current?.focus()}
-      notes={Boolean(notes.trim())} materials={[...referenced.map(file => materialName(file.path) + ('start' in file && file.start !== undefined ? '（所选片段）' : '')), ...files.map(file => file.name)]}
-      status={<><ReadStatus {...model} /><ReadStatus {...sources} />{referenced.length + files.length > 12 && <p role="alert">一次构思最多 12 份材料。可从右侧引用选定文件或片段分批分析。</p>}</>}
-      model={model.data?.configured ? model.data.model : undefined}
-      ready={Boolean(model.data?.configured && (!world || sources.data && !sources.error) && referenced.length + files.length <= 12)}
+      </div>
+    </header>
+    <form id={fieldId} className="draft-world-name" onSubmit={event => { event.preventDefault(); void submit('save'); }}>
+      <label htmlFor={fieldId + '-name'}>世界名称</label>
+      <Input id={fieldId + '-name'} value={name} disabled={locked} onChange={event => setName(event.target.value)} placeholder="未命名世界" />
+    </form>
+    <section className="draft-structure" aria-label="世界结构">
+      <div className="draft-structure-head"><BookOpen size={16} /><h2>世界结构</h2></div>
+      <div className="draft-foundation">
+        <label htmlFor={fieldId + '-notes'}>世界设定</label>
+        <Textarea id={fieldId + '-notes'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
+          onChange={event => setNotes(event.target.value)} placeholder="写下世界的背景、规则或正在发生的事…" />
+        {saved.notesUnavailable && <p className="wiki-note">世界设定保存在原件中。</p>}
+      </div>
+      <div className="draft-entries">
+        <h3>条目与关系</h3>
+        {structure}
+        {draftEntries.length > 0 && <ul aria-label="待保存的条目">{draftEntries.map(item => <li key={item.id}>
+          <span>{item.title}</span>
+          <Button size="icon-xs" type="button" variant="ghost" aria-label={`移除 ${item.title}`} disabled={locked}
+            onClick={() => setDraftEntries(previous => previous.filter(row => row.id !== item.id))}><X /></Button>
+        </li>)}</ul>}
+        {!archived && <form className="draft-entry-input" onSubmit={event => {
+          event.preventDefault();
+          if (!entryTitle.trim() || locked) return;
+          setDraftEntries(previous => [...previous, { id: crypto.randomUUID(), title: entryTitle.trim() }]);
+          setEntryTitle('');
+        }}>
+          <Input aria-label="新条目名称" placeholder="输入人物、地点或设定名称…" value={entryTitle} maxLength={120} disabled={locked}
+            onChange={event => setEntryTitle(event.target.value)} />
+          <Button type="submit" variant="outline" size="sm" disabled={locked || !entryTitle.trim()}><Plus />添加条目</Button>
+        </form>}
+      </div>
+    </section>
+    {world && !archived && <BlueprintTaskProgress worldId={world.id} embedded onAdopt={openAssistant} />}
+    <Dialog open={active && launchStep === 'materials'} onOpenChange={open => { if (!open) changeLaunchStep(); }}>
+      <DialogContent className="ideation-prep" onCloseAutoFocus={event => { event.preventDefault(); restoreLaunchFocus(); }}>
+        <DialogHeader><DialogTitle>构思材料</DialogTitle><DialogDescription>可以补充灵感，也可以带上旧稿一起构思。</DialogDescription></DialogHeader>
+        <div className="draft-materials">
+          <label htmlFor={fieldId + '-idea'}>灵感描述</label>
+          <Textarea id={fieldId + '-idea'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
+            onChange={event => setNotes(event.target.value)} />
+          <Button variant="outline" size="sm" asChild>
+            <label className="ideation-upload"><Paperclip />添加 TXT 或 Markdown 旧稿
+              <Input className="sr-only" aria-label="添加 TXT 或 Markdown 旧稿" type="file" multiple accept=".txt,.md,.markdown" disabled={locked} onChange={event => {
+                const added = [...(event.target.files ?? [])];
+                setFiles(previous => [...previous, ...added]);
+                event.target.value = '';
+              }} />
+            </label>
+          </Button>
+          {files.length > 0 && <ul aria-label="待保存的材料">{files.map((file, index) => <li key={index}>
+            <span>{file.name}</span><Button size="icon-xs" variant="ghost" aria-label={`移除 ${file.name}`} disabled={locked}
+              onClick={() => setFiles(previous => previous.filter((_, item) => item !== index))}><X /></Button>
+          </li>)}</ul>}
+          {referenced.length > 0 && <ul aria-label="已保存的材料">{referenced.map((file, index) => <li key={index}>{materialName(file.path)}</li>)}</ul>}
+        </div>
+        <ReadStatus {...model} /><ReadStatus {...sources} />
+        {tooManyMaterials && <p role="alert">一次构思最多 12 份资料。可在空间选择文件或片段后分批送入。</p>}
+        {model.data && !model.data.configured && <p className="reading-description">请先配置<Button variant="link" size="sm" asChild><a href={pathFor(world?.id ?? '', 'settings', 'model')}>模型连接</a></Button>。</p>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => changeLaunchStep()}>返回</Button>
+          <Button variant="outline" disabled={locked || !hasInput} onClick={() => { changeLaunchStep(); void submit('save'); }}>仅保存草案</Button>
+          <Button disabled={locked || !canLaunch} onClick={() => changeLaunchStep('confirm')}>继续构思</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus}
+      ready={canLaunch}
       start={mode => {
         if (!model.data?.configured) return;
-        setIdeation(false);
+        changeLaunchStep();
         void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode });
       }} />
     {error && <p role="alert">未保存。{error}</p>}
