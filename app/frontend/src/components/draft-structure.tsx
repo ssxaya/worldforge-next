@@ -8,7 +8,9 @@ import { useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
 import { draftEntryFields, draftFieldChanges, draftFieldVersions } from './draft-entry-fields.ts';
 import { DraftFieldsForm } from './draft-fields-form.tsx';
-import { DraftStructureTable, type DraftStructureRow as Row } from './draft-structure-table.tsx';
+import { DraftRelationshipGraph } from './draft-relationship-graph.tsx';
+import { useDraftRelations, type DraftStructureRow as Row } from './draft-relations.ts';
+import { DraftStructureTable } from './draft-structure-table.tsx';
 import { ReadStatus } from './live-workspace.tsx';
 import { SettingsSelect } from './settings-select.tsx';
 import { Button } from './ui/button.tsx';
@@ -61,7 +63,8 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   const [opened, setOpened] = useState(false);
   const [selection, setSelection] = useState('');
   const [showTable, setShowTable] = useState(true);
-  const trigger = useRef<HTMLElement>(null);
+  const [view, setView] = useState<'graph' | 'list'>('graph');
+  const trigger = useRef<HTMLElement | SVGElement>(null);
   const attemptedSave = useRef(false);
   const relationReads = useRef(new Map<string, { revision: number; request: Promise<EntryDetail> }>());
   const readRelation = (id: string) => {
@@ -83,7 +86,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   };
   const finishItem = () => { if (showTable) setSelection(''); else close(); };
   useEffect(() => { if (!active) setOpened(false); }, [active]);
-  function open(kind: 'entries' | 'fields', element: HTMLElement, id = '') {
+  function open(kind: 'entries' | 'fields', element: HTMLElement | SVGElement, id = '') {
     trigger.current = element;
     attemptedSave.current = false;
     setSelection(id);
@@ -104,6 +107,10 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     const staged = structure.items.find(item => item.id === row.id);
     return staged?.kind === 'relation' ? staged : structure.updates[row.id]?.endpoints;
   };
+  const relationData = useDraftRelations(rows, revision, active && (view === 'graph' || opened && dialog === 'entries'), endpoints, async id => {
+    const detail = await readRelation(id);
+    return { ends: relationIds(detail), linked: detail.linked };
+  });
   const relation = (row: Row) => row.kind === 'relation'
     ? <RelationLabel id={row.id} revision={revision} active={active} endpoints={endpoints(row)} names={names} load={readRelation} /> : null;
   const typeLabel = (row: Row) => row.relationDefinition ? '关系定义' : row.kind === 'relation' ? '关系' : row.folder ? '文件夹' : '条目';
@@ -124,8 +131,18 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     <div className="draft-structure-head"><h2>结构</h2></div>
     {children}
     <div className="draft-entries">
-      <h3>条目与关系</h3>
-      {!rows.length ? <p className="draft-muted">还没有条目或关系。</p>
+      <div className="draft-graph-heading">
+        <h3>条目与关系</h3>
+        <div className="draft-view-toggle" role="group" aria-label="条目关系视图">
+          <Button size="xs" variant={view === 'graph' ? 'secondary' : 'ghost'} aria-pressed={view === 'graph'} onClick={() => setView('graph')}>关系图</Button>
+          <Button size="xs" variant={view === 'list' ? 'secondary' : 'ghost'} aria-pressed={view === 'list'} onClick={() => setView('list')}>列表</Button>
+        </div>
+      </div>
+      {view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived}
+        archived={archived} edit={(row, element) => {
+          if (archived) window.location.hash = pathFor(worldId, 'wiki', row.id);
+          else open('entries', element, row.id);
+        }} /> : !rows.length ? <p className="draft-muted">还没有条目或关系。</p>
         : <ul className="draft-structure-list" aria-label="条目与关系列表">{rows.map(row => <li key={row.id}>
           {row.kind === 'relation' ? <Link2 size={15} /> : <BookOpen size={15} />}
           <div className="draft-structure-label">{title(row)}{relation(row)}</div>
@@ -135,6 +152,8 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
       {!archived && <div className="draft-entries-actions">
         {structure.fields.length > 0 && <span className="draft-muted" role="status">{structure.fields.length} 个字段待保存</span>}
         <Button size="sm" variant="ghost" disabled={locked} onClick={event => open('fields', event.currentTarget)}>管理字段</Button>
+        <Button size="sm" variant="outline" disabled={locked || !rows.some(row => row.kind === 'entry' && !row.relationDefinition)}
+          onClick={event => open('entries', event.currentTarget, newRelation)}>添加关系</Button>
         <Button size="sm" variant="outline" disabled={locked} onClick={event => open('entries', event.currentTarget)}>编辑条目与关系</Button>
       </div>}
     </div>
@@ -168,10 +187,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
               } else next = { ...structure, items: [...structure.items.filter(row => row.id !== item.id), item] };
               if (stage) { change(next); finishItem(); }
               else void persist(next);
-            }} /> : <DraftStructureTable rows={rows} revision={revision} endpoints={endpoints} readRelation={async id => {
-              const detail = await readRelation(id);
-              return { ends: relationIds(detail), linked: detail.linked };
-            }} typeLabel={typeLabel} stateLabel={stateLabel} edit={setSelection} saving={saving} hasChanges={hasChanges}
+            }} /> : <DraftStructureTable data={relationData} typeLabel={typeLabel} stateLabel={stateLabel} edit={setSelection} saving={saving} hasChanges={hasChanges}
               finish={() => { if (hasChanges) void persist(structure); else close(); }}
               addEntry={() => setSelection(newEntry)} addRelation={() => setSelection(newRelation)} />}
       </DialogContent>
@@ -244,7 +260,7 @@ function DraftItemFields({ worldId, root, fields, directory, row, newKind, stage
         <Input autoFocus value={title} onChange={event => setTitle(event.target.value)} required maxLength={120} />
       </label>
       {entry && <WikiFields object={entry.object} state={entry.state} fields={values} setFields={setValues}
-        editing quickFields={entry.quickFields} loadVersions={api.versions} />}
+        editing quickFields={entry.quickFields} loadVersions={api.versions} disabled={saving} />}
       {fieldError && <p role="alert">{fieldError}</p>}
       {canConnect && <>
         <SettingsSelect label="起点" value={source} options={endpointOptions(source)} onChange={setSource} />

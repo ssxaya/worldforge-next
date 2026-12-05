@@ -209,8 +209,8 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  if (section !== 'draft') return <Page title={section === 'notes' ? '资料' : '蓝图'}>
-    <p className="whitespace-pre-wrap">{notes || '可以先在创作草案中写下灵感。'}</p>
+  if (section !== 'draft') return <Page title={section === 'notes' ? '资料' : '世界设定'}>
+    <p className="whitespace-pre-wrap">{notes || '可以先在草案里写下世界设定。'}</p>
     {section === 'notes' && <><ReadStatus {...sources} />
       {sources.data?.files.map(source => <ResourceRow key={source.id} href={pathFor(source.worldId, 'space', source.id)} title={fileLabel(source.path).title} file />)}
     </>}

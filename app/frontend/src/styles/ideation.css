@@ -72,6 +72,37 @@
 .draft-structure-label { display: grid; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .draft-structure-label a { width: fit-content; }
 .draft-structure-label a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.draft-graph-heading, .draft-view-toggle { display: flex; align-items: center; gap: 4px; }
+.draft-graph-heading { justify-content: space-between; flex-wrap: wrap; }
+.draft-view-toggle { padding: 2px; border: 1px solid var(--border); border-radius: 8px; }
+.draft-graph-scroll {
+  min-width: 0;
+  max-height: clamp(220px, 48dvh, 540px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: radial-gradient(circle, var(--border) 1px, transparent 1.2px) var(--background) 0 0 / 16px 16px;
+}
+.draft-graph { display: block; width: 100%; min-width: 400px; max-width: 640px; margin-inline: auto; }
+.draft-graph-node, .draft-graph-edge { cursor: pointer; outline: none; }
+.draft-graph [aria-disabled="true"] { cursor: default; }
+.draft-graph rect { fill: var(--card); stroke: var(--border); }
+.draft-graph text { fill: var(--foreground); font-size: 14px; pointer-events: none; }
+.draft-graph .draft-graph-type { fill: var(--muted-foreground); font-size: 11px; }
+.draft-graph .draft-graph-edge text { font-size: 12px; }
+.draft-graph-line { fill: none; stroke: var(--muted-foreground); stroke-width: 1.25; stroke-linecap: round; }
+.draft-graph-edge[data-highlighted="true"] .draft-graph-line, .draft-graph-edge:focus-visible .draft-graph-line {
+  stroke: var(--foreground);
+  stroke-width: 2;
+}
+.draft-graph :is(.draft-graph-node, .draft-graph-edge):is(:hover, :focus-visible) rect { fill: var(--accent); stroke: var(--ring); }
+.draft-graph :is(.draft-graph-node, .draft-graph-edge):focus-visible rect { stroke-width: 2; }
+.draft-field-attach { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.draft-field-select[data-slot="select-trigger"] { width: 100%; min-width: 0; background: var(--card); }
+.draft-field-select [data-slot="select-value"] { min-width: 0; }
+.draft-field-select-menu [data-slot="select-item"] { min-height: 30px; padding-left: 10px; }
+.draft-field-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-field-option-scope { flex: none; margin-left: 3px; color: var(--muted-foreground); font-size: 11px; }
 .draft-edit-dialog[data-slot="dialog-content"] {
   max-width: min(calc(100% - 24px), 480px);
   max-height: calc(100dvh - 24px);
@@ -84,9 +115,11 @@
   .draft-edit-dialog[data-state="closed"] { animation: draft-dialog-out 120ms ease-in both; }
   .draft-edit-dialog[data-state="open"] .draft-table-view { animation: draft-view-in 140ms var(--motion-out, ease-out) both; }
   .draft-relation-arrow { transition: color var(--control-transition, 140ms ease-out); }
+  .draft-graph rect { transition: fill 140ms ease-out, stroke 140ms ease-out; }
+  .draft-graph-line { transition: stroke 140ms ease-out, stroke-width 140ms ease-out; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .draft-edit-dialog[data-slot="dialog-content"], .draft-edit-overlay[data-slot="dialog-overlay"] { animation: none; }
+  .draft-edit-dialog[data-slot="dialog-content"], .draft-edit-overlay[data-slot="dialog-overlay"], .draft-field-select-menu[data-slot="select-content"] { animation: none; }
 }
 @keyframes draft-dialog-in { from { opacity: 0; scale: .985; } to { opacity: 1; scale: 1; } }
 @keyframes draft-dialog-out { from { opacity: 1; } to { opacity: 0; } }

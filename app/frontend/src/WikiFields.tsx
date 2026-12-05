@@ -8,6 +8,7 @@ import { fieldTypeLabels } from './wiki-field-labels.ts';
 import { useWorkspaceRead } from './workspace-data.ts';
 import { Button } from './components/ui/button.tsx';
 import { Input } from './components/ui/input.tsx';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.tsx';
 import { Textarea } from './components/ui/textarea.tsx';
 
 export function writableFields(state: WorkspaceState, object: ContentObject): Record<string, unknown[]> {
@@ -37,13 +38,15 @@ function ResourcePicker({ label, resources, value, change, load }: { label: stri
   </div>;
 }
 
-export function WikiFields({ object, state, fields, setFields, editing, workbench, loadVersions, quickFields }: {
+export function WikiFields({ object, state, fields, setFields, editing, workbench, loadVersions, quickFields, disabled }: {
   object: ContentObject; state: WorkspaceState; fields: Record<string, unknown[]>;
   setFields: Dispatch<SetStateAction<Record<string, unknown[]>>>; editing: boolean;
-  workbench?: boolean; loadVersions?: LoadVersions; quickFields?: ReadonlySet<string>;
+  workbench?: boolean; loadVersions?: LoadVersions; quickFields?: ReadonlySet<string>; disabled?: boolean;
 }) {
   const [attach, setAttach] = useState('');
   const definitions = state.definitions.filter(d => !d.system && (d.scope === 'global' || d.scope === object.worldId) && (!quickFields || quickFields.has(d.id)));
+  const available = definitions.filter(d => !(d.id in fields));
+  const canAttach = available.some(field => field.id === attach);
   const set = (id: string, index: number, value: unknown) => setFields(current => ({ ...current, [id]: current[id]!.map((v, i) => i === index ? value : v) }));
   const input = (d: Definition, value: unknown, index: number) => {
     const label = `${d.name} 第${index + 1}项`;
@@ -101,10 +104,22 @@ export function WikiFields({ object, state, fields, setFields, editing, workbenc
         </div>}
       </fieldset>;
     })}
-    {editing && (quickFields?.size === 0 ? <p className="wiki-note">在「管理字段」新建字段后，就可以在这里填写。</p> : <div className="wiki-action-row">
-      <select aria-label="附加已有字段" value={attach} onChange={e => setAttach(e.target.value)}><option value="">选择已有字段</option>{definitions.filter(d => !(d.id in fields)).map(d => <option key={d.id} value={d.id}>{d.name} · {d.scope === 'global' ? '全局' : '本世界'}</option>)}</select>
-      <Button type="button" size="sm" variant="outline" disabled={!attach} onClick={() => { setFields(current => ({ ...current, [attach]: [] })); setAttach(''); }}>附加字段</Button>
-    </div>)}
+    {editing && (quickFields && !available.length ? <p className="wiki-note">{quickFields.size ? '所有可用字段均已附加。' : '在「管理字段」新建字段后，就可以在这里填写。'}</p>
+      : <div className={quickFields ? 'draft-field-attach' : 'wiki-action-row'}>
+        {quickFields ? <Select value={canAttach ? attach : ''} disabled={disabled} onValueChange={setAttach}>
+          <SelectTrigger aria-label="附加已有字段" className="draft-field-select"><SelectValue placeholder="选择已有字段" /></SelectTrigger>
+          <SelectContent position="popper" align="start" className="draft-field-select-menu">
+            {available.map(field => <SelectItem key={field.id} value={field.id} textValue={field.name}>
+              <span className="draft-field-option-name">{field.name}</span>
+              <span className="draft-field-option-scope">{field.scope === 'global' ? '全局' : '本世界'}</span>
+            </SelectItem>)}
+          </SelectContent>
+        </Select> : <select aria-label="附加已有字段" value={attach} onChange={e => setAttach(e.target.value)}>
+          <option value="">选择已有字段</option>{available.map(d => <option key={d.id} value={d.id}>{d.name} · {d.scope === 'global' ? '全局' : '本世界'}</option>)}
+        </select>}
+        <Button type="button" size="sm" variant="outline" disabled={!canAttach || disabled}
+          onClick={() => { setFields(current => ({ ...current, [attach]: [] })); setAttach(''); }}>附加字段</Button>
+      </div>)}
     {!quickFields && system}
   </section>;
 }

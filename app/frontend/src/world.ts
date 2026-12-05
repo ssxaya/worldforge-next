@@ -184,7 +184,7 @@ export function viewTitle(view: View) {
   if (view.area === "home" && view.item === "drafts") return "草案"
   if (view.area === "create")
     return (
-      ({ notes: "创建资料", outline: "蓝图" } as Record<string, string>)[
+      ({ notes: "创建资料", outline: "世界设定" } as Record<string, string>)[
         view.item
       ] ?? "创建世界"
     )

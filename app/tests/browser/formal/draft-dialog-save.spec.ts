@@ -34,7 +34,15 @@ test('the draft structure dialog saves edits and hides workflow fields from quic
   expect(record && valuesFor(saved, record, 'target')).toEqual([{ ref: keeper }]);
   expect(saved.definitions.filter(d => d.scope === worldId && d.marks.some(mark => mark === 'source' || mark === 'target'))).toHaveLength(4);
   await page.reload();
-  await expect(page.getByRole('link', { name: '登记', exact: true })).toBeVisible();
+  const graph = page.getByRole('region', { name: '条目关系图' });
+  const edge = graph.getByRole('button', { name: '编辑关系 登记：星塔 → 值夜人' });
+  await expect(edge).toBeVisible();
+  await expect(edge.locator('path[marker-end]')).toHaveCount(1);
+  await edge.press('Enter');
+  await expect(dialog.getByRole('combobox', { name: '起点' })).toHaveText('星塔');
+  await expect(dialog.getByRole('combobox', { name: '终点' })).toHaveText('值夜人');
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(edge).toBeFocused();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: '管理字段' }).click();
   const fields = page.getByRole('dialog', { name: '管理字段' });
@@ -50,6 +58,9 @@ test('the draft structure dialog saves edits and hides workflow fields from quic
   await fields.getByRole('button', { name: '保存到草案' }).click();
   await expect(fields).toBeHidden();
   expect((await state(request)).definitions).toContainEqual(expect.objectContaining({ name: '值班同伴', type: 'reference', scope: worldId }));
+  await page.getByRole('link', { name: '世界设定', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '世界设定', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: '世界设定' }).getByText('旧设定', { exact: true })).toBeVisible();
 });
 
 test('direct edit retries the same draft save after the response is lost', async ({ page, request }) => {

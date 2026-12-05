@@ -1,14 +1,8 @@
 import { ArrowRight, Plus } from 'lucide-react';
-import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
-import { useWorkspaceRead } from '../workspace-data.ts';
+import type { DraftRelations, DraftStructureRow } from './draft-relations.ts';
 import { Button } from './ui/button.tsx';
 import { DialogFooter } from './ui/dialog.tsx';
 
-export type DraftStructureRow = Pick<DirectoryEntry, 'id' | 'title' | 'kind'> & {
-  folder?: boolean; relationDefinition?: boolean; staged?: boolean; changed?: boolean;
-};
-
-type RelationRead = { ends: string[][]; linked: Pick<DirectoryEntry, 'id' | 'title'>[] };
 type Relation = { row: DraftStructureRow; start: number[]; end: number[]; label: string };
 const rowHeight = 42; // Matches the table row height in ideation.css.
 const railWidth = 88;
@@ -38,29 +32,13 @@ function RelationArrow({ relation, lane, edit }: { relation: Relation; lane: num
   </g>;
 }
 
-export function DraftStructureTable({ rows, revision, endpoints, readRelation, typeLabel, stateLabel, edit, addEntry, addRelation, hasChanges, saving, finish }: {
-  rows: DraftStructureRow[]; revision: number;
-  endpoints(row: DraftStructureRow): { source: string; target: string } | undefined;
-  readRelation(id: string): Promise<RelationRead>;
+export function DraftStructureTable({ data, typeLabel, stateLabel, edit, addEntry, addRelation, hasChanges, saving, finish }: {
+  data: DraftRelations;
   typeLabel(row: DraftStructureRow): string; stateLabel(row: DraftStructureRow): string;
   edit(id: string): void; addEntry(): void; addRelation(): void;
   hasChanges: boolean; saving: boolean; finish(): void;
 }) {
-  const entries = rows.filter(row => row.kind !== 'relation');
-  const relations = rows.filter(row => row.kind === 'relation');
-  const pendingReads = relations.filter(row => !endpoints(row)).map(row => row.id);
-  const loaded = useWorkspaceRead(pendingReads.length ? JSON.stringify(pendingReads) : '', async () => {
-    const details = new Map<string, RelationRead>();
-    for (let index = 0; index < pendingReads.length; index += 8) {
-      const ids = pendingReads.slice(index, index + 8);
-      const batch = await Promise.allSettled(ids.map(readRelation));
-      batch.forEach((result, index) => {
-        if (result.status === 'fulfilled') details.set(ids[index]!, result.value);
-      });
-    }
-    return details;
-  }, true, revision);
-  const names = new Map(rows.map(row => [row.id, row.title]));
+  const { entries, edges, loading } = data;
   const rowCenters = new Map(entries.map((row, index) => [row.id, (index + 0.5) * rowHeight]));
   const centers = (ids: string[]) => [...new Set(ids)].flatMap(id => {
     const y = rowCenters.get(id);
@@ -68,14 +46,8 @@ export function DraftStructureTable({ rows, revision, endpoints, readRelation, t
   });
   const arrows: Relation[] = [];
   const unlinked: Relation[] = [];
-  for (const row of relations) {
-    const staged = endpoints(row);
-    const detail = loaded.data?.get(row.id);
-    if (!staged && !detail && loaded.loading) continue;
-    const [source = [], target = []] = staged ? [[staged.source], [staged.target]] : detail?.ends ?? [];
-    const labels = new Map(detail?.linked.map(item => [item.id, item.title]));
-    const side = (ids: string[]) => ids.map(id => names.get(id) ?? labels.get(id) ?? '未列出条目').join('、') || '未指定';
-    const label = `编辑关系 ${row.title}${source.length || target.length ? `：${side(source)} → ${side(target)}` : ''}`;
+  for (const { row, source, target, description } of edges) {
+    const label = `编辑关系 ${row.title}：${description}`;
     const relation = { row, start: centers(source), end: centers(target), label };
     (relation.start.length && relation.end.length ? arrows : unlinked).push(relation);
   }
@@ -109,7 +81,7 @@ export function DraftStructureTable({ rows, revision, endpoints, readRelation, t
         </table>
       </div>
     </div> : <p className="draft-table-empty">还没有条目</p>}
-    {loaded.loading && <p className="draft-muted" role="status">正在读取关系…</p>}
+    {loading && <p className="draft-muted" role="status">正在读取关系…</p>}
     {unlinked.length > 0 && <div className="draft-relation-fallback">
       <span className="draft-muted">未能连线的关系</span>{unlinked.map(relationButton)}
     </div>}

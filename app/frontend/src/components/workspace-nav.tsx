@@ -320,7 +320,7 @@ export function WorkspaceNavigation({
             <SidebarMenu>
               {row(draftLabel, SquarePen, href("create"))}
               {row("资料", Folder, href("create", "notes"))}
-              {row("蓝图", FileText, href("create", "outline"))}
+              {row("世界设定", FileText, href("create", "outline"))}
             </SidebarMenu>
           </SidebarGroup>
         )}
