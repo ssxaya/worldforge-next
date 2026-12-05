@@ -190,7 +190,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     const quickEntry = page.getByRole('dialog', { name: '编辑条目与关系' });
     await expect(quickEntry.getByLabel('灯色 第1项', { exact: true })).toHaveValue('蓝');
     await quickEntry.getByLabel('灯色 第1项', { exact: true }).fill('青');
-    await quickEntry.getByRole('button', { name: '应用到草案' }).click();
+    await quickEntry.getByRole('button', { name: '保存到草案' }).click();
     await tab().getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(page).toHaveURL(/\/wiki\/index$/);
     await tab().getByRole('link', { name: '新月潮塔', exact: true }).click();

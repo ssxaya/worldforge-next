@@ -17,12 +17,19 @@ export function creationCommand(state: WorkspaceState, worldId: string, taskId: 
   }
 
   const changes: Change[] = reply.blueprint ? editWorld(state, root, '', reply.blueprint, false, true, false).changes : [];
-  const available = { ...state, definitions: [...state.definitions] };
+  // Each proposal supplies an independent source and target. A dual-purpose field cannot store both.
+  const definitions = state.definitions.filter(field => !(field.marks.includes('source') && field.marks.includes('target')));
+  const available = { ...state, definitions, objects: [...state.objects] };
   function append(batch: Change[]) {
     changes.push(...batch);
-    for (const change of batch) if (change.type === 'definition.put') {
-      const definition = change.definition;
-      available.definitions.push({ ...definition, scope: definition.scope ?? worldId, version: 1 });
+    for (const change of batch) {
+      if (change.type === 'definition.put') {
+        const definition = change.definition;
+        available.definitions.push({ ...definition, scope: definition.scope ?? worldId, version: 1 });
+      }
+      if (change.type === 'object.create') {
+        available.objects.push({ id: change.id, worldId: change.worldId, fields: { ...change.fields, 'sys.kind': [change.kind] } });
+      }
     }
   }
   const ids = new Map<string, string>();

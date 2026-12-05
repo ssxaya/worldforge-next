@@ -36,6 +36,7 @@ type WorldFormProps = {
   archived?: boolean;
 };
 type Blueprint = { detail?: EntryDetail; name: string; notes: string; notesUnavailable?: boolean };
+type SaveIntent = 'save' | 'structure' | 'confirm' | 'chat';
 const emptyStructure: DraftStructureChanges = { items: [], updates: {}, fields: [] };
 class DraftStructureConflict extends Error {}
 
@@ -67,6 +68,8 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const [structure, setStructure] = useState(emptyStructure);
   const [launchStep, setLaunchStep] = useState<'materials' | 'confirm'>();
   const startButton = useRef<HTMLButtonElement>(null);
+  const saveRecovery = useRef<HTMLButtonElement>(null);
+  const saveError = useRef<HTMLParagraphElement>(null);
   const launchStepRef = useRef(launchStep);
   const changeLaunchStep = (step?: typeof launchStep) => {
     launchStepRef.current = step;
@@ -75,7 +78,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const restoreLaunchFocus = () => { if (!launchStepRef.current) startButton.current?.focus(); };
   const saving = useRef(false);
   type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode };
-  const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: 'save' | 'confirm' | 'chat'; launch?: Launch }>();
+  const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: SaveIntent; launch?: Launch }>();
   const hasStructureChanges = structure.items.length > 0 || structure.fields.length > 0 || Object.keys(structure.updates).length > 0;
   const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges;
   const directory = useWorkspaceRead(section === 'draft' ? world?.id ?? '' : '', () => api.directory(world!.id), active, revision);
@@ -95,7 +98,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     setNotes(initial.notes);
   }, [initial, busy, pending, hasInput, remoteRevision, savedRevision]);
 
-  async function verifyDraftStructure(worldId: string) {
+  async function verifyDraftStructure(worldId: string, structure: DraftStructureChanges) {
     for (const [id, update] of Object.entries(structure.updates)) {
       const latest = await api.entry(worldId, id).catch(error => {
         if (error instanceof ApiClientError && error.status === 404) return undefined;
@@ -122,7 +125,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     }
   }
 
-  async function submit(intent: 'save' | 'confirm' | 'chat', launch?: Launch) {
+  async function submit(intent: SaveIntent, launch?: Launch, nextStructure = structure) {
     if (archived || saving.current) return;
     if (intent === 'chat' && !pending && !launch) return;
     if (world && launch && !hasInput && !pending) {
@@ -138,15 +141,14 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         const confirm = intent === 'confirm';
         if (files.some(file => !/\.(txt|md|markdown)$/i.test(file.name) || file.size > 1_000_000)) throw new Error('请选择每份不超过 1 MB 的 TXT 或 Markdown。');
         if (files.reduce((size, file) => size + file.size, 0) > 1_400_000) throw new Error('单次保存的文件合计不能超过 1.4 MB，请分次保存。');
-        if (world) await verifyDraftStructure(world.id);
+        if (world) await verifyDraftStructure(world.id, nextStructure);
         const state = saved.detail && world ? workspaceState(saved.detail, directory.data?.entries) : { ...emptyState, revision: list?.revision ?? (await api.worlds()).revision };
         if (saved.detail && world) {
           prepared = { command: editWorld(state, saved.detail.object, name.trim(), notes, name !== saved.name, !saved.notesUnavailable && notes !== saved.notes, confirm), worldId: world.id, intent };
         } else {
           prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft'), intent };
         }
-        const items = structure.items;
-        appendDraftStructure(state, prepared.command, prepared.worldId, { ...structure, items });
+        appendDraftStructure(state, prepared.command, prepared.worldId, nextStructure);
         const id = prepared.worldId;
         const added: ResourceQuote[] = [];
         for (const file of files) {
@@ -221,7 +223,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     <header className="reading-header">
       <h1>{world?.status === 'created' ? '世界蓝图' : '世界草案'}</h1>
       <div className="draft-actions">
-        {pending && !busy ? <Button type="button" onClick={() => void submit(pending.intent)}>核对并重试原保存</Button> : <>
+        {pending && !busy ? <Button ref={saveRecovery} type="button" onClick={() => void submit(pending.intent)}>核对并重试原保存</Button> : <>
           <Button type="submit" form={fieldId} variant="outline" disabled={busy || conflict || archived}>{world?.status === 'created' ? '保存蓝图' : '保存草案'}</Button>
           {begin && <Button ref={startButton} type="button" variant="outline" disabled={busy || conflict || !ready} onClick={() => changeLaunchStep('materials')}><Sparkles />构思</Button>}
           {world?.status !== 'created' && <Button type="button" disabled={busy || conflict || archived} onClick={() => void submit('confirm')}>确认创建</Button>}
@@ -234,7 +236,12 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     </form>
     {world && <ReadStatus {...directory} />}
     <DraftStructure worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
-      root={saved.detail} structure={structure} change={setStructure}
+      root={saved.detail} structure={structure} change={setStructure} hasChanges={hasStructureChanges} saving={busy}
+      save={next => submit('structure', undefined, next)} restoreSaveFocus={() => {
+        const target = saveRecovery.current ?? saveError.current;
+        target?.focus();
+        return Boolean(target);
+      }}
       locked={locked || conflict || directory.loading} archived={Boolean(archived)}>
       <div className="draft-foundation">
         <label htmlFor={fieldId + '-notes'}>世界设定</label>
@@ -283,9 +290,9 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         changeLaunchStep();
         void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode });
       }} />
-    {error && <p role="alert">未保存。{error}</p>}
+    {error && <p role="alert" tabIndex={-1} ref={saveError}>未保存。{error}</p>}
     {!conflict && hasInput && remoteRevision > savedRevision && <p role="status">服务器已有更新。你的输入仍在，保存时会核对版本。</p>}
-    {conflict && <Button variant="outline" disabled={busy} onClick={() => void readLatest()}>读取最新版本，保留我的输入</Button>}
+    {conflict && !pending && <Button ref={saveRecovery} variant="outline" disabled={busy} onClick={() => void readLatest()}>读取最新版本，保留我的输入</Button>}
     {structureConflict && <Button variant="outline" size="sm" disabled={busy || Boolean(pending)} onClick={() => {
       setStructure(previous => ({ ...previous, updates: {}, fields: previous.fields.filter(field => field.observedVersion === undefined) }));
       setStructureConflict(false); setError(''); directory.retry();

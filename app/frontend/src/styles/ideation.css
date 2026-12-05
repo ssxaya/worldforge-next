@@ -78,6 +78,19 @@
   overflow: auto;
 }
 .draft-table-dialog[data-slot="dialog-content"] { max-width: min(calc(100% - 24px), 720px); }
+.draft-table-view, .draft-item-fields { display: grid; min-width: 0; gap: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .draft-edit-dialog[data-state="open"] { animation: draft-dialog-in 160ms var(--motion-out, ease-out) both; }
+  .draft-edit-dialog[data-state="closed"] { animation: draft-dialog-out 120ms ease-in both; }
+  .draft-edit-dialog[data-state="open"] .draft-table-view { animation: draft-view-in 140ms var(--motion-out, ease-out) both; }
+  .draft-relation-arrow { transition: color var(--control-transition, 140ms ease-out); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .draft-edit-dialog[data-slot="dialog-content"], .draft-edit-overlay[data-slot="dialog-overlay"] { animation: none; }
+}
+@keyframes draft-dialog-in { from { opacity: 0; scale: .985; } to { opacity: 1; scale: 1; } }
+@keyframes draft-dialog-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes draft-view-in { from { opacity: .65; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
 .draft-table-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .draft-table-grid {
   display: grid;

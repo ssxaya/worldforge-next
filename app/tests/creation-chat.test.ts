@@ -10,6 +10,7 @@ import { bodyRefs, command, editWorld, encodeText, newWorld, resourceText, title
 import { operations, type AgentAction, type AgentTask, type Policy } from '../contracts/collaboration.ts';
 import type { CreationStructure } from '../contracts/creation-chat.ts';
 import type { ModelEvent, ModelRequest } from '../contracts/demo.ts';
+import type { DefinitionInput } from '../contracts/workspace.ts';
 
 const config = { baseUrl: 'http://127.0.0.1:9999/v1', model: 'test-model', apiKey: 'fixture-key-only' };
 
@@ -42,9 +43,13 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
   try {
     f.model.structure = {
       entries: [{ key: 'tower', title: '潮塔', body: '新月时开放', fields: [{ name: '开放时间', value: '新月' }] }, { key: 'keeper', title: '守塔人' }],
-      relations: [{ title: '驻守', source: 'keeper', target: 'tower' }], openQuestions: ['塔是谁建的？'],
+      relations: [{ title: '驻守', source: 'keeper', target: 'tower' }, { title: '归属', source: 'tower', target: 'keeper' }],
+      openQuestions: ['塔是谁建的？'],
     };
     const { repo, service, worldId } = f;
+    const dual: DefinitionInput = { id: crypto.randomUUID(), scope: worldId, name: '共同端点', type: 'reference',
+      marks: ['source', 'target'], constraints: {} };
+    repo.execute(command(repo.read(), worldId, [{ type: 'definition.put', definition: dual }]));
     const proposal = f.prepare('suggest');
     service.action(proposal);
     const suggested = await f.wait(proposal.id, task => task.status === 'completed');
@@ -67,6 +72,12 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
     const relation = final.objects.find(item => titleOf(final, item) === '驻守')!;
     assert.deepEqual(valuesFor(final, relation, 'source'), [{ ref: keeper.id }]);
     assert.deepEqual(valuesFor(final, relation, 'target'), [{ ref: tower.id }]);
+    const reverse = final.objects.find(item => titleOf(final, item) === '归属')!;
+    assert.deepEqual(valuesFor(final, reverse, 'source'), [{ ref: tower.id }]);
+    assert.deepEqual(valuesFor(final, reverse, 'target'), [{ ref: keeper.id }]);
+    assert.deepEqual(final.definitions.find(field => field.id === dual.id)?.marks, dual.marks);
+    assert.equal(final.definitions.filter(field => field.scope === worldId && field.marks.length === 1 && field.marks.includes('source')).length, 1);
+    assert.equal(final.definitions.filter(field => field.scope === worldId && field.marks.length === 1 && field.marks.includes('target')).length, 1);
     assert.deepEqual(tower.fields[final.definitions.find(field => field.name === '开放时间')!.id], ['新月']);
     const body = bodyRefs(final, tower)[0]!;
     assert.equal(resourceText(final, body.resource, body.version), '新月时开放');

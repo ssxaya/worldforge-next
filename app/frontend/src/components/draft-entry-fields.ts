@@ -8,6 +8,10 @@ import { workspaceState } from '../workspace-data.ts';
 const workflowMarks = new Set(['title', 'body', 'navigation', 'navigation-folder', 'world-status', 'source', 'target',
   'relation-definition', 'relation-fields', 'relation-type']);
 
+export function isDraftEditableField(field: Pick<Definition, 'marks' | 'system'>) {
+  return !field.system && !field.marks.some(mark => workflowMarks.has(mark));
+}
+
 export function draftEntryFields(worldId: string, id: string, entries: DirectoryEntry[], root: EntryDetail | undefined,
   detail: EntryDetail | undefined, definitions: DraftFieldChange[], staged: Record<string, unknown[]> | undefined, update: DraftStructureUpdate | undefined) {
   const object: ContentObject = detail?.object ?? { id, worldId, fields: { 'sys.kind': ['entry'], ...staged } };
@@ -22,7 +26,7 @@ export function draftEntryFields(worldId: string, id: string, entries: Directory
     merged.set(field.id, field);
   }
   state.definitions = [...merged.values()];
-  const quickFields = new Set(state.definitions.filter(field => !field.system && !field.marks.some(mark => workflowMarks.has(mark))).map(field => field.id));
+  const quickFields = new Set(state.definitions.filter(isDraftEditableField).map(field => field.id));
   const editable = (values: Record<string, unknown[]>) => Object.fromEntries(Object.entries(values).filter(([key]) => quickFields.has(key)));
   const stored = editable(object.fields);
   const displayed = { ...stored };

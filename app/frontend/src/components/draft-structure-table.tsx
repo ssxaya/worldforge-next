@@ -38,12 +38,13 @@ function RelationArrow({ relation, lane, edit }: { relation: Relation; lane: num
   </g>;
 }
 
-export function DraftStructureTable({ rows, revision, endpoints, readRelation, typeLabel, stateLabel, edit, addEntry, addRelation, close }: {
+export function DraftStructureTable({ rows, revision, endpoints, readRelation, typeLabel, stateLabel, edit, addEntry, addRelation, hasChanges, saving, finish }: {
   rows: DraftStructureRow[]; revision: number;
   endpoints(row: DraftStructureRow): { source: string; target: string } | undefined;
   readRelation(id: string): Promise<RelationRead>;
   typeLabel(row: DraftStructureRow): string; stateLabel(row: DraftStructureRow): string;
-  edit(id: string): void; addEntry(): void; addRelation(): void; close(): void;
+  edit(id: string): void; addEntry(): void; addRelation(): void;
+  hasChanges: boolean; saving: boolean; finish(): void;
 }) {
   const entries = rows.filter(row => row.kind !== 'relation');
   const relations = rows.filter(row => row.kind === 'relation');
@@ -82,6 +83,7 @@ export function DraftStructureTable({ rows, revision, endpoints, readRelation, t
   const relationButton = ({ row, label }: Relation) => <Button key={row.id} variant="outline" size="xs"
     aria-label={label} onClick={() => edit(row.id)}><ArrowRight />{row.title}</Button>;
   return <>
+    <div className="draft-table-view" inert={saving}>
     <div className="draft-table-actions">
       <Button size="sm" variant="outline" disabled={!entries.some(row => row.kind === 'entry' && !row.relationDefinition)} onClick={addRelation}>
         <ArrowRight />添加关系
@@ -114,6 +116,11 @@ export function DraftStructureTable({ rows, revision, endpoints, readRelation, t
     {arrows.length > 6 && <details className="draft-muted"><summary>查看全部连线关系</summary>
       <div className="draft-relation-fallback">{arrows.map(relationButton)}</div>
     </details>}
-    <DialogFooter><Button variant="outline" onClick={close}>完成</Button></DialogFooter>
+    </div>
+    <DialogFooter>
+      <Button variant={hasChanges ? 'default' : 'outline'} disabled={saving} onClick={finish}>
+        {saving ? '保存中…' : hasChanges ? '保存并完成' : '完成'}
+      </Button>
+    </DialogFooter>
   </>;
 }
