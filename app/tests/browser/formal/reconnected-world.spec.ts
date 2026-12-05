@@ -7,14 +7,18 @@ test('create a world with manual structure, save and resume old text and files, 
   const create = page.getByRole('link', { name: '创建世界' });
   await page.goto('/');
   await create.click();
-  await page.getByLabel('新条目名称').fill('古塔');
-  await page.getByRole('button', { name: '添加条目' }).click();
-  await page.getByLabel('新条目名称').fill('守塔人');
-  await page.getByRole('button', { name: '添加条目' }).click();
-  await expect(page.getByRole('list', { name: '条目与关系列表' })).toContainText('古塔');
+  await expect(page.getByLabel('新条目名称')).toHaveCount(0);
   const openStructure = page.getByRole('button', { name: '编辑条目与关系', exact: true });
   await openStructure.click();
   const structure = page.getByRole('dialog', { name: '编辑条目与关系' });
+  await expect(structure.getByRole('button', { name: '添加关系' })).toBeDisabled();
+  for (const name of ['古塔', '守塔人']) {
+    await structure.getByRole('button', { name: '新建条目' }).click();
+    await structure.getByLabel('条目名称').fill(name);
+    await structure.getByRole('button', { name: '应用到草案' }).click();
+  }
+  const table = structure.getByRole('table', { name: '条目表格' });
+  await expect(table.getByRole('rowheader')).toHaveText([/古塔/, /守塔人/]);
   await structure.getByRole('button', { name: '添加关系' }).click();
   await structure.getByLabel('关系名称').fill('驻守');
   await structure.getByRole('combobox', { name: '起点' }).click();
@@ -22,6 +26,26 @@ test('create a world with manual structure, save and resume old text and files, 
   await structure.getByRole('combobox', { name: '终点' }).click();
   await page.getByRole('option', { name: '古塔', exact: true }).click();
   await structure.getByRole('button', { name: '应用到草案' }).click();
+  await expect(table).not.toContainText('驻守');
+  const arrow = structure.getByRole('button', { name: '编辑关系 驻守：守塔人 → 古塔' });
+  await expect(arrow).toBeVisible();
+  const alignment = await arrow.evaluate(element => {
+    const table = element.closest('.draft-table-grid')?.querySelector('table');
+    const end = element.querySelector('.draft-arrow-line')?.getBoundingClientRect();
+    const first = table?.tBodies[0]?.rows[0]?.getBoundingClientRect();
+    const start = element.querySelector('circle')?.getBoundingClientRect();
+    const second = table?.tBodies[0]?.rows[1]?.getBoundingClientRect();
+    return Boolean(end && first && start && second && end.right <= first.left
+      && Math.abs(start.top + start.height / 2 - second.top - second.height / 2) < 1);
+  });
+  expect(alignment).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('草案关系与条目表格.png'), animations: 'disabled' });
+  await arrow.press('Enter');
+  await expect(structure.getByLabel('关系名称')).toHaveValue('驻守');
+  await expect(structure.getByLabel('关系名称')).toBeFocused();
+  await structure.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(structure.getByRole('button', { name: '新建条目' })).toBeFocused();
+  await structure.getByRole('button', { name: '完成', exact: true }).click();
   await expect(openStructure).toBeFocused();
   await expect(page).toHaveURL(/#create\/draft$/);
   const openFields = page.getByRole('button', { name: '管理字段', exact: true });
@@ -44,7 +68,8 @@ test('create a world with manual structure, save and resume old text and files, 
   await expect(cards).toContainText('守塔人 → 古塔');
   await expect(page.getByRole('button', { name: '表格', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await page.getByRole('button', { name: '编辑 古塔', exact: true }).click();
+  await openStructure.click();
+  await table.getByRole('button', { name: '编辑 古塔', exact: true }).click();
   await structure.getByLabel('附加已有字段').selectOption({ label: '塔铃 · 本世界' });
   await structure.getByRole('button', { name: '附加字段', exact: true }).click();
   await structure.getByRole('group', { name: '塔铃', exact: true }).getByRole('button', { name: '添加值' }).click();
@@ -59,6 +84,7 @@ test('create a world with manual structure, save and resume old text and files, 
   await structure.getByRole('group', { name: '塔高', exact: true }).getByRole('button', { name: '添加值' }).click();
   await structure.getByRole('spinbutton', { name: '塔高 第1项' }).fill('2.5');
   await structure.getByRole('button', { name: '应用到草案' }).click();
+  await structure.getByRole('button', { name: '完成', exact: true }).click();
   await page.getByRole('button', { name: '确认创建' }).click();
   await expect(page).toHaveURL(/#world\/[\da-f-]+\/wiki\/index$/);
   await expect(page.getByRole('heading', { name: 'Wiki', exact: true })).toBeVisible();

@@ -24,7 +24,7 @@
   gap: 6px;
   max-width: 420px;
 }
-.draft-world-name label, .draft-foundation label, .draft-entries h3, .draft-materials label {
+.draft-world-name label, .draft-materials label {
   font-size: 13px;
   font-weight: 500;
 }
@@ -35,26 +35,24 @@
   border: 1px solid var(--border);
   border-radius: 10px;
 }
-.draft-structure-head {
+.draft-structure-head { padding: 16px 16px 0; }
+.draft-structure-head h2 { font-size: 18px; font-weight: 600; }
+.draft-foundation label, .draft-entries h3 { font-size: 16px; font-weight: 600; }
+.draft-entries-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
-.draft-structure-head svg { color: var(--muted-foreground); }
-.draft-structure-head h2 { font-size: 15px; font-weight: 600; }
-.draft-entries-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.draft-entries-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .draft-foundation, .draft-entries {
   display: grid;
   gap: 8px;
   padding: 16px;
 }
-.draft-entries { border-top: 1px solid var(--border); }
-.draft-foundation textarea { min-height: 108px; background: var(--background); line-height: 1.65; }
-.draft-entry-input { display: flex; align-items: center; gap: 8px; }
-.draft-entry-input > input { min-width: 0; background: var(--background); }
+.draft-foundation { padding-bottom: 4px; }
+.draft-foundation textarea { min-height: 108px; background: transparent; line-height: 1.65; }
 .draft-structure-list {
   display: grid;
   gap: 2px;
@@ -79,6 +77,46 @@
   max-height: calc(100dvh - 24px);
   overflow: auto;
 }
+.draft-table-dialog[data-slot="dialog-content"] { max-width: min(calc(100% - 24px), 720px); }
+.draft-table-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+.draft-table-grid {
+  display: grid;
+  grid-template-columns: clamp(62px, 13vw, 88px) minmax(0, 1fr);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.draft-table-scroll { max-height: min(48dvh, 400px); overflow: auto; }
+.draft-relation-rail { background: var(--card); box-shadow: inset -1px 0 var(--border); }
+.draft-relation-heading, .draft-entry-table thead th {
+  height: 34px;
+  box-shadow: inset 0 -1px var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.draft-relation-heading { display: grid; place-items: center; }
+.draft-relation-rail svg { display: block; width: 100%; }
+.draft-relation-arrow { color: var(--muted-foreground); cursor: pointer; outline: none; }
+.draft-relation-arrow:hover, .draft-relation-arrow:focus-visible { color: var(--foreground); }
+.draft-relation-arrow circle { fill: currentColor; }
+.draft-arrow-hit { stroke: transparent; stroke-width: 12; fill: none; }
+.draft-arrow-line { stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.draft-relation-arrow:hover .draft-arrow-line, .draft-relation-arrow:focus-visible .draft-arrow-line { stroke-width: 2.5; }
+.draft-entry-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.draft-entry-table :is(th, td) { padding: 0 8px; text-align: left; }
+.draft-entry-table th:nth-child(2) { width: 5em; }
+.draft-entry-table th:nth-child(3) { width: 4.5em; }
+.draft-entry-table tbody tr { height: 42px; }
+.draft-entry-table tbody th { font-weight: 500; }
+.draft-entry-table tbody th > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft-entry-table small { display: block; font-size: 11px; color: var(--muted-foreground); }
+.draft-entry-table td:nth-child(2) { color: var(--muted-foreground); white-space: nowrap; font-size: 12px; }
+.draft-entry-table tbody tr + tr > * { box-shadow: inset 0 1px var(--border); }
+.draft-entry-table tbody tr:hover, .draft-entry-table tbody tr:focus-within { background: var(--accent); }
+.draft-table-empty { border: 1px dashed var(--border); border-radius: 8px; padding: 20px; color: var(--muted-foreground); text-align: center; }
+.draft-relation-fallback { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .draft-quick-form { display: grid; gap: 10px; }
 .draft-quick-form .wiki-fields { min-width: 0; margin-top: 4px; }
 .draft-quick-form .preference-row { padding-block: 4px; }

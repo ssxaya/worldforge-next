@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Link2, Plus, X } from 'lucide-react';
+import { BookOpen, Link2, X } from 'lucide-react';
 import { renameObject, titleOf, type DraftFieldChange, type DraftStructureChanges, type DraftStructureItem } from '../../../client/wiki.ts';
 import type { DirectoryEntry, EntryDetail } from '../../../contracts/workspace-read.ts';
 import { api } from '../api.ts';
@@ -8,6 +8,7 @@ import { useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
 import { draftEntryFields, draftFieldChanges, draftFieldVersions } from './draft-entry-fields.ts';
 import { DraftFieldsForm } from './draft-fields-form.tsx';
+import { DraftStructureTable, type DraftStructureRow as Row } from './draft-structure-table.tsx';
 import { ReadStatus } from './live-workspace.tsx';
 import { SettingsSelect } from './settings-select.tsx';
 import { Button } from './ui/button.tsx';
@@ -15,7 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from './ui/input.tsx';
 
 const newRelation = 'new-relation';
-type Row = { id: string; title: string; kind: DirectoryEntry['kind']; folder?: boolean; relationDefinition?: boolean; staged?: boolean; changed?: boolean };
+const newEntry = 'new-entry';
 type Endpoints = { source: string; target: string };
 
 function relationFields(detail: EntryDetail) {
@@ -50,13 +51,14 @@ function RelationLabel({ id, revision, active, endpoints, names, load }: {
   </span>;
 }
 
-export function DraftStructure({ worldId, revision, active, entries, root, structure, change, entryTitle, setEntryTitle, locked, archived, children }: {
+export function DraftStructure({ worldId, revision, active, entries, root, structure, change, locked, archived, children }: {
   worldId: string; revision: number; active: boolean; entries: DirectoryEntry[]; root?: EntryDetail;
   structure: DraftStructureChanges; change(value: DraftStructureChanges): void;
-  entryTitle: string; setEntryTitle(value: string): void; locked: boolean; archived: boolean; children: ReactNode;
+  locked: boolean; archived: boolean; children: ReactNode;
 }) {
   const [dialog, setDialog] = useState<'entries' | 'fields'>();
   const [selection, setSelection] = useState('');
+  const [showTable, setShowTable] = useState(true);
   const trigger = useRef<HTMLElement>(null);
   const relationReads = useRef(new Map<string, { revision: number; request: Promise<EntryDetail> }>());
   const readRelation = (id: string) => {
@@ -70,10 +72,12 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     return request;
   };
   const close = () => setDialog(undefined);
+  const finishItem = () => { if (showTable) setSelection(''); else close(); };
   useEffect(() => { if (!active) setDialog(undefined); }, [active]);
   function open(kind: 'entries' | 'fields', element: HTMLElement, id = '') {
     trigger.current = element;
     setSelection(id);
+    setShowTable(!id);
     setDialog(kind);
   }
   const rows: Row[] = [...entries.filter(item => item.kind !== 'world').map(item => ({
@@ -85,7 +89,6 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     ([field, values]) => referenceFields.has(field) && values.some(value => value && typeof value === 'object' && 'ref' in value && value.ref === id),
   );
   const names = new Map(rows.map(item => [item.id, item.title]));
-  const add = (item: DraftStructureItem) => change({ ...structure, items: [...structure.items, item] });
   const endpoints = (row: Row) => {
     const staged = structure.items.find(item => item.id === row.id);
     return staged?.kind === 'relation' ? staged : structure.updates[row.id]?.endpoints;
@@ -106,20 +109,11 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     </>;
   };
   const title = (row: Row) => row.staged ? row.title : <a href={pathFor(worldId, 'wiki', row.id)}>{row.title}</a>;
-  return <section className="draft-structure" aria-label="世界结构">
-    <div className="draft-structure-head">
-      <BookOpen size={16} /><h2>世界结构</h2>
-    </div>
+  return <section className="draft-structure" aria-label="结构">
+    <div className="draft-structure-head"><h2>结构</h2></div>
     {children}
     <div className="draft-entries">
-      <div className="draft-entries-toolbar">
-        <h3>条目与关系</h3>
-        {!archived && <div className="draft-entries-actions">
-          <Button size="sm" variant="outline" disabled={locked} onClick={event => open('entries', event.currentTarget)}>编辑条目与关系</Button>
-          <Button size="sm" variant="ghost" disabled={locked} onClick={event => open('fields', event.currentTarget)}>管理字段</Button>
-          {structure.fields.length > 0 && <span className="draft-muted" role="status">{structure.fields.length} 个字段待保存</span>}
-        </div>}
-      </div>
+      <h3>条目与关系</h3>
       {!rows.length ? <p className="draft-muted">还没有条目或关系。</p>
         : <ul className="draft-structure-list" aria-label="条目与关系列表">{rows.map(row => <li key={row.id}>
           {row.kind === 'relation' ? <Link2 size={15} /> : <BookOpen size={15} />}
@@ -127,19 +121,14 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
           <span className="draft-muted">{stateLabel(row) || typeLabel(row)}</span>
           {actions(row)}
         </li>)}</ul>}
-      {!archived && <form className="draft-entry-input" onSubmit={event => {
-        event.preventDefault();
-        if (!entryTitle.trim() || locked) return;
-        add({ id: crypto.randomUUID(), kind: 'entry', title: entryTitle.trim() });
-        setEntryTitle('');
-      }}>
-        <Input aria-label="新条目名称" placeholder="输入人物、地点或设定名称…" value={entryTitle} maxLength={120} disabled={locked}
-          onChange={event => setEntryTitle(event.target.value)} />
-        <Button type="submit" variant="outline" size="sm" disabled={locked || !entryTitle.trim()}><Plus />添加条目</Button>
-      </form>}
+      {!archived && <div className="draft-entries-actions">
+        {structure.fields.length > 0 && <span className="draft-muted" role="status">{structure.fields.length} 个字段待保存</span>}
+        <Button size="sm" variant="ghost" disabled={locked} onClick={event => open('fields', event.currentTarget)}>管理字段</Button>
+        <Button size="sm" variant="outline" disabled={locked} onClick={event => open('entries', event.currentTarget)}>编辑条目与关系</Button>
+      </div>}
     </div>
     <Dialog open={active && Boolean(dialog)} onOpenChange={value => { if (!value) close(); }}>
-      <DialogContent className="draft-edit-dialog" onCloseAutoFocus={event => {
+      <DialogContent className={dialog === 'entries' && !selection ? 'draft-edit-dialog draft-table-dialog' : 'draft-edit-dialog'} onCloseAutoFocus={event => {
         event.preventDefault();
         if (trigger.current?.getClientRects().length) trigger.current.focus();
       }}>
@@ -151,26 +140,24 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
           cancel={close} apply={field => {
             change({ ...structure, fields: [...structure.fields.filter(item => item.id !== field.id), field] });
             close();
-          }} /> : <>
-          <SettingsSelect label="要编辑的内容" value={selection} onChange={setSelection} options={[
-            { value: '', label: '选择条目或关系' }, ...rows.map(row => ({ value: row.id, label: row.title + ' · ' + typeLabel(row) })),
-            { value: newRelation, label: '添加关系' },
-          ]} />
-          {selection ? <DraftItemEditor key={selection} worldId={worldId} root={root} fields={structure.fields}
+          }} /> : selection ? <DraftItemEditor key={selection} worldId={worldId} root={root} fields={structure.fields}
             directory={[...entries, ...structure.items.map(item => ({ id: item.id, worldId, title: item.title, kind: item.kind, folder: false, relationDefinition: false, locations: [] }))]}
             row={rows.find(item => item.id === selection)} staged={structure.items.find(item => item.id === selection)}
+            newKind={selection === newEntry ? 'entry' : 'relation'}
             update={structure.updates[selection]} options={rows.filter(item => item.kind === 'entry' && !item.relationDefinition)}
-            cancel={close} apply={(item, update) => {
+            cancel={finishItem} apply={(item, update) => {
               if (update) {
                 const updates = { ...structure.updates };
                 if (update.changes.length) updates[item.id] = update;
                 else delete updates[item.id];
                 change({ ...structure, updates });
               } else change({ ...structure, items: [...structure.items.filter(row => row.id !== item.id), item] });
-              close();
-            }} /> : <DialogFooter><Button variant="ghost" onClick={close}>取消</Button>
-              <Button variant="outline" onClick={() => setSelection(newRelation)}><Plus />添加关系</Button></DialogFooter>}
-        </>}
+              finishItem();
+            }} /> : <DraftStructureTable rows={rows} revision={revision} endpoints={endpoints} readRelation={async id => {
+              const detail = await readRelation(id);
+              return { ends: relationIds(detail), linked: detail.linked };
+            }} typeLabel={typeLabel} stateLabel={stateLabel} edit={setSelection} close={close}
+              addEntry={() => setSelection(newEntry)} addRelation={() => setSelection(newRelation)} />}
       </DialogContent>
     </Dialog>
   </section>;
@@ -178,7 +165,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
 
 type ItemEditorProps = {
   worldId: string; root?: EntryDetail; fields: DraftFieldChange[]; directory: DirectoryEntry[];
-  row?: Row; staged?: DraftStructureItem; update?: DraftStructureChanges['updates'][string];
+  row?: Row; newKind: 'entry' | 'relation'; staged?: DraftStructureItem; update?: DraftStructureChanges['updates'][string];
   options: Row[]; cancel(): void; apply(item: DraftStructureItem, changes?: DraftStructureChanges['updates'][string]): void;
 };
 
@@ -189,10 +176,11 @@ function DraftItemEditor(props: ItemEditorProps) {
   return <DraftItemFields {...props} detail={remote.data} />;
 }
 
-function DraftItemFields({ worldId, root, fields, directory, row, staged, detail, update, options, cancel, apply }: ItemEditorProps & { detail?: EntryDetail }) {
-  const kind = row?.kind === 'entry' ? 'entry' : 'relation';
-  const [entry] = useState(() => row?.kind === 'entry'
-    ? draftEntryFields(worldId, row.id, directory, root, detail, fields, staged?.kind === 'entry' ? staged.fields : undefined, update)
+function DraftItemFields({ worldId, root, fields, directory, row, newKind, staged, detail, update, options, cancel, apply }: ItemEditorProps & { detail?: EntryDetail }) {
+  const kind = row ? row.kind === 'entry' ? 'entry' : 'relation' : newKind;
+  const [id] = useState(() => row?.id ?? crypto.randomUUID());
+  const [entry] = useState(() => kind === 'entry'
+    ? draftEntryFields(worldId, id, directory, root, detail, fields, staged?.kind === 'entry' ? staged.fields : undefined, update)
     : undefined);
   const [values, setValues] = useState(entry?.initial ?? {});
   const [fieldError, setFieldError] = useState('');
@@ -213,7 +201,6 @@ function DraftItemFields({ worldId, root, fields, directory, row, staged, detail
     event.preventDefault();
     if (missing) return;
     const name = title.trim();
-    const id = row?.id ?? crypto.randomUUID();
     let encoded: Record<string, unknown[]> = {};
     try { if (entry) encoded = decodeFields(entry.state, values); }
     catch { setFieldError('JSON 字段格式有误，请检查后再应用。'); return; }
@@ -235,7 +222,7 @@ function DraftItemFields({ worldId, root, fields, directory, row, staged, detail
     apply(item, { title: name, endpoints, observedVersion: Number(detail.object.fields['sys.version']?.[0]), changes, fieldVersions });
   }}>
     <label className="wiki-control">{kind === 'entry' ? '条目名称' : '关系名称'}
-      <Input value={title} onChange={event => setTitle(event.target.value)} required maxLength={120} />
+      <Input autoFocus value={title} onChange={event => setTitle(event.target.value)} required maxLength={120} />
     </label>
     {entry && <WikiFields object={entry.object} state={entry.state} fields={values} setFields={setValues}
       editing quickFields={entry.quickFields} loadVersions={api.versions} />}

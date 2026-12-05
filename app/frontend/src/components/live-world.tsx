@@ -65,7 +65,6 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const [saved, setSaved] = useState(baseline);
   const [files, setFiles] = useState<File[]>([]);
   const [structure, setStructure] = useState(emptyStructure);
-  const [entryTitle, setEntryTitle] = useState('');
   const [launchStep, setLaunchStep] = useState<'materials' | 'confirm'>();
   const startButton = useRef<HTMLButtonElement>(null);
   const launchStepRef = useRef(launchStep);
@@ -78,7 +77,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode };
   const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: 'save' | 'confirm' | 'chat'; launch?: Launch }>();
   const hasStructureChanges = structure.items.length > 0 || structure.fields.length > 0 || Object.keys(structure.updates).length > 0;
-  const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges || Boolean(entryTitle.trim());
+  const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges;
   const directory = useWorkspaceRead(section === 'draft' ? world?.id ?? '' : '', () => api.directory(world!.id), active, revision);
   const sources = useWorkspaceRead(world?.id ?? '', () => api.files(world!.id), active && !archived, revision);
   const model = useWorkspaceRead(launchStep ? 'model-settings' : '', api.modelSettings, active, revision);
@@ -146,7 +145,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         } else {
           prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft'), intent };
         }
-        const items = entryTitle.trim() ? [...structure.items, { id: crypto.randomUUID(), kind: 'entry' as const, title: entryTitle.trim() }] : structure.items;
+        const items = structure.items;
         appendDraftStructure(state, prepared.command, prepared.worldId, { ...structure, items });
         const id = prepared.worldId;
         const added: ResourceQuote[] = [];
@@ -170,7 +169,6 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       setStructure(emptyStructure);
       setStructureConflict(false);
       directory.retry();
-      setEntryTitle('');
       refresh(result.worlds);
       if (world) {
         setSaved(result.latest);
@@ -237,7 +235,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     {world && <ReadStatus {...directory} />}
     <DraftStructure worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
       root={saved.detail} structure={structure} change={setStructure}
-      entryTitle={entryTitle} setEntryTitle={setEntryTitle} locked={locked || conflict || directory.loading} archived={Boolean(archived)}>
+      locked={locked || conflict || directory.loading} archived={Boolean(archived)}>
       <div className="draft-foundation">
         <label htmlFor={fieldId + '-notes'}>世界设定</label>
         <Textarea id={fieldId + '-notes'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
