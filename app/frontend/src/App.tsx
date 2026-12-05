@@ -105,6 +105,16 @@ export default function App() {
     ...readSession<World[]>(storage.worlds, []),
   ])
   const [revision, setRevision] = useState(0)
+  const [creationMode, setCreationMode] = useState<"suggest" | "apply">(() => {
+    try { if (localStorage.getItem("worldforge.creation-mode") === "apply") return "apply" }
+    catch { /* The current tab can still use the preference. */ }
+    return "suggest"
+  })
+  function updateCreationMode(mode: "suggest" | "apply") {
+    setCreationMode(mode)
+    try { localStorage.setItem("worldforge.creation-mode", mode) }
+    catch { /* The current tab can still use the preference. */ }
+  }
   useEffect(() => {
     if (demo) return
     const changed = () => setRevision(value => value + 1)
@@ -506,7 +516,7 @@ export default function App() {
                   return <TabsContent forceMount value={key} key={key} hidden={!active}
                     className="workspace-scroll live-tab" ref={active ? scroll : undefined}>
                     <LiveCollaborationSettings section={tab.item as SettingSection} worldId={tab.world} revision={revision}
-                      active={active} changed={() => setRevision(value => value + 1)}
+                      active={active} changed={() => setRevision(value => value + 1)} creationMode={creationMode} setCreationMode={updateCreationMode}
                       ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />
                   </TabsContent>
                 }
@@ -520,19 +530,12 @@ export default function App() {
                       <Button asChild variant="outline" size="sm"><a href={pathFor("", "home")}>返回所有世界</a></Button>
                     </Page> : <ReadStatus {...worldList} /> :
                       <WorldForm world={draft} list={list} active={active} revision={revision} refresh={setConfirmed}
-                        navigate={navigate} section={tab.item} archived={Boolean(archived)}
+                        navigate={navigate} section={tab.item} archived={Boolean(archived)} preferredMode={draft?.status === "created" ? "suggest" : creationMode}
                         selectedQuotes={draft ? chat.draft(draft.id).quotes : undefined}
                         openAssistant={() => setAssistantMode(value => value === "closed" ? "docked" : value)}
                         ready={Boolean(collaboration.view) && !chat.draft(draft?.id ?? "").busy && !chat.draft(draft?.id ?? "").pending &&
                           !collaboration.view?.tasks.some(task => draft && task.conversation?.worldId === draft.id &&
                             ["queued", "running", "waiting", "blocked"].includes(task.status))}
-                        structure={draft && <div className="draft-directory">
-                          <Button asChild size="sm" variant="outline"><a href={pathFor(draft.id, "wiki", "index")}>编辑条目与关系</a></Button>
-                          <Button asChild size="sm" variant="ghost"><a href={pathFor(draft.id, "wiki", "definitions")}>管理字段</a></Button>
-                          {tab.world === current.world && entries.some(entry => entry.id !== draft.id) && <ul>
-                            {entries.filter(entry => entry.id !== draft.id).map(entry => <li key={entry.id}><a href={pathFor(draft.id, "wiki", entry.id)}>{entry.title}</a></li>)}
-                          </ul>}
-                        </div>}
                         begin={archived ? undefined : (id, name, quotes, modelRevision, mode) => {
                           const session = currentConversation(id, chat.draft(id), collaboration.view)
                           setAssistantMode(value => value === "closed" ? "docked" : value)

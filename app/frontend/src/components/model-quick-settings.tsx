@@ -11,8 +11,8 @@ import { operationLabels } from "./task-permission"
 import { Button } from "./ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover"
 
-export function ModelQuickSettings({ current, sessionId, worldId, mode, setMode, changed, openSettings, locked }: {
-  current?: ModelSettings; sessionId: string; worldId: string; mode: "suggest" | "apply"; setMode(mode: "suggest" | "apply"): void
+export function ModelQuickSettings({ current, sessionId, worldId, changed, openSettings, locked }: {
+  current?: ModelSettings; sessionId: string; worldId: string
   changed(): void; openSettings(): void; locked: boolean
 }) {
   const { view, act } = useLiveCollaboration()
@@ -60,9 +60,6 @@ export function ModelQuickSettings({ current, sessionId, worldId, mode, setMode,
         } catch (cause) { setError(errorText(cause)) }
         finally { setBusy(false) }
       }} />}
-      <SettingsSelect label="蓝图应用方式" value={mode} disabled={locked}
-        options={[{ value: "suggest", label: "仅建议" }, { value: "apply", label: "按授权应用" }]}
-        onChange={value => setMode(value === "apply" ? "apply" : "suggest")} />
       {policy && <details className="assistant-model-preferences"><summary>{session ? "对话偏好" : "新对话默认偏好"}</summary>
       <PolicyForm key={sessionId} workbench compact policy={policy} busy={busy || locked} save={async (next, expectedVersion) => {
         setBusy(true); setError(""); setNotice("")

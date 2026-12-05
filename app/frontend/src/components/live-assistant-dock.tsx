@@ -127,7 +127,7 @@ export function LiveAssistantDock({
               const previousQuotes = replyTask.conversation!.quotes.filter(item => !draft.quotes.some(quote => quote.resourceId === item.resourceId)).map(item => ({
                 ...item, path: files.find(file => file.id === item.resourceId)?.path ?? "引用资料", text: "",
               }));
-              send(sessionId, model.data.revision, draft.mode, { message, quotes: [...draft.quotes, ...previousQuotes],
+              send(sessionId, model.data.revision, replyTask.conversation!.mode, { message, quotes: [...draft.quotes, ...previousQuotes],
                 question: { id: replyTask.id, answers: saved } });
             }} />}
         <div className="composer">
@@ -181,8 +181,8 @@ export function LiveAssistantDock({
                 {worldSessions.map(session => <SelectItem key={session.id} value={session.id}>{session.name}</SelectItem>)}
               </SelectContent>
             </Select>}
-            <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId} mode={draft.mode}
-              setMode={mode => edit({ mode })} changed={model.retry} locked={locked || Boolean(active)}
+            <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
+              changed={model.retry} locked={locked || Boolean(active)}
               openSettings={() => navigate(pathFor(worldId, 'settings', 'model'))} />
             {running ? <Button className="send-message" size="icon-sm" aria-label="停止执行" title="暂停本轮，可继续原任务"
               disabled={controlBusy} onClick={() => void control("task.pause")}><Square /></Button> : <Button
@@ -190,7 +190,8 @@ export function LiveAssistantDock({
               className="send-message"
               disabled={draft.busy || !worldId || !draft.pending && (!draft.message.trim() || !model.data?.configured) || !view || Boolean(active)}
               aria-label={draft.pending ? '重试原发送' : '发送给 AI'}
-              onClick={() => draft.pending || knownSessions.has(sessionId) ? send(sessionId, model.data?.revision ?? 0) :
+              onClick={() => draft.pending || knownSessions.has(sessionId) ? send(sessionId, model.data?.revision ?? 0,
+                tasks.findLast(task => !task.adoption && task.conversation)?.conversation?.mode) :
                 setFirstSend({ world: worldId, session: sessionId, revision: model.data?.revision ?? 0 })}
             >
               <ArrowUp />

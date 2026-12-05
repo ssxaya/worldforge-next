@@ -42,9 +42,13 @@ export function command(state: WorkspaceState, worldId: string, changes: Change[
   return { operationId: crypto.randomUUID(), baseRevision: state.revision, worldId, changes };
 }
 function candidateState(state: WorkspaceState, changes: Change[]): WorkspaceState {
-  const next = { ...state, definitions: [...state.definitions], resources: [...state.resources], resourceVersions: [...state.resourceVersions] };
+  const next = { ...state, definitions: [...state.definitions], objects: [...state.objects], resources: [...state.resources], resourceVersions: [...state.resourceVersions] };
   for (const c of changes) {
-    if (c.type === 'definition.put') next.definitions.push({ ...c.definition, scope: c.definition.scope!, version: 1 });
+    if (c.type === 'definition.put') {
+      next.definitions = next.definitions.filter(field => field.id !== c.definition.id);
+      next.definitions.push({ ...c.definition, scope: c.definition.scope!, version: 1 });
+    }
+    if (c.type === 'object.create') next.objects.push({ id: c.id, worldId: c.worldId, fields: { ...c.fields, 'sys.kind': [c.kind] } });
     if (c.type === 'resource.put') { const version = (state.resources.find(r => r.id === c.id)?.version ?? 0) + 1; next.resources.push({ id: c.id, worldId: c.worldId, path: c.path, version, space: c.space }); next.resourceVersions.push({ id: c.id, version, mime: c.mime, content: c.content, hash: '' }); }
   }
   return next;
@@ -109,11 +113,45 @@ export function newObject(state: WorkspaceState, worldId: string, name: string, 
   return { id, command: command(state, worldId, changes) };
 }
 
-export function addDraftEntries(state: WorkspaceState, draft: WorkspaceCommand, worldId: string, titles: string[]) {
-  for (const title of titles) {
-    const entry = newObject(candidateState(state, draft.changes), worldId, title, 'entry');
-    draft.changes.push(...entry.command.changes);
+export type DraftStructureItem = { id: string; title: string } & ({ kind: 'entry' } | { kind: 'relation'; source: string; target: string });
+export type DraftStructureUpdate = { title: string; observedVersion: number; changes: Change[]; endpoints?: { source: string; target: string } };
+export type DraftFieldChange = DefinitionInput & { observedVersion?: number };
+export interface DraftStructureChanges {
+  items: DraftStructureItem[];
+  updates: Record<string, DraftStructureUpdate>;
+  fields: DraftFieldChange[];
+}
+
+export function appendDraftStructure(state: WorkspaceState, draft: WorkspaceCommand, worldId: string, structure: DraftStructureChanges) {
+  draft.changes.push(...structure.fields.map(({ observedVersion: _version, ...definition }) =>
+    ({ type: 'definition.put' as const, definition: { ...definition, scope: worldId } })));
+  const identities = new Map<string, string>();
+  const ref = (id: string) => identities.get(id) ?? id;
+  const items = [...structure.items.filter(item => item.kind === 'entry'), ...structure.items.filter(item => item.kind === 'relation')];
+  for (const item of items) {
+    const visible = candidateState(state, draft.changes);
+    const added = item.kind === 'entry' ? newObject(visible, worldId, item.title, 'entry')
+      : newObject(visible, worldId, item.title, 'relation', [ref(item.source)], [ref(item.target)]);
+    identities.set(item.id, added.id);
+    draft.changes.push(...added.command.changes);
   }
+  for (const update of Object.values(structure.updates)) {
+    for (const change of update.changes) {
+      if (change.type !== 'object.update' || !change.set) { draft.changes.push(change); continue; }
+      const set = Object.fromEntries(Object.entries(change.set).map(([field, values]) => [field,
+        values.map(value => value && typeof value === 'object' && 'ref' in value ? { ref: ref(String(value.ref)) } : value)]));
+      draft.changes.push({ ...change, set });
+    }
+  }
+}
+
+export function renameObject(state: WorkspaceState, object: ContentObject, name: string) {
+  const changes: Change[] = [];
+  const kind = kindOf(object);
+  const titles = state.definitions.filter(field => !field.system && field.marks.includes('title') && field.id in object.fields);
+  const compatible = titles.find(field => field.type === 'text' && !fieldValuesError(state, field, { ...object, kind }, [name]));
+  const title = compatible?.id ?? ensure(state, object.worldId, changes, 'title', '名称', 'text', {}, [name], object.id, kind);
+  return { changes, set: { [title]: [name] }, unset: titles.filter(field => field.id !== title).map(field => field.id) };
 }
 export interface BodyDraft { fieldId?: string; resourceId?: string; sourceVersion?: number; sourceHash?: string; text: string }
 export function saveEntry(state: WorkspaceState, object: ContentObject, fields: Record<string, unknown[]>, bodies: BodyDraft[] = []) {

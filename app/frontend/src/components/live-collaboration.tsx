@@ -1,5 +1,6 @@
 import { forwardRef, useId, useRef, useState } from 'react';
 import type { AgentAction, AgentTask, Target } from '../../../contracts/collaboration.ts';
+import type { CreationRequest } from '../../../contracts/creation-chat.ts';
 import { PolicyForm } from './policy-form.tsx';
 import { useDirtyGuard, type DirtyHandle } from '../hooks/useDirtyGuard.ts';
 import { api } from '../api.ts';
@@ -9,7 +10,7 @@ import { ReadStatus } from './live-workspace.tsx';
 import { ModelSettingsPanel } from './live-model-settings.tsx';
 import { TaskPermission } from './task-permission.tsx';
 import { pathFor, settingSections, type SettingSection } from '../world.ts';
-import { CreationProposal, ProposedStructure } from './creation-proposal.tsx';
+import { CreationProposal } from './creation-proposal.tsx';
 import { SettingsSelect } from './settings-select.tsx';
 import { LiveSettingsFrame as SettingsPage } from './module-view.tsx';
 import { Page, TaskRecord } from './workspace-pages.tsx';
@@ -28,7 +29,10 @@ export function CollaborationStatus() {
   return <ReadStatus loading={!view && connection === 'opening'} error={error || (connection === 'offline' ? '协作连接暂时中断。' : undefined)} retry={retry} />;
 }
 
-export const LiveCollaborationSettings = forwardRef<DirtyHandle, { section: SettingSection; worldId?: string; revision: number; active: boolean; changed(): void }>(function LiveCollaborationSettings({ section, worldId, revision, active, changed }, ref) {
+export const LiveCollaborationSettings = forwardRef<DirtyHandle, {
+  section: SettingSection; worldId?: string; revision: number; active: boolean; changed(): void;
+  creationMode: CreationRequest['mode']; setCreationMode(mode: CreationRequest['mode']): void;
+}>(function LiveCollaborationSettings({ section, worldId, revision, active, changed, creationMode, setCreationMode }, ref) {
   const { view, act } = useLiveCollaboration();
   const nameId = useId();
   const [scope, setScope] = useState('');
@@ -65,7 +69,14 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, { section: Sett
   }
   const title = settingSections.find(([key]) => key === section)?.[1] ?? '设置';
   return <SettingsPage title={title}>
-    {section === 'model' ? <ModelSettingsPanel active={active} ref={modelForm} changed={changed} /> : <CollaborationStatus />}
+    {section === 'model' && <ModelSettingsPanel active={active} ref={modelForm} changed={changed} />}
+    {(section === 'collaboration' || section === 'protection') && <CollaborationStatus />}
+    {section === 'creation' && <section className="settings-section">
+      <SettingsSelect label="蓝图应用方式" value={creationMode}
+        options={[{ value: 'suggest', label: '仅生成建议' }, { value: 'apply', label: '按授权应用建议' }]}
+        onChange={value => setCreationMode(value === 'apply' ? 'apply' : 'suggest')} />
+      <p className="settings-help">创建世界时默认聚焦此选项。每次开始构思仍由你确认，授权以本次选择为准。</p>
+    </section>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {view && section === 'collaboration' && <>
       <SettingsSelect label="设置范围" accessibleLabel="协作设置范围" disabled={busy} value={scope}
@@ -155,23 +166,14 @@ export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: 
   </Page>;
 }
 
-export function BlueprintTaskProgress({ worldId, embedded = false, onAdopt }: { worldId?: string; embedded?: boolean; onAdopt?(): void }) {
+export function DraftSuggestions({ worldId, onAdopt }: { worldId: string; onAdopt?(): void }) {
   const { view } = useLiveCollaboration();
-  if (!worldId) return null;
   const tasks = view?.tasks.filter(item => item.conversation?.worldId === worldId) ?? [];
-  const latest = tasks.at(-1);
-  const applied = tasks.findLast(item => item.receipt && item.conversation?.reply?.structure?.entries.length)?.conversation?.reply?.structure;
   const proposals = tasks.filter(item => item.conversation?.mode === 'suggest' && item.status === 'completed' &&
     (item.conversation.reply?.blueprint || item.conversation.reply?.structure));
-  if (!latest) return null;
-  return <section className={embedded ? "draft-progress live-panel" : "reading-page live-panel"} aria-label="蓝图协作进度" data-task-id={latest.id}>
-    <h2>蓝图协作进度</h2>
-    <p role="status">{statuses[latest.status]}。{latest.step}</p>
-    <a href={pathFor(worldId, 'tasks', latest.id)}>查看蓝图协作任务</a>
-    {applied && <div className="live-box"><h3>上次写入的条目与关系</h3><ProposedStructure structure={applied} applied /></div>}
-    {proposals.length > 0 && <div className="live-box" aria-label="蓝图待确认建议">
-      <p>确认创建只使用已保存的草案。这里的建议可以先编辑、采纳或稍后处理。</p>
-      {proposals.map(proposal => <div key={proposal.id} className="live-box"><h3>{proposal.title}</h3><CreationProposal task={proposal} editable onAdopt={onAdopt} /></div>)}
-    </div>}
+  if (!proposals.length) return null;
+  return <section className="draft-progress" aria-label="AI 建议">
+    <h2>AI 建议</h2>
+    {proposals.map(proposal => <div key={proposal.id} className="live-box"><CreationProposal task={proposal} editable onAdopt={onAdopt} /></div>)}
   </section>;
 }

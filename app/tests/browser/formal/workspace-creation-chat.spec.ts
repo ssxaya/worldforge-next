@@ -73,6 +73,11 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(settings.getByText('密钥已保存。输入新的密钥可替换。')).toBeVisible();
     expect(await (await request.get('/api/agent/model')).text()).not.toContain('fixture-not-a-real-secret');
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto('/#settings/creation');
+    await tab().getByRole('combobox', { name: '蓝图应用方式' }).click();
+    await page.getByRole('option', { name: '按授权应用建议' }).click();
+    await page.reload();
+    await expect(tab().getByRole('combobox', { name: '蓝图应用方式' })).toHaveText('按授权应用建议');
     await page.goto('/');
     await page.getByRole('tabpanel').getByRole('link', { name: '创建世界', exact: true }).click();
     await tab().getByRole('textbox', { name: '世界名称' }).fill('星湾共创测试');
@@ -92,6 +97,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     const launch = page.getByRole('dialog', { name: '开始构思' });
     await expect(launch).toHaveAccessibleDescription('提问与获准权限，通过交流初始化、创建并完善你的世界观');
     await expect(launch.getByRole('button')).toHaveText(['取消', '仅生成建议', '按授权应用建议', '全部授权']);
+    await expect(launch.getByRole('button', { name: '按授权应用建议' })).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('01-构思授权.png'), animations: 'disabled' });
     await launch.getByRole('button', { name: '取消' }).click();
     await expect(start).toBeFocused();
@@ -115,7 +121,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await disclosure.click();
     await expect(card).toContainText('港湾守卫.txt');
     await card.getByRole('button', { name: '收起详情' }).click();
-    await expect(tab().getByRole('link', { name: '查看蓝图协作任务' })).toHaveAttribute('href', '#world/' + worldId + '/tasks/' + id);
+    await expect(tab().getByText('蓝图协作进度', { exact: true })).toHaveCount(0);
     expect(recorded).toHaveLength(1);
     await card.getByRole('button', { name: '本对话允许读取' }).click();
     await expect(dock.getByRole('alert')).toContainText('模型消息流已中断');
@@ -126,6 +132,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     const modelTrigger = dock.getByRole('button', { name: 'fixture-model' });
     await modelTrigger.click();
     const quick = page.getByRole('dialog', { name: '模型快捷设置' });
+    await expect(quick.getByRole('combobox', { name: '蓝图应用方式' })).toHaveCount(0);
     await expect(modelTrigger).toBeFocused();
     await expect(quick).toHaveAttribute('data-side', 'top');
     await expect(quick).toHaveCSS('padding-top', '10px');
@@ -140,7 +147,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(dock.getByRole('button', { name: 'fixture-model' })).toBeFocused();
     const questions = dock.locator('.question-card');
     await expect(questions).toContainText('1/2');
-    await expect(tab().getByRole('region', { name: '蓝图协作进度' })).toContainText('潮塔');
+    await expect(tab().getByRole('region', { name: 'AI 建议' })).toContainText('潮塔');
     await page.screenshot({ path: testInfo.outputPath('02-中央草案与询问卡.png') });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(questions).toContainText('1/2');
@@ -178,7 +185,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(tab().getByText('建议已采纳', { exact: true })).toBeVisible();
     await dock.getByRole('button', { name: '收起 AI' }).click();
     await expect(tab().getByRole('textbox', { name: '世界设定' })).toHaveValue('灯塔照亮整个星湾，春分换灯。');
-    await expect(tab().getByRole('list', { name: '已写入条目' })).toContainText('新月潮塔');
+    await expect(tab().getByRole('list', { name: '条目与关系列表' })).toContainText('新月潮塔');
     await tab().getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(page).toHaveURL(/\/wiki\/index$/);
     await tab().getByRole('link', { name: '新月潮塔', exact: true }).click();

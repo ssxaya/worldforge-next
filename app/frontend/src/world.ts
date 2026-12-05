@@ -102,7 +102,7 @@ export const areas = {
   settings: "设置",
 } as const
 export type Area = keyof typeof areas
-export const settingSections = [["collaboration", "协作设置"], ["model", "模型连接"], ["protection", "内容保护"]] as const
+export const settingSections = [["collaboration", "协作设置"], ["creation", "世界创建"], ["model", "模型连接"], ["protection", "内容保护"]] as const
 export type SettingSection = (typeof settingSections)[number][0]
 export const initialItems: Record<Area, string> = {
   home: "worlds",

@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { command, newObject, valuesFor } from '../../../client/wiki.ts';
+import { commit, pageFor, seedEntry, seedWorld, state, tab } from './workbench-fixtures.ts';
 
-test('create from blank or idea, save and resume old text and uploaded Markdown, delete and restore', async ({ page, browser, baseURL }) => {
+test('create a world with manual structure, save and resume old text and files, delete and restore', async ({ page, browser, baseURL }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const create = page.getByRole('link', { name: '创建世界' });
   await page.goto('/');
@@ -9,16 +11,70 @@ test('create from blank or idea, save and resume old text and uploaded Markdown,
   await page.getByRole('button', { name: '添加条目' }).click();
   await page.getByLabel('新条目名称').fill('守塔人');
   await page.getByRole('button', { name: '添加条目' }).click();
-  await expect(page.getByRole('list', { name: '待保存的条目' })).toContainText('古塔');
+  await expect(page.getByRole('list', { name: '条目与关系列表' })).toContainText('古塔');
+  const openStructure = page.getByRole('button', { name: '编辑条目与关系', exact: true });
+  await openStructure.click();
+  const structure = page.getByRole('dialog', { name: '编辑条目与关系' });
+  await structure.getByRole('button', { name: '添加关系' }).click();
+  await structure.getByLabel('关系名称').fill('驻守');
+  await structure.getByRole('combobox', { name: '起点' }).click();
+  await page.getByRole('option', { name: '守塔人', exact: true }).click();
+  await structure.getByRole('combobox', { name: '终点' }).click();
+  await page.getByRole('option', { name: '古塔', exact: true }).click();
+  await structure.getByRole('button', { name: '应用到草案' }).click();
+  await expect(openStructure).toBeFocused();
+  await expect(page).toHaveURL(/#create\/draft$/);
+  const openFields = page.getByRole('button', { name: '管理字段', exact: true });
+  await openFields.click();
+  const fields = page.getByRole('dialog', { name: '管理字段' });
+  await fields.getByLabel('字段名称').fill('塔铃');
+  await fields.getByRole('button', { name: '应用到草案' }).click();
+  await expect(openFields).toBeFocused();
+  await page.getByRole('button', { name: '表格', exact: true }).click();
+  const table = page.getByRole('table', { name: '世界结构表格' });
+  await expect(table.getByRole('row', { name: /驻守/ })).toContainText('守塔人 → 古塔');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.getByRole('button', { name: '卡片', exact: true }).click();
+  await expect(page.getByRole('list', { name: '条目与关系列表' })).toContainText('驻守');
   await page.getByRole('button', { name: '确认创建' }).click();
   await expect(page).toHaveURL(/#world\/[\da-f-]+\/wiki\/index$/);
   await expect(page.getByRole('heading', { name: 'Wiki', exact: true })).toBeVisible();
   await expect(page.getByRole('tabpanel').getByRole('link', { name: '古塔', exact: true })).toBeVisible();
   await expect(page.getByRole('tabpanel').getByRole('link', { name: '守塔人', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel').getByRole('link', { name: '驻守', exact: true })).toBeVisible();
+  await page.goto(page.url().replace('/wiki/index', '/create/draft'));
+  await page.getByRole('button', { name: '表格', exact: true }).click();
+  await expect(table.getByRole('row', { name: /驻守/ })).toContainText('守塔人 → 古塔');
+  await page.setViewportSize({ width: 1342, height: 1050 });
+  await page.screenshot({ path: testInfo.outputPath('02-世界结构表格.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '卡片', exact: true }).click();
+  await expect(page.getByRole('list', { name: '条目与关系列表' })).toContainText('守塔人 → 古塔');
+  await page.screenshot({ path: testInfo.outputPath('01-世界结构卡片.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '表格', exact: true }).click();
+  await page.getByRole('button', { name: '编辑 古塔', exact: true }).click();
+  await structure.getByLabel('条目名称').fill('仪式塔');
+  await structure.getByRole('button', { name: '应用到草案' }).click();
+  await expect(table.getByRole('row', { name: /驻守/ })).toContainText('守塔人 → 仪式塔');
+  await openFields.click();
+  await fields.getByRole('combobox', { name: '字段', exact: true }).click();
+  await page.getByRole('option', { name: '塔铃 · 文本' }).click();
+  await fields.getByLabel('字段名称').fill('塔钟');
+  await fields.getByRole('button', { name: '应用到草案' }).click();
+  await page.getByRole('button', { name: '保存蓝图' }).click();
+  await expect(page.getByRole('tabpanel').getByText('世界已保存', { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: '表格', exact: true }).click();
+  await expect(table.getByRole('row', { name: /驻守/ })).toContainText('守塔人 → 仪式塔');
+  await openFields.click();
+  await fields.getByRole('combobox', { name: '字段', exact: true }).click();
+  await expect(page.getByRole('option', { name: '塔钟 · 文本' })).toBeVisible();
+  await page.getByRole('option', { name: '塔钟 · 文本' }).click();
+  await fields.getByRole('button', { name: '取消', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
   for (const [name, notes] of [['旧稿世界', '粘贴的旧稿'], ['想法世界', '一座会移动的港口']] as const) {
     await page.goto('/#create/draft');
-    await page.getByLabel('世界名称').fill(name);
-    await page.getByLabel('世界设定').fill(notes);
+    await tab(page).getByLabel('世界名称').fill(name);
+    await tab(page).getByLabel('世界设定').fill(notes);
     if (name === '旧稿世界') {
       await page.getByRole('button', { name: '构思', exact: true }).click();
       const materials = page.getByRole('dialog', { name: '构思材料' });
@@ -57,4 +113,33 @@ test('create from blank or idea, save and resume old text and uploaded Markdown,
     await another.getByRole('button', { name: '完成' }).click();
     await expect(another.getByRole('link', { name: '旧稿世界', exact: true })).toBeVisible();
   } finally { await context.close(); }
+});
+
+test('quick relation renaming checks concurrent edits and preserves the current endpoint', async ({ page, request }) => {
+  const worldId = await seedWorld(request, '关系冲突验收');
+  const keeper = await seedEntry(request, worldId, '值夜人');
+  const tower = await seedEntry(request, worldId, '旧塔');
+  const gate = await seedEntry(request, worldId, '城门');
+  const relation = newObject(await state(request), worldId, '驻守', 'relation', [keeper], [tower]);
+  await commit(request, relation.command);
+  await page.goto(pageFor(worldId, 'create', 'draft'));
+  const editor = page.getByRole('dialog', { name: '编辑条目与关系' });
+  await page.getByRole('button', { name: '编辑 驻守', exact: true }).click();
+  await editor.getByRole('textbox', { name: '关系名称' }).fill('夜间驻守');
+  const latest = await state(request);
+  const target = latest.definitions.find(field => field.scope === worldId && field.marks.includes('target'))!;
+  await commit(request, command(latest, worldId, [{ type: 'object.update', id: relation.id, set: { [target.id]: [{ ref: gate }] } }]));
+  await editor.getByRole('button', { name: '应用到草案' }).click();
+  await tab(page).getByRole('button', { name: '保存蓝图' }).click();
+  await expect(tab(page).getByRole('alert')).toContainText('「夜间驻守」已变化');
+  await tab(page).getByRole('button', { name: '读取最新版本，保留我的输入' }).click();
+  await page.getByRole('button', { name: '编辑 夜间驻守', exact: true }).click();
+  await expect(editor.getByRole('combobox', { name: '终点' })).toHaveText('城门');
+  await editor.getByRole('button', { name: '应用到草案' }).click();
+  await tab(page).getByRole('button', { name: '保存蓝图' }).click();
+  await expect(tab(page).getByText('世界已保存', { exact: true })).toBeVisible();
+  const saved = await state(request);
+  const updated = saved.objects.find(item => item.id === relation.id)!;
+  expect(valuesFor(saved, updated, 'title')).toEqual(['夜间驻守']);
+  expect(valuesFor(saved, updated, 'target')).toEqual([{ ref: gate }]);
 });

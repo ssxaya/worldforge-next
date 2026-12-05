@@ -1,6 +1,6 @@
-import { forwardRef, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Paperclip, Plus, Sparkles, X } from 'lucide-react';
-import { addDraftEntries, editWorld, encodeBytes, newWorld, titleOf } from '../../../client/wiki.ts';
+import { forwardRef, useEffect, useId, useRef, useState } from 'react';
+import { Paperclip, Sparkles, X } from 'lucide-react';
+import { appendDraftStructure, editWorld, encodeBytes, newWorld, titleOf, type DraftStructureChanges } from '../../../client/wiki.ts';
 import { ApiClientError } from '../../../client/index.ts';
 import type { EntryDetail, WorldList, WorldSummary } from '../../../contracts/workspace-read.ts';
 import type { WorkspaceCommand } from '../../../contracts/workspace.ts';
@@ -16,7 +16,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { fileLabel, ReadStatus } from './live-workspace.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
-import { BlueprintTaskProgress } from './live-collaboration.tsx';
+import { DraftSuggestions } from './live-collaboration.tsx';
+import { DraftStructure } from './draft-structure.tsx';
+import type { CreationRequest } from '../../../contracts/creation-chat.ts';
 
 type WorldFormProps = {
   world?: WorldSummary;
@@ -29,11 +31,13 @@ type WorldFormProps = {
   ready?: boolean;
   selectedQuotes?: ResourceQuote[];
   openAssistant?(): void;
-  structure?: ReactNode;
+  preferredMode: CreationRequest['mode'];
   section: string;
   archived?: boolean;
 };
 type Blueprint = { detail?: EntryDetail; name: string; notes: string; notesUnavailable?: boolean };
+const emptyStructure: DraftStructureChanges = { items: [], updates: {}, fields: [] };
+class DraftStructureConflict extends Error {}
 
 async function readBlueprint(worldId: string) {
   const detail = await api.entry(worldId, worldId);
@@ -47,7 +51,7 @@ export const WorldForm = forwardRef<DirtyHandle, WorldFormProps>(function WorldF
   return <WorldFormFields ref={ref} {...props} initial={root.data} />;
 });
 
-const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blueprint }>(function WorldFormFields({ world, list, refresh, navigate, begin, ready, selectedQuotes = [], openAssistant, structure, section, archived, initial, active, revision }, ref) {
+const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blueprint }>(function WorldFormFields({ world, list, refresh, navigate, begin, ready, selectedQuotes = [], openAssistant, preferredMode, section, archived, initial, active, revision }, ref) {
   const blank: Blueprint = { name: '', notes: '' };
   const baseline = initial ?? blank;
   const fieldId = useId();
@@ -57,9 +61,10 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [conflict, setConflict] = useState(false);
+  const [structureConflict, setStructureConflict] = useState(false);
   const [saved, setSaved] = useState(baseline);
   const [files, setFiles] = useState<File[]>([]);
-  const [draftEntries, setDraftEntries] = useState<{ id: string; title: string }[]>([]);
+  const [structure, setStructure] = useState(emptyStructure);
   const [entryTitle, setEntryTitle] = useState('');
   const [launchStep, setLaunchStep] = useState<'materials' | 'confirm'>();
   const startButton = useRef<HTMLButtonElement>(null);
@@ -72,7 +77,9 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const saving = useRef(false);
   type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode };
   const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: 'save' | 'confirm' | 'chat'; launch?: Launch }>();
-  const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || draftEntries.length > 0 || Boolean(entryTitle.trim());
+  const hasStructureChanges = structure.items.length > 0 || structure.fields.length > 0 || Object.keys(structure.updates).length > 0;
+  const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges || Boolean(entryTitle.trim());
+  const directory = useWorkspaceRead(section === 'draft' ? world?.id ?? '' : '', () => api.directory(world!.id), active, revision);
   const sources = useWorkspaceRead(world?.id ?? '', () => api.files(world!.id), active && !archived, revision);
   const model = useWorkspaceRead(launchStep ? 'model-settings' : '', api.modelSettings, active, revision);
   const savedMaterials = sources.data?.files.filter(item => /^资料\/(?:构思\/[a-f0-9]{8}\/|[a-f0-9]{8}\/)?[^/]+\.(txt|md|markdown)$/i.test(item.path)) ?? [];
@@ -88,6 +95,27 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     setName(initial.name);
     setNotes(initial.notes);
   }, [initial, busy, pending, hasInput, remoteRevision, savedRevision]);
+
+  async function verifyDraftStructure(worldId: string) {
+    for (const [id, update] of Object.entries(structure.updates)) {
+      const latest = await api.entry(worldId, id).catch(error => {
+        if (error instanceof ApiClientError && error.status === 404) return undefined;
+        throw error;
+      });
+      if (Number(latest?.object.fields['sys.version']?.[0]) !== update.observedVersion) {
+        setStructureConflict(true);
+        throw new DraftStructureConflict(`「${update.title}」已变化，请重新打开该条目或关系核对后应用到草案。`);
+      }
+    }
+    const changedFields = structure.fields.filter(field => field.observedVersion !== undefined);
+    if (!changedFields.length) return;
+    const current = await api.entry(worldId, worldId);
+    const changed = changedFields.find(field => current.definitions.find(item => item.id === field.id)?.version !== field.observedVersion);
+    if (changed) {
+      setStructureConflict(true);
+      throw new DraftStructureConflict(`字段「${changed.name}」已变化，请在「管理字段」中重新核对。`);
+    }
+  }
 
   async function submit(intent: 'save' | 'confirm' | 'chat', launch?: Launch) {
     if (archived || saving.current) return;
@@ -105,13 +133,15 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         const confirm = intent === 'confirm';
         if (files.some(file => !/\.(txt|md|markdown)$/i.test(file.name) || file.size > 1_000_000)) throw new Error('请选择每份不超过 1 MB 的 TXT 或 Markdown。');
         if (files.reduce((size, file) => size + file.size, 0) > 1_400_000) throw new Error('单次保存的文件合计不能超过 1.4 MB，请分次保存。');
-        const state = saved.detail && world ? workspaceState(saved.detail) : { ...emptyState, revision: list?.revision ?? (await api.worlds()).revision };
+        if (world) await verifyDraftStructure(world.id);
+        const state = saved.detail && world ? workspaceState(saved.detail, directory.data?.entries) : { ...emptyState, revision: list?.revision ?? (await api.worlds()).revision };
         if (saved.detail && world) {
           prepared = { command: editWorld(state, saved.detail.object, name.trim(), notes, name !== saved.name, !saved.notesUnavailable && notes !== saved.notes, confirm), worldId: world.id, intent };
         } else {
           prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft'), intent };
         }
-        addDraftEntries(state, prepared.command, prepared.worldId, [...draftEntries.map(item => item.title), entryTitle.trim()].filter(Boolean));
+        const items = entryTitle.trim() ? [...structure.items, { id: crypto.randomUUID(), kind: 'entry' as const, title: entryTitle.trim() }] : structure.items;
+        appendDraftStructure(state, prepared.command, prepared.worldId, { ...structure, items });
         const id = prepared.worldId;
         const added: ResourceQuote[] = [];
         for (const file of files) {
@@ -131,7 +161,9 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       });
       setPending(undefined);
       setFiles([]);
-      setDraftEntries([]);
+      setStructure(emptyStructure);
+      setStructureConflict(false);
+      directory.retry();
       setEntryTitle('');
       refresh(result.worlds);
       if (world) {
@@ -150,7 +182,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       if (action.launch) begin?.(action.worldId, result.latest.name || '未命名世界', action.launch.quotes, action.launch.modelRevision, action.launch.mode);
     } catch (cause) {
       if (!(cause instanceof UncertainWorkspaceSave)) setPending(undefined);
-      setConflict(cause instanceof ApiClientError && cause.code === 'VERSION_CONFLICT');
+      setConflict(cause instanceof DraftStructureConflict || cause instanceof ApiClientError && cause.code === 'VERSION_CONFLICT');
       setError(errorText(cause));
     } finally { saving.current = false; setBusy(false); }
   }
@@ -161,6 +193,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       refresh(nextList);
       if (world) {
         const latest = await readBlueprint(world.id);
+        directory.retry();
         if (name === saved.name) setName(latest.name);
         if (notes === saved.notes) setNotes(latest.notes);
         setSaved(latest);
@@ -195,35 +228,18 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       <label htmlFor={fieldId + '-name'}>世界名称</label>
       <Input id={fieldId + '-name'} value={name} disabled={locked} onChange={event => setName(event.target.value)} placeholder="未命名世界" />
     </form>
-    <section className="draft-structure" aria-label="世界结构">
-      <div className="draft-structure-head"><BookOpen size={16} /><h2>世界结构</h2></div>
+    {world && <ReadStatus {...directory} />}
+    <DraftStructure worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
+      definitions={saved.detail?.definitions ?? []} structure={structure} change={setStructure}
+      entryTitle={entryTitle} setEntryTitle={setEntryTitle} locked={locked || conflict || directory.loading} archived={Boolean(archived)}>
       <div className="draft-foundation">
         <label htmlFor={fieldId + '-notes'}>世界设定</label>
         <Textarea id={fieldId + '-notes'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
           onChange={event => setNotes(event.target.value)} placeholder="写下世界的背景、规则或正在发生的事…" />
         {saved.notesUnavailable && <p className="wiki-note">世界设定保存在原件中。</p>}
       </div>
-      <div className="draft-entries">
-        <h3>条目与关系</h3>
-        {structure}
-        {draftEntries.length > 0 && <ul aria-label="待保存的条目">{draftEntries.map(item => <li key={item.id}>
-          <span>{item.title}</span>
-          <Button size="icon-xs" type="button" variant="ghost" aria-label={`移除 ${item.title}`} disabled={locked}
-            onClick={() => setDraftEntries(previous => previous.filter(row => row.id !== item.id))}><X /></Button>
-        </li>)}</ul>}
-        {!archived && <form className="draft-entry-input" onSubmit={event => {
-          event.preventDefault();
-          if (!entryTitle.trim() || locked) return;
-          setDraftEntries(previous => [...previous, { id: crypto.randomUUID(), title: entryTitle.trim() }]);
-          setEntryTitle('');
-        }}>
-          <Input aria-label="新条目名称" placeholder="输入人物、地点或设定名称…" value={entryTitle} maxLength={120} disabled={locked}
-            onChange={event => setEntryTitle(event.target.value)} />
-          <Button type="submit" variant="outline" size="sm" disabled={locked || !entryTitle.trim()}><Plus />添加条目</Button>
-        </form>}
-      </div>
-    </section>
-    {world && !archived && <BlueprintTaskProgress worldId={world.id} embedded onAdopt={openAssistant} />}
+    </DraftStructure>
+    {world && !archived && <DraftSuggestions worldId={world.id} onAdopt={openAssistant} />}
     <Dialog open={active && launchStep === 'materials'} onOpenChange={open => { if (!open) changeLaunchStep(); }}>
       <DialogContent className="ideation-prep" onCloseAutoFocus={event => { event.preventDefault(); restoreLaunchFocus(); }}>
         <DialogHeader><DialogTitle>构思材料</DialogTitle><DialogDescription>可以补充灵感，也可以带上旧稿一起构思。</DialogDescription></DialogHeader>
@@ -256,7 +272,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus}
+    <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus} preferredMode={preferredMode}
       ready={canLaunch}
       start={mode => {
         if (!model.data?.configured) return;
@@ -266,6 +282,10 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     {error && <p role="alert">未保存。{error}</p>}
     {!conflict && hasInput && remoteRevision > savedRevision && <p role="status">服务器已有更新。你的输入仍在，保存时会核对版本。</p>}
     {conflict && <Button variant="outline" disabled={busy} onClick={() => void readLatest()}>读取最新版本，保留我的输入</Button>}
+    {structureConflict && <Button variant="outline" size="sm" disabled={busy || Boolean(pending)} onClick={() => {
+      setStructure(previous => ({ ...previous, updates: {}, fields: previous.fields.filter(field => field.observedVersion === undefined) }));
+      setStructureConflict(false); setError(''); directory.retry();
+    }}>撤回对已有条目、关系和字段的修改</Button>}
     {notice && <p role="status">{notice}</p>}
     {notice.startsWith('已读取新版本') && <details className="live-box"><summary>查看服务器版本</summary><p>{saved.name}</p><p className="live-notes">{saved.notes}</p></details>}
   </section>;
