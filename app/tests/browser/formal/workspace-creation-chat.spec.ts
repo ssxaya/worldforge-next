@@ -186,6 +186,11 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await dock.getByRole('button', { name: '收起 AI' }).click();
     await expect(tab().getByRole('textbox', { name: '世界设定' })).toHaveValue('灯塔照亮整个星湾，春分换灯。');
     await expect(tab().getByRole('list', { name: '条目与关系列表' })).toContainText('新月潮塔');
+    await tab().getByRole('button', { name: '编辑 新月潮塔', exact: true }).click();
+    const quickEntry = page.getByRole('dialog', { name: '编辑条目与关系' });
+    await expect(quickEntry.getByLabel('灯色 第1项', { exact: true })).toHaveValue('蓝');
+    await quickEntry.getByLabel('灯色 第1项', { exact: true }).fill('青');
+    await quickEntry.getByRole('button', { name: '应用到草案' }).click();
     await tab().getByRole('button', { name: '确认创建', exact: true }).click();
     await expect(page).toHaveURL(/\/wiki\/index$/);
     await tab().getByRole('link', { name: '新月潮塔', exact: true }).click();
@@ -205,7 +210,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     expect(snapshot.state.definitions.some(definition => definition.name === '弃用字段')).toBe(false);
     const adoptedEntry = snapshot.state.objects.find(object => titleOf(snapshot.state, object) === '新月潮塔')!;
     const adoptedField = snapshot.state.definitions.find(definition => definition.name === '灯色')!;
-    expect(adoptedEntry.fields[adoptedField.id]).toEqual(['蓝']);
+    expect(adoptedEntry.fields[adoptedField.id]).toEqual(['青']);
 
     await page.goto('/#create/draft');
     await tab().getByRole('textbox', { name: '世界名称' }).fill('只有旧稿的草案');

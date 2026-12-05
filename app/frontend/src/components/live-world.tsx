@@ -107,13 +107,19 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         throw new DraftStructureConflict(`「${update.title}」已变化，请重新打开该条目或关系核对后应用到草案。`);
       }
     }
-    const changedFields = structure.fields.filter(field => field.observedVersion !== undefined);
-    if (!changedFields.length) return;
+    const fieldVersions = [
+      ...structure.fields.flatMap(field => field.observedVersion === undefined ? [] : [[field.id, field.observedVersion] as const]),
+      ...structure.items.flatMap(item => item.kind === 'entry' ? Object.entries(item.fieldVersions ?? {}) : []),
+      ...Object.values(structure.updates).flatMap(update => Object.entries(update.fieldVersions ?? {})),
+    ];
+    if (!fieldVersions.length) return;
     const current = await api.entry(worldId, worldId);
-    const changed = changedFields.find(field => current.definitions.find(item => item.id === field.id)?.version !== field.observedVersion);
+    const versions = new Map(current.definitions.map(field => [field.id, field]));
+    const changed = fieldVersions.find(([id, version]) => versions.get(id)?.version !== version);
     if (changed) {
       setStructureConflict(true);
-      throw new DraftStructureConflict(`字段「${changed.name}」已变化，请在「管理字段」中重新核对。`);
+      const name = versions.get(changed[0])?.name ?? saved.detail?.definitions.find(field => field.id === changed[0])?.name;
+      throw new DraftStructureConflict(`${name ? `字段「${name}」` : '一个字段的定义'}已变化，请重新打开条目或「管理字段」核对。`);
     }
   }
 
@@ -230,7 +236,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     </form>
     {world && <ReadStatus {...directory} />}
     <DraftStructure worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
-      definitions={saved.detail?.definitions ?? []} structure={structure} change={setStructure}
+      root={saved.detail} structure={structure} change={setStructure}
       entryTitle={entryTitle} setEntryTitle={setEntryTitle} locked={locked || conflict || directory.loading} archived={Boolean(archived)}>
       <div className="draft-foundation">
         <label htmlFor={fieldId + '-notes'}>世界设定</label>

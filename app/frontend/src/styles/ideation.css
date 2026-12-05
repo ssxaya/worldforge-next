@@ -44,9 +44,7 @@
 }
 .draft-structure-head svg { color: var(--muted-foreground); }
 .draft-structure-head h2 { font-size: 15px; font-weight: 600; }
-.draft-view-controls, .draft-entries-actions, .draft-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.draft-view-controls { margin-left: auto; }
-.draft-view-controls button[aria-pressed="true"] { background: var(--accent); color: var(--foreground); }
+.draft-entries-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .draft-entries-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .draft-foundation, .draft-entries {
   display: grid;
@@ -72,26 +70,17 @@
 }
 .draft-structure-list li:hover { background: var(--accent); }
 .draft-structure-list svg, .draft-muted, .draft-relation-label { color: var(--muted-foreground); }
-.draft-muted, .draft-relation-label, .draft-table-status { font-size: 12px; }
+.draft-muted, .draft-relation-label { font-size: 12px; }
 .draft-structure-label { display: grid; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .draft-structure-label a { width: fit-content; }
-.draft-structure-label a:hover, .draft-table a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.draft-table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
-.draft-table { width: 100%; min-width: 400px; text-align: start; font-size: 13px; }
-.draft-table :is(th, td) { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); }
-.draft-table thead th { color: var(--muted-foreground); font-size: 12px; font-weight: 500; background: var(--background); }
-.draft-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
-.draft-table tbody tr:last-child > * { border-bottom: 0; }
-.draft-table tbody tr:hover { background: var(--accent); }
-.draft-table td:nth-child(2) { white-space: nowrap; }
-.draft-table td:nth-child(3) { min-width: 100px; overflow-wrap: anywhere; }
-.draft-table-status { display: block; color: var(--muted-foreground); font-weight: 400; }
+.draft-structure-label a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .draft-edit-dialog[data-slot="dialog-content"] {
   max-width: min(calc(100% - 24px), 480px);
   max-height: calc(100dvh - 24px);
   overflow: auto;
 }
 .draft-quick-form { display: grid; gap: 10px; }
+.draft-quick-form .wiki-fields { min-width: 0; margin-top: 4px; }
 .draft-quick-form .preference-row { padding-block: 4px; }
 .draft-quick-form [data-slot="dialog-footer"] { margin-top: 4px; }
 .draft-progress { display: grid; gap: 8px; }

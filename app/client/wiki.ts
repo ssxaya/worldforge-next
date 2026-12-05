@@ -81,9 +81,17 @@ export function confirmWorld(state: WorkspaceState, worldId: string) {
   changes.push({ type: 'object.update', id: worldId, set: { [field]: ['created'] } }); return command(state, worldId, changes);
 }
 export function newObject(state: WorkspaceState, worldId: string, name: string, kind: 'entry' | 'relation', sources: string[] = [], targets: string[] = [], folder = false, location?: string, relationDefinitionId?: string, extraFields: Record<string, unknown[]> = {}) {
-  const id = crypto.randomUUID(), changes: Change[] = [];
+  return buildObject(state, worldId, crypto.randomUUID(), name, kind, { sources, targets, folder, location, relationDefinitionId, extraFields });
+}
+function buildObject(state: WorkspaceState, worldId: string, id: string, name: string, kind: 'entry' | 'relation', {
+  sources = [], targets = [], folder = false, location, relationDefinitionId, extraFields = {},
+}: {
+  sources?: string[]; targets?: string[]; folder?: boolean; location?: string; relationDefinitionId?: string; extraFields?: Record<string, unknown[]>;
+}) {
+  const changes: Change[] = [];
   const title = ensure(state, worldId, changes, 'title', '名称', 'text', {}, name.trim() ? [name.trim()] : [], id, kind);
-  const fields: Record<string, unknown[]> = name.trim() ? { [title]: [name.trim()] } : {};
+  const fields = kind === 'entry' ? { ...extraFields } : {};
+  if (name.trim()) fields[title] = [name.trim()];
   if (kind === 'entry' && !folder) {
     const resource = crypto.randomUUID();
     changes.push({ type: 'resource.put', id: resource, worldId, path: `wiki/${id}.md`, mime: 'text/markdown', content: '', space: false });
@@ -113,8 +121,13 @@ export function newObject(state: WorkspaceState, worldId: string, name: string, 
   return { id, command: command(state, worldId, changes) };
 }
 
-export type DraftStructureItem = { id: string; title: string } & ({ kind: 'entry' } | { kind: 'relation'; source: string; target: string });
-export type DraftStructureUpdate = { title: string; observedVersion: number; changes: Change[]; endpoints?: { source: string; target: string } };
+export type DraftStructureItem = { id: string; title: string } & (
+  { kind: 'entry'; fields?: Record<string, unknown[]>; fieldVersions?: Record<string, number> }
+  | { kind: 'relation'; source: string; target: string }
+);
+export type DraftStructureUpdate = {
+  title: string; observedVersion: number; changes: Change[]; fieldVersions?: Record<string, number>; endpoints?: { source: string; target: string };
+};
 export type DraftFieldChange = DefinitionInput & { observedVersion?: number };
 export interface DraftStructureChanges {
   items: DraftStructureItem[];
@@ -125,24 +138,14 @@ export interface DraftStructureChanges {
 export function appendDraftStructure(state: WorkspaceState, draft: WorkspaceCommand, worldId: string, structure: DraftStructureChanges) {
   draft.changes.push(...structure.fields.map(({ observedVersion: _version, ...definition }) =>
     ({ type: 'definition.put' as const, definition: { ...definition, scope: worldId } })));
-  const identities = new Map<string, string>();
-  const ref = (id: string) => identities.get(id) ?? id;
   const items = [...structure.items.filter(item => item.kind === 'entry'), ...structure.items.filter(item => item.kind === 'relation')];
   for (const item of items) {
     const visible = candidateState(state, draft.changes);
-    const added = item.kind === 'entry' ? newObject(visible, worldId, item.title, 'entry')
-      : newObject(visible, worldId, item.title, 'relation', [ref(item.source)], [ref(item.target)]);
-    identities.set(item.id, added.id);
+    const options = item.kind === 'entry' ? { extraFields: item.fields } : { sources: [item.source], targets: [item.target] };
+    const added = buildObject(visible, worldId, item.id, item.title, item.kind, options);
     draft.changes.push(...added.command.changes);
   }
-  for (const update of Object.values(structure.updates)) {
-    for (const change of update.changes) {
-      if (change.type !== 'object.update' || !change.set) { draft.changes.push(change); continue; }
-      const set = Object.fromEntries(Object.entries(change.set).map(([field, values]) => [field,
-        values.map(value => value && typeof value === 'object' && 'ref' in value ? { ref: ref(String(value.ref)) } : value)]));
-      draft.changes.push({ ...change, set });
-    }
-  }
+  for (const update of Object.values(structure.updates)) draft.changes.push(...update.changes);
 }
 
 export function renameObject(state: WorkspaceState, object: ContentObject, name: string) {

@@ -2,7 +2,7 @@ import { useState, type Dispatch, type SetStateAction } from 'react';
 import { ChevronRight, Plus, X } from 'lucide-react';
 import type { ContentObject, Definition, Resource, WorkspaceState } from '../../contracts/workspace.ts';
 import type { FileVersions } from '../../contracts/workspace-read.ts';
-import { titleOf } from '../../client/wiki.ts';
+import { kindOf, titleOf } from '../../client/wiki.ts';
 import { isRelationDefinition } from '../../contracts/relations.ts';
 import { fieldTypeLabels } from './wiki-field-labels.ts';
 import { useWorkspaceRead } from './workspace-data.ts';
@@ -37,19 +37,31 @@ function ResourcePicker({ label, resources, value, change, load }: { label: stri
   </div>;
 }
 
-export function WikiFields({ object, state, fields, setFields, editing, workbench, loadVersions }: { object: ContentObject; state: WorkspaceState; fields: Record<string, unknown[]>; setFields: Dispatch<SetStateAction<Record<string, unknown[]>>>; editing: boolean; workbench?: boolean; loadVersions?: LoadVersions }) {
+export function WikiFields({ object, state, fields, setFields, editing, workbench, loadVersions, quickFields }: {
+  object: ContentObject; state: WorkspaceState; fields: Record<string, unknown[]>;
+  setFields: Dispatch<SetStateAction<Record<string, unknown[]>>>; editing: boolean;
+  workbench?: boolean; loadVersions?: LoadVersions; quickFields?: ReadonlySet<string>;
+}) {
   const [attach, setAttach] = useState('');
-  const definitions = state.definitions.filter(d => !d.system && (d.scope === 'global' || d.scope === object.worldId));
+  const definitions = state.definitions.filter(d => !d.system && (d.scope === 'global' || d.scope === object.worldId) && (!quickFields || quickFields.has(d.id)));
   const set = (id: string, index: number, value: unknown) => setFields(current => ({ ...current, [id]: current[id]!.map((v, i) => i === index ? value : v) }));
   const input = (d: Definition, value: unknown, index: number) => {
     const label = `${d.name} 第${index + 1}项`;
     if (d.type === 'boolean') return <input aria-label={label} type="checkbox" checked={value === true} onChange={e => set(d.id, index, e.target.checked)} />;
     if (d.type === 'choice') return <select aria-label={label} value={String(value)} onChange={e => set(d.id, index, e.target.value)}><option value="">请选择</option>{d.constraints.options?.map(o => <option key={o}>{o}</option>)}</select>;
-    if (d.type === 'reference') return <select aria-label={label} value={(value as { ref?: string })?.ref ?? ''} onChange={e => set(d.id, index, { ref: e.target.value })}><option value="">选择对象</option>{state.objects.filter(o => (!d.constraints.sameWorld || o.worldId === object.worldId) && (!d.marks.includes('relation-type') || isRelationDefinition(state, o))).map(o => <option key={o.id} value={o.id}>{titleOf(state, o)} · {o.id.slice(0, 8)}</option>)}</select>;
+    if (d.type === 'reference') {
+      const targets = state.objects.filter(target => (!d.constraints.sameWorld || target.worldId === object.worldId)
+        && (!d.constraints.targetKinds || d.constraints.targetKinds.includes(kindOf(target)))
+        && (!d.marks.includes('relation-type') || isRelationDefinition(state, target)));
+      return <select aria-label={label} value={(value as { ref?: string })?.ref ?? ''} onChange={e => set(d.id, index, { ref: e.target.value })}>
+        <option value="">选择对象</option>{targets.map(target => <option key={target.id} value={target.id}>{titleOf(state, target)} · {target.id.slice(0, 8)}</option>)}
+      </select>;
+    }
     if (d.type === 'resource' && loadVersions) return <ResourcePicker label={label} resources={state.resources.filter(resource => !d.constraints.sameWorld || resource.worldId === object.worldId)} value={value} change={next => set(d.id, index, next)} load={loadVersions} />;
     if (d.type === 'resource') return <select aria-label={label} value={value && typeof value === 'object' && 'resource' in value ? `${value.resource}:${'version' in value ? value.version : ''}` : ''} onChange={e => { const [resource, version] = e.target.value.split(':'); set(d.id, index, { resource, version: Number(version) }); }}><option value="">选择资源版本</option>{state.resourceVersions.filter(v => state.resources.some(r => r.id === v.id && (!d.constraints.sameWorld || r.worldId === object.worldId))).map(v => <option key={`${v.id}:${v.version}`} value={`${v.id}:${v.version}`}>{state.resources.find(r => r.id === v.id)?.path} · v{v.version}</option>)}</select>;
     if (d.type === 'json') return <Textarea className="font-mono" aria-label={label} value={String(value)} onChange={e => set(d.id, index, e.target.value)} />;
-    return <Input aria-label={label} type={d.type === 'number' ? 'number' : 'text'} value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={e => set(d.id, index, d.type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)} />;
+    return <Input aria-label={label} type={d.type === 'number' ? 'number' : 'text'} step={d.type === 'number' ? 'any' : undefined}
+      value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={e => set(d.id, index, d.type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)} />;
   };
   const display = (d: Definition, value: unknown) => d.type === 'reference'
     ? titleOf(state, state.objects.find(o => o.id === (value as { ref?: string })?.ref) ?? object)
@@ -89,10 +101,10 @@ export function WikiFields({ object, state, fields, setFields, editing, workbenc
         </div>}
       </fieldset>;
     })}
-    {editing && <div className="wiki-action-row">
+    {editing && (quickFields?.size === 0 ? <p className="wiki-note">在「管理字段」新建字段后，就可以在这里填写。</p> : <div className="wiki-action-row">
       <select aria-label="附加已有字段" value={attach} onChange={e => setAttach(e.target.value)}><option value="">选择已有字段</option>{definitions.filter(d => !(d.id in fields)).map(d => <option key={d.id} value={d.id}>{d.name} · {d.scope === 'global' ? '全局' : '本世界'}</option>)}</select>
       <Button type="button" size="sm" variant="outline" disabled={!attach} onClick={() => { setFields(current => ({ ...current, [attach]: [] })); setAttach(''); }}>附加字段</Button>
-    </div>}
-    {system}
+    </div>)}
+    {!quickFields && system}
   </section>;
 }
