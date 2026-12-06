@@ -19,9 +19,21 @@ test('draft graph drags entries and relations, keeps arrow endpoints and remembe
   const entry = graph.getByRole('button', { name: '编辑 观星人', exact: true });
   const edge = graph.getByRole('button', { name: '编辑关系 值守：观星人 → 星塔', exact: true });
   const card = entry.locator('[data-graph-card]');
-  const tag = edge.locator('[data-graph-card]');
+  const label = edge.locator('text.draft-graph-edge-label');
+  const handle = edge.locator('foreignObject');
   const branch = edge.locator('path.draft-graph-line').first();
   await expect(edge).toBeVisible();
+  await expect(graph).toHaveCSS('border-top-width', '0px');
+  await expect(edge.locator('rect')).toHaveCount(0);
+  const labelLayout = await edge.evaluate(element => {
+    const [source, target] = element.querySelectorAll<SVGPathElement>('.draft-graph-line');
+    const label = element.querySelector<SVGTextElement>('.draft-graph-edge-label')!;
+    const hub = source!.getPointAtLength(source!.getTotalLength());
+    const start = target!.getPointAtLength(0);
+    return { joined: Math.hypot(hub.x - start.x, hub.y - start.y) < 0.5,
+      beside: Math.abs(hub.x - label.x.baseVal[0]!.value) < 0.5 && hub.y > label.y.baseVal[0]!.value };
+  });
+  expect(labelLayout).toEqual({ joined: true, beside: true });
   const startX = await card.getAttribute('x');
   const startPath = await branch.getAttribute('d');
   const start = await coordinates(card);
@@ -37,18 +49,18 @@ test('draft graph drags entries and relations, keeps arrow endpoints and remembe
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(dots).toHaveCount(0);
   const relationPath = await branch.getAttribute('d');
-  const relationStart = await coordinates(tag);
+  const relationStart = await coordinates(handle);
   await page.mouse.move(relationStart.x, relationStart.y);
   await page.mouse.down();
   await page.mouse.move(relationStart.x - 21, relationStart.y + 27, { steps: 5 });
   await page.mouse.up();
   await expect(branch).not.toHaveAttribute('d', relationPath!);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const droppedX = await tag.getAttribute('x');
+  const droppedX = await label.getAttribute('x');
   await edge.press('Alt+ArrowRight');
-  await expect(tag).not.toHaveAttribute('x', droppedX!);
+  await expect(label).not.toHaveAttribute('x', droppedX!);
   const movedX = await card.getAttribute('x');
-  const movedTagX = await tag.getAttribute('x');
+  const movedLabelX = await label.getAttribute('x');
   const moved = await coordinates(card);
   await page.mouse.move(moved.x, moved.y);
   await page.mouse.down();
@@ -60,8 +72,8 @@ test('draft graph drags entries and relations, keeps arrow endpoints and remembe
   await expect(card).toHaveAttribute('x', movedX!);
   await page.reload();
   await expect(card).toHaveAttribute('x', movedX!);
-  await expect(tag).toHaveAttribute('x', movedTagX!);
-  const button = await coordinates(tag);
+  await expect(label).toHaveAttribute('x', movedLabelX!);
+  const button = await coordinates(handle);
   await page.mouse.click(button.x, button.y);
   const dialog = page.getByRole('dialog', { name: '编辑条目与关系' });
   await expect(dialog.getByRole('combobox', { name: '起点' })).toHaveText('观星人');

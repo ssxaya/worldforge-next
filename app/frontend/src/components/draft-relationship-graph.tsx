@@ -5,12 +5,13 @@ import { Button } from './ui/button.tsx';
 import { constrainGraphBox, useDraftGraphDrag, type GraphBox } from './use-draft-graph-drag.ts';
 
 const width = 548;
-const nodeWidth = 152;
-const nodeHeight = 52;
+const nodeWidth = 116;
+const nodeHeight = 38;
 const rowGap = 72;
 const middle = width / 2;
-const tagWidth = 108;
-const tagHeight = 24;
+// Keep the same coordinate frame for draggable relationship positions saved by older versions.
+const relationWidth = 108;
+const relationHeight = 24;
 type Node = GraphBox & { row: DraftStructureRow; left: boolean };
 
 function short(text: string, max: number) {
@@ -40,21 +41,18 @@ function layout({ entries, edges }: DraftRelations) {
   return nodes;
 }
 
-function branch(node: GraphBox, tag: GraphBox, target: boolean) {
-  const center = (box: GraphBox) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
-  const a = center(node), b = center(tag);
-  const dx = b.x - a.x, dy = b.y - a.y;
-  const horizontal = Math.abs(dx) >= (node.width + tag.width) / 2 || Math.abs(dy) < (node.height + tag.height) / 2;
+function branch(node: GraphBox, hub: { x: number; y: number }, target: boolean) {
+  const center = { x: node.x + node.width / 2, y: node.y + node.height / 2 };
+  const dx = hub.x - center.x, dy = hub.y - center.y;
+  const horizontal = Math.abs(dx) >= node.width / 2 || Math.abs(dy) < node.height / 2;
   const direction = (horizontal ? dx : dy) >= 0 ? 1 : -1;
-  const shift = target ? 1 : -1;
-  const nodePort = horizontal ? { x: a.x + direction * node.width / 2, y: a.y + shift * 9 }
-    : { x: a.x + shift * 9, y: a.y + direction * node.height / 2 };
-  const tagPort = horizontal ? { x: b.x - direction * tag.width / 2, y: b.y + shift * 3 }
-    : { x: b.x + shift * 3, y: b.y - direction * tag.height / 2 };
-  const bend = Math.min(56, Math.max(10, Math.hypot(tagPort.x - nodePort.x, tagPort.y - nodePort.y) * 0.45)) * direction;
-  const nodeCurve = { x: nodePort.x + (horizontal ? bend : 0), y: nodePort.y + (horizontal ? 0 : bend) };
-  const tagCurve = { x: tagPort.x - (horizontal ? bend : 0), y: tagPort.y - (horizontal ? 0 : bend) };
-  const [start, first, second, end] = target ? [tagPort, tagCurve, nodeCurve, nodePort] : [nodePort, nodeCurve, tagCurve, tagPort];
+  const offset = target ? 7 : -7;
+  const port = horizontal ? { x: center.x + direction * node.width / 2, y: center.y + offset }
+    : { x: center.x + offset, y: center.y + direction * node.height / 2 };
+  const bend = Math.min(56, Math.abs(horizontal ? hub.x - port.x : hub.y - port.y) * 0.55) * direction;
+  const nodeCurve = { x: port.x + (horizontal ? bend : 0), y: port.y + (horizontal ? 0 : bend) };
+  const hubCurve = { x: hub.x - (horizontal ? bend : 0), y: hub.y - (horizontal ? 0 : bend) };
+  const [start, first, second, end] = target ? [hub, hubCurve, nodeCurve, port] : [port, nodeCurve, hubCurve, hub];
   return `M${start.x} ${start.y} C${first.x} ${first.y} ${second.x} ${second.y} ${end.x} ${end.y}`;
 }
 
@@ -120,16 +118,27 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
           <path d="M1 1l7 4-7 4" fill="none" stroke="context-stroke" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </marker></defs>
         {tags.map(edge => {
-          const box = position(edge.row.id, { x: middle - tagWidth / 2, y: edge.y - tagHeight / 2, width: tagWidth, height: tagHeight });
+          const box = position(edge.row.id, { x: middle - relationWidth / 2, y: edge.y - relationHeight / 2, width: relationWidth, height: relationHeight });
+          const hub = { x: box.x + relationWidth / 2, y: box.y + relationHeight / 2 };
+          const label = short(edge.row.title, 7);
+          const labelWidth = Math.max(28, Array.from(label).length * 14 + 8);
+          const lines = [
+            ...edge.source.map(node => ({ node, target: false })),
+            ...edge.target.map(node => ({ node, target: true })),
+          ];
           return <g key={edge.row.id} className="draft-graph-edge" data-highlighted={highlight === edge.row.id || drag.preview?.id === edge.row.id ||
             [...edge.source, ...edge.target].some(node => node.row.id === highlight || node.row.id === drag.preview?.id)} onPointerEnter={() => setHighlight(edge.row.id)}
             {...interaction(edge.row, `${action}关系 ${edge.row.title}：${edge.description}`, box)}>
             <title>{`${edge.row.title}：${edge.description}`}</title>
-            {edge.source.map(node => <path key={`s:${node.row.id}`} className="draft-graph-line" d={branch(position(node.row.id, node), box, false)} />)}
-            {edge.target.map(node => <path key={`t:${node.row.id}`} className="draft-graph-line" d={branch(position(node.row.id, node), box, true)} markerEnd={`url(#${marker})`} />)}
-            <rect data-graph-card="" {...box} rx="8" />
-            <text x={box.x + tagWidth / 2} y={box.y + tagHeight / 2} textAnchor="middle" dominantBaseline="central">{short(edge.row.title, 8)}</text>
-            {movable && <DragSurface {...box} />}
+            {lines.map(({ node, target }) => {
+              const line = branch(position(node.row.id, node), hub, target);
+              return <g key={`${target ? 'target' : 'source'}:${node.row.id}`}>
+                <path className="draft-graph-line" d={line} markerEnd={target ? `url(#${marker})` : undefined} />
+                <path className="draft-graph-line-hit" d={line} />
+              </g>;
+            })}
+            <text className="draft-graph-edge-label" x={hub.x} y={hub.y - 5} textAnchor="middle">{label}</text>
+            {movable && <DragSurface x={hub.x - labelWidth / 2} y={hub.y - 22} width={labelWidth} height={24} />}
           </g>;
         })}
         {[...nodes.values()].map(({ row, ...node }) => {
@@ -137,9 +146,9 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
           return <g key={row.id} className="draft-graph-node" onPointerEnter={() => setHighlight(row.id)}
             {...interaction(row, `${action} ${row.title}`, { x, y, width: nodeWidth, height: nodeHeight })}>
             <title>{row.title}</title>
-            <rect data-graph-card="" x={x} y={y} width={nodeWidth} height={nodeHeight} rx="10" />
-            <text x={x + 12} y={y + 21}>{short(row.title, 10)}</text>
-            <text x={x + 12} y={y + 39} className="draft-graph-type">{row.staged || row.changed ? '待保存' : typeLabel(row)}</text>
+            <rect data-graph-card="" x={x} y={y} width={nodeWidth} height={nodeHeight} rx="8" />
+            <text x={x + 10} y={y + 16}>{short(row.title, 7)}</text>
+            <text x={x + 10} y={y + 29} className="draft-graph-type">{row.staged || row.changed ? '待保存' : typeLabel(row)}</text>
             {movable && <DragSurface x={x} y={y} width={nodeWidth} height={nodeHeight} />}
           </g>;
         })}

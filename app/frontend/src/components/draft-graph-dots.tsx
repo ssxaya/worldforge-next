@@ -58,12 +58,12 @@ export function DraftGraphDots({ width, height, dragged }: { width: number; heig
         <circle cx={spacing / 2} cy={spacing / 2} r="1" opacity="0.58" />
       </pattern>
       <linearGradient id={`${id}-horizontal`}>
-        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset="0.14" stopColor="white" />
-        <stop offset="0.86" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
+        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset="0.084" stopColor="white" />
+        <stop offset="0.916" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
       </linearGradient>
       <linearGradient id={`${id}-vertical`} x2="0" y2="1">
-        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset="0.16" stopColor="white" />
-        <stop offset="0.84" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
+        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset="0.096" stopColor="white" />
+        <stop offset="0.904" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
       </linearGradient>
       <mask id={`${id}-fade`}>
         <rect width={width} height={height} fill={ref('vertical')} />
