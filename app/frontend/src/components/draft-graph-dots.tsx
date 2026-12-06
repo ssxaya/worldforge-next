@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { GraphBox } from './use-draft-graph-drag.ts';
 
 const spacing = 13;
+const edgeFade = 16;
 const reach = 30;
 const releaseTime = 160;
 
@@ -51,6 +52,8 @@ export function DraftGraphDots({ width, height, dragged }: { width: number; heig
   const box = reduce ? undefined : dragged ?? release?.box;
   const area = box && dotArea(box);
   const strength = dragged ? 1 : release?.strength ?? 0;
+  const horizontalFade = edgeFade / width;
+  const verticalFade = edgeFade / height;
   const ref = (suffix: string) => `url(#${id}-${suffix})`;
   return <g className="draft-graph-dots" aria-hidden="true">
     <defs>
@@ -58,12 +61,12 @@ export function DraftGraphDots({ width, height, dragged }: { width: number; heig
         <circle cx={spacing / 2} cy={spacing / 2} r="1" opacity="0.58" />
       </pattern>
       <linearGradient id={`${id}-horizontal`}>
-        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset="0.084" stopColor="white" />
-        <stop offset="0.916" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
+        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset={horizontalFade} stopColor="white" />
+        <stop offset={1 - horizontalFade} stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
       </linearGradient>
       <linearGradient id={`${id}-vertical`} x2="0" y2="1">
-        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset="0.096" stopColor="white" />
-        <stop offset="0.904" stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
+        <stop offset="0" stopColor="white" stopOpacity="0" /><stop offset={verticalFade} stopColor="white" />
+        <stop offset={1 - verticalFade} stopColor="white" /><stop offset="1" stopColor="white" stopOpacity="0" />
       </linearGradient>
       <mask id={`${id}-fade`}>
         <rect width={width} height={height} fill={ref('vertical')} />

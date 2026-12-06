@@ -1,14 +1,14 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { DraftGraphDots } from './draft-graph-dots.tsx';
 import type { DraftRelations, DraftStructureRow } from './draft-relations.ts';
 import { Button } from './ui/button.tsx';
-import { constrainGraphBox, useDraftGraphDrag, type GraphBox } from './use-draft-graph-drag.ts';
+import { constrainGraphBox, graphInset, useDraftGraphDrag, type GraphBox } from './use-draft-graph-drag.ts';
 
-const width = 548;
+const baseWidth = 548;
+const referenceViewportWidth = 720;
 const nodeWidth = 116;
 const nodeHeight = 38;
 const rowGap = 72;
-const middle = width / 2;
 // Keep the same coordinate frame for draggable relationship positions saved by older versions.
 const relationWidth = 108;
 const relationHeight = 24;
@@ -19,7 +19,13 @@ function short(text: string, max: number) {
   return characters.length <= max ? text : characters.slice(0, max - 1).join('') + '…';
 }
 
-function layout({ entries, edges }: DraftRelations) {
+function rescaleX(x: number, boxWidth: number, fromWidth: number, toWidth: number) {
+  const insetWidth = boxWidth + 2 * graphInset;
+  const scale = (toWidth - insetWidth) / (fromWidth - insetWidth);
+  return graphInset + (x - graphInset) * scale;
+}
+
+function layout({ entries, edges }: DraftRelations, width: number) {
   const nodes = new Map<string, Node>();
   const available = new Map(entries.map(row => [row.id, row]));
   const counts = [0, 0];
@@ -29,7 +35,7 @@ function layout({ entries, edges }: DraftRelations) {
     const lane = left ? 0 : 1;
     const y = 18 + counts[lane]! * rowGap;
     counts[lane]! += 1;
-    nodes.set(id, { row, left, x: left ? 20 : width - 20 - nodeWidth, y, width: nodeWidth, height: nodeHeight });
+    nodes.set(id, { row, left, x: left ? 12 : width - 12 - nodeWidth, y, width: nodeWidth, height: nodeHeight });
   }
   for (const { source, target } of edges) {
     const side = source.map(id => nodes.get(id)).find(Boolean)?.left
@@ -70,8 +76,22 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
   move(id: string, point: { x: number; y: number }): void;
 }) {
   const marker = useId();
+  const canvas = useRef<HTMLDivElement>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [highlight, setHighlight] = useState('');
-  const nodes = layout(data);
+  const hasEntries = data.entries.length > 0;
+  useLayoutEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const measure = () => setViewportWidth(element.clientWidth);
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hasEntries]);
+  // Allow more room for the layout on wide canvases while keeping the cards at the same scale.
+  const width = Math.max(baseWidth, Math.ceil(viewportWidth * baseWidth / referenceViewportWidth));
+  const nodes = layout(data, width);
   const edgeNodes = (ids: string[]) => ids.flatMap(id => nodes.get(id) ?? []);
   const relations = data.edges.map(edge => {
     const source = edgeNodes(edge.source);
@@ -89,11 +109,15 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
   });
   const height = Math.max(100, lastTag + 30, ...[...nodes.values()].map(node => node.y + nodeHeight + 18));
   const movable = !locked && !archived;
-  const drag = useDraftGraphDrag(width, height, movable, move);
+  const drag = useDraftGraphDrag(width, height, movable, (id, box) => {
+    move(id, { x: rescaleX(box.x, box.width, width, baseWidth), y: box.y });
+  });
   const position = (id: string, box: GraphBox) => {
     if (drag.preview?.id === id) return drag.preview.box;
     const stored = positions.get(id);
-    return stored ? constrainGraphBox(box, stored, width, height) : box;
+    if (!stored) return box;
+    const x = rescaleX(stored.x, box.width, baseWidth, width);
+    return constrainGraphBox(box, { x, y: stored.y }, width, height);
   };
   const action = archived ? '查看' : '编辑';
   const interaction = (row: DraftStructureRow, label: string, box: GraphBox) => ({
@@ -111,14 +135,14 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
   });
   if (!nodes.size && !relations.length && !data.loading) return <p className="draft-table-empty">还没有条目或关系。</p>;
   return <>
-    {nodes.size > 0 && <div className="draft-graph-scroll" role="region" aria-label="条目关系图" tabIndex={0}>
+    {hasEntries && <div ref={canvas} className="draft-graph-scroll" role="region" aria-label="条目关系图" tabIndex={0}>
       <svg className="draft-graph" viewBox={`0 0 ${width} ${height}`} aria-label="条目和关系的方向" onPointerLeave={() => setHighlight('')}>
         <DraftGraphDots width={width} height={height} dragged={drag.preview?.box} />
         <defs><marker id={marker} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
           <path d="M1 1l7 4-7 4" fill="none" stroke="context-stroke" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </marker></defs>
         {tags.map(edge => {
-          const box = position(edge.row.id, { x: middle - relationWidth / 2, y: edge.y - relationHeight / 2, width: relationWidth, height: relationHeight });
+          const box = position(edge.row.id, { x: (width - relationWidth) / 2, y: edge.y - relationHeight / 2, width: relationWidth, height: relationHeight });
           const hub = { x: box.x + relationWidth / 2, y: box.y + relationHeight / 2 };
           const label = short(edge.row.title, 7);
           const labelWidth = Math.max(28, Array.from(label).length * 14 + 8);

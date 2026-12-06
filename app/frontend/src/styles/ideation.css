@@ -83,7 +83,7 @@
   background: var(--card);
   container: draft-graph / inline-size;
 }
-.draft-graph { display: block; width: 100%; min-width: 400px; max-width: 720px; margin-inline: auto; user-select: none; }
+.draft-graph { display: block; width: 100%; min-width: 400px; user-select: none; }
 .draft-graph-dots { pointer-events: none; opacity: .43; }
 .draft-graph-dots circle { fill: var(--muted-foreground); }
 .draft-graph-node, .draft-graph-edge { cursor: pointer; outline: none; }

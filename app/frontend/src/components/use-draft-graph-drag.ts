@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 
 type Point = { x: number; y: number };
 export type GraphBox = Point & { width: number; height: number };
+export const graphInset = 8;
 const empty = new Map<string, Point>();
 const storageKey = (worldId: string) => `worldforge.draft-graph.${worldId}`;
 
@@ -31,8 +32,8 @@ export function useDraftGraphPositions(worldId: string) {
 }
 
 export function constrainGraphBox(box: GraphBox, position: Point, width: number, height: number): GraphBox {
-  return { ...box, x: Math.max(8, Math.min(position.x, width - box.width - 8)),
-    y: Math.max(8, Math.min(position.y, height - box.height - 8)) };
+  return { ...box, x: Math.max(graphInset, Math.min(position.x, width - box.width - graphInset)),
+    y: Math.max(graphInset, Math.min(position.y, height - box.height - graphInset)) };
 }
 
 const arrowOffsets: Record<string, Point> = {
@@ -45,7 +46,7 @@ function pointerPosition(event: PointerEvent<SVGGElement>) {
   return matrix && new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
 }
 
-export function useDraftGraphDrag(width: number, height: number, enabled: boolean, move: (id: string, point: Point) => void) {
+export function useDraftGraphDrag(width: number, height: number, enabled: boolean, move: (id: string, box: GraphBox) => void) {
   const [preview, setPreview] = useState<{ id: string; box: GraphBox }>();
   const gesture = useRef<{ id: string; pointerId: number; box: GraphBox; origin: Point; client: Point; moved: boolean }>(null);
   const suppressClick = useRef(false);
