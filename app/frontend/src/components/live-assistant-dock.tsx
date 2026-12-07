@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from '../api.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
-import { currentConversation, type ComposeTurn, type CreationDraft, type Quote } from '../hooks/use-creation-chat.ts';
+import { chatWorld, currentConversation, type ComposeTurn, type CreationDraft, type Quote } from '../hooks/use-creation-chat.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
@@ -27,6 +27,8 @@ import type { Resource } from '../../../contracts/workspace.ts';
 import { ModelQuickSettings } from "./model-quick-settings"
 import { QuestionCard } from "./question-card"
 import { TaskPermission } from "./task-permission"
+import { CheckFindings, CheckProposal, EvidenceList } from "./live-world-checks"
+import { CreationProposal } from "./creation-proposal"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select"
 export type { Quote };
@@ -38,6 +40,7 @@ export function LiveAssistantDock({
   toggleFloating,
   close,
   worldId,
+  worldAgent,
   draft,
   edit,
   send,
@@ -52,6 +55,7 @@ export function LiveAssistantDock({
   toggleFloating: () => void
   close: () => void
   worldId: string
+  worldAgent: boolean
   draft: CreationDraft
   edit: (change: Partial<CreationDraft>) => void
   send: (sessionId: string, modelRevision: number, mode?: CreationDraft['mode'], turn?: ComposeTurn) => void
@@ -65,11 +69,11 @@ export function LiveAssistantDock({
   const { view, act } = useLiveCollaboration();
   const model = useWorkspaceRead('model-settings', api.modelSettings, true, revision);
   const sessions = view?.sessions ?? [];
-  const knownSessions = new Set(view?.tasks.filter(task => task.conversation?.worldId === worldId).map(task => task.sessionId));
+  const knownSessions = new Set(view?.tasks.filter(task => chatWorld(task) === worldId).map(task => task.sessionId));
   const occupied = new Set(view?.tasks.map(task => task.sessionId));
   const worldSessions = sessions.filter(session => knownSessions.has(session.id) || !occupied.has(session.id));
   const sessionId = currentConversation(worldId, draft, view);
-  const tasks = view?.tasks.filter(task => task.conversation?.worldId === worldId && task.sessionId === sessionId) ?? [];
+  const tasks = view?.tasks.filter(task => chatWorld(task) === worldId && task.sessionId === sessionId) ?? [];
   const active = tasks.find(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status))
   const latest = active ?? tasks.at(-1)
   const running = active?.status === "queued" || active?.status === "running"
@@ -78,7 +82,7 @@ export function LiveAssistantDock({
   const previousTurn = tasks.findLast(task => !task.adoption && task.conversation)?.conversation;
   const questions = reply?.questions ?? (!replyTask?.conversation?.phase
     ? reply?.structure?.openQuestions?.map(title => ({ title, options: [] })) ?? [] : [])
-  const pendingChoices = latest && ["waiting", "blocked"].includes(latest.status)
+  const pendingChoices = latest && latest.needed.length > 0 && ["waiting", "blocked", "interrupted"].includes(latest.status)
   const canResume = latest && (["interrupted", "paused"].includes(latest.status) || latest.status === "failed" && latest.retryable !== false)
   const quotes = draft.quotes;
   const attachable = files.filter(file => /\.(txt|md|markdown)$/i.test(file.path));
@@ -103,12 +107,17 @@ export function LiveAssistantDock({
   function submitMessage() {
     const modelRevision = model.data?.revision ?? 0;
     if (draft.pending) { send(sessionId, modelRevision); return; }
+    if (worldAgent) { send(sessionId, modelRevision); return; }
     if (!knownSessions.has(sessionId)) { setFirstSend({ world: worldId, session: sessionId, revision: modelRevision }); return; }
     send(sessionId, modelRevision, previousTurn?.mode, previousTurn?.phase ? {
       message: draft.message, quotes, phase: 'refine', fromComposer: true,
     } : undefined);
   }
   const composer = useRef<HTMLTextAreaElement>(null);
+  function openRoute(route: string) {
+    navigate(route);
+    if (!floating && matchMedia('(max-width: 840px)').matches) close();
+  }
   return <AssistantFrame floating={floating} toggleFloating={toggleFloating} close={close}>
       <ScrollArea className="assistant-scroll">
         <div className="conversation">
@@ -116,7 +125,18 @@ export function LiveAssistantDock({
           {!worldId && <p>打开已保存的世界或草案后，可以开始共创。</p>}
           {worldId && <>
             {tasks.length > 0 && <Suspense fallback={<p role="status">正在打开对话…</p>}><ChatTranscript tasks={tasks} /></Suspense>}
-            {draft.busy && <p role="status">正在启动构思…</p>}
+            {tasks.map(task => task.worldAgent?.executor === 'agents-sdk-v1' && task.worldAgent.reply ? <div key={task.id}>
+              <EvidenceList evidence={task.worldAgent.reply.evidence} navigate={openRoute} />
+              <CheckProposal task={task} modelRevision={model.data?.configured ? model.data.revision : undefined} navigate={openRoute} />
+            </div> : task.worldAgent?.executor === 'typescript-check-v1' && task.status === 'completed' ? <section key={task.id} className="assistant-task-state" data-task-id={task.id}>
+              <p>检查已完成</p><CheckFindings task={task} compact />
+              <a className="source-link" href={pathFor(worldId, 'space', 'checks')} onClick={event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+                event.preventDefault(); openRoute(event.currentTarget.hash);
+              }}>在检查页查看</a>
+            </section> : null)}
+            {tasks.filter(task => task.conversation?.workbench && !task.adoption).map(task => <CreationProposal key={task.id} task={task} editable />)}
+            {draft.busy && <p role="status">{worldAgent ? '正在发送…' : '正在启动构思…'}</p>}
             {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
               <p role="status">{running ? "正在分析" : statuses[latest.status]} · {latest.step}</p>
               {latest.error && <p role="alert">{latest.error}</p>}
@@ -128,7 +148,7 @@ export function LiveAssistantDock({
       </ScrollArea>
       <footer className="assistant-footer">
         {pendingChoices ? <TaskPermission key={latest.id} task={latest} inChat /> :
-          replyTask && questions.length > 0 && <QuestionCard key={replyTask.id} questions={questions}
+          !worldAgent && replyTask && questions.length > 0 && <QuestionCard key={replyTask.id} questions={questions}
             saved={draft.answers[replyTask.id]} disabled={locked || Boolean(active) || !model.data?.configured}
             change={answer => edit({ answers: { ...draft.answers, [replyTask.id]: answer } })}
             send={message => {
@@ -142,6 +162,13 @@ export function LiveAssistantDock({
                 question: { id: replyTask.id, answers: saved } });
             }} />}
         <div className="composer">
+          {worldAgent && draft.objectQuotes.length > 0 && <ul aria-label="已引用的条目" className="quote-list">
+            {draft.objectQuotes.map(entry => <li key={entry.id}>
+              <span className="min-w-0 grow">{entry.title}</span>
+              <Button variant="ghost" size="icon-xs" aria-label={`移除 ${entry.title} 的引用`} disabled={locked}
+                onClick={() => edit({ objectQuotes: draft.objectQuotes.filter(item => item.id !== entry.id) })}><X /></Button>
+            </li>)}
+          </ul>}
           {quotes.length > 0 && (
             <ul aria-label="已引用的资料" className="quote-list">
               {quotes.map((quote) => (
@@ -195,6 +222,8 @@ export function LiveAssistantDock({
             <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
               changed={model.retry} locked={locked || Boolean(active)}
               openSettings={() => navigate(pathFor(worldId, 'settings', 'model'))} />
+            {worldAgent && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
+              onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             {running ? <Button className="send-message" size="icon-sm" aria-label="停止执行" title="暂停本轮，可继续原任务"
               disabled={controlBusy} onClick={() => void control("task.pause")}><Square /></Button> : <Button
               size="icon-sm"

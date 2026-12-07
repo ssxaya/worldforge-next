@@ -172,9 +172,10 @@ export default function App() {
   >("closed")
   const assistantOpen = assistantMode !== "closed"
   const chat = useCreationChat()
-  const collaboration = useCollaboration(!demo && (assistantOpen || Boolean(current.world) && area === "home" || openTabs.some(tab => ["tasks", "settings", "create"].includes(tab.area))),
+  const collaboration = useCollaboration(!demo && (assistantOpen || searchOpen || Boolean(current.world) && area === "home" ||
+    openTabs.some(tab => ["tasks", "settings", "create"].includes(tab.area) || tab.area === "space" && tab.item === "checks")),
     () => setRevision(value => value + 1))
-  const worldTasks = collaboration.view?.tasks.filter(task => (task.conversation?.worldId ?? task.command?.worldId) === current.world) ?? []
+  const worldTasks = collaboration.view?.tasks.filter(task => (task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId) === current.world) ?? []
   const lastTask = worldTasks.at(-1)
   useDirtyGuard(undefined, () => !demo && chat.dirty)
   const [log, setLog] = useState(() =>
@@ -244,7 +245,7 @@ export default function App() {
     }
   }
 
-  function quoteResource(quote: ResourceQuote) {
+  function quoteResource(quote: ResourceQuote & { entryId?: string }) {
     chat.addQuote(quote)
     setAssistantMode(mode => mode === "closed" ? "docked" : mode)
   }
@@ -553,7 +554,10 @@ export default function App() {
                   world={worlds.find(candidate => candidate.id === tab.world) ?? emptyWorld}
                   active={key === activeTab} revision={revision} entries={tab.world === current.world ? entries : []} toolbar={toolbar} scroll={scroll}
                   editorRef={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }}
-                  navigate={navigate} quote={quoteResource} pin={pinEntry} />
+                  navigate={navigate} quote={quoteResource} quoteObjects={entries => {
+                    chat.addObjects(tab.world, entries)
+                    setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+                  }} pin={pinEntry} />
                 return key === activeTab ? null : (
                   <TabsContent key={key} value={key} />
                 )
@@ -663,6 +667,7 @@ export default function App() {
           </main>
           {assistantOpen && !demo && <LiveAssistantDock
             worldId={currentSummary?.id ?? ""} revision={revision} navigate={navigate}
+            worldAgent={currentSummary?.status === "created" && Boolean(collaboration.view?.worldAgentEnabled)}
             floating={assistantMode === "floating"}
             toggleFloating={() => setAssistantMode(assistantMode === "floating" ? "docked" : "floating")}
             close={closeAssistant} draft={chat.draft(current.world)}
@@ -673,10 +678,11 @@ export default function App() {
                 chat.edit(currentSummary.id, { error: "中央草案有未保存的修改。请先保存，再继续这轮构思。" })
                 return
               }
-              void chat.send(currentSummary.id, currentSummary.name, session, modelRevision, collaboration.act, mode, turn)
+              void chat.send(currentSummary.id, currentSummary.name, session, modelRevision, collaboration.act, mode, turn,
+                currentSummary.status === "created" && !turn && Boolean(collaboration.view?.worldAgentEnabled))
             }}
             removeQuote={quote => chat.removeQuote(current.world, quote)}
-            openFile={quote => navigate(pathFor(quote.worldId, "space", quote.resourceId, quote.version,
+            openFile={quote => navigate(quote.entryId ? pathFor(quote.worldId, "wiki", quote.entryId) : pathFor(quote.worldId, "space", quote.resourceId, quote.version,
               quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined))}
             files={files.data?.files ?? []} quoteFile={quoteResource}
           />}
@@ -712,6 +718,17 @@ export default function App() {
             world={world}
             navigate={navigate}
             formal={!demo}
+            quote={collaboration.view?.worldAgentEnabled && currentSummary?.status === "created" ? match => {
+              if (match.kind === "entry") {
+                const entry = entries.find(item => item.id === match.id)
+                if (!entry) return
+                chat.addObjects(currentSummary.id, [entry])
+                setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+              } else {
+                const file = files.data?.files.find(item => item.id === match.id)
+                if (file) quoteResource({ worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: "" })
+              }
+            } : undefined}
           />
           {!demo && current.world && pins.length > 0 && createPortal(
             <div className="wiki-previews" aria-label="固定的 Wiki 预览">

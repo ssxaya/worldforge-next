@@ -3,6 +3,17 @@ import { AppError } from '../core/errors.ts';
 const maxFrameSize = 1_000_000;
 const maxStreamSize = 4_000_000;
 
+async function unsupportedTools(response: Response, request: unknown) {
+  if (![400, 422].includes(response.status) || !request || typeof request !== 'object' || !('tools' in request) || !response.body) return false;
+  const reader = response.body.getReader();
+  try {
+    const { value } = await reader.read();
+    const text = new TextDecoder().decode(value?.subarray(0, 4096));
+    return /(?:unsupported|not supported|not available|does not support).{0,80}(?:\btools?\b|tool[_ ]call|function[_ ]call)|(?:\btools?\b|tool[_ ]call|function[_ ]call).{0,80}(?:unsupported|not supported|not available)/is.test(text);
+  } catch { return false; }
+  finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+
 export async function* modelFrames<T>(url: URL, headers: Record<string, string>, request: unknown, signal?: AbortSignal, fetcher: typeof fetch = fetch): AsyncIterable<T | '[DONE]'> {
   const timeout = AbortSignal.timeout(60_000);
   let response: Response;
@@ -17,7 +28,9 @@ export async function* modelFrames<T>(url: URL, headers: Record<string, string>,
     throw new AppError(signal?.aborted ? 'MODEL_ABORTED' : 'MODEL_NETWORK', signal?.aborted ? '模型请求已停止。' : '无法连接模型服务或请求已超时。', 502);
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    if (await unsupportedTools(response, request)) throw new AppError('MODEL_TOOL_UNSUPPORTED', '当前模型连接不支持工具调用。', 422);
+    if (!response.body?.locked) await response.body?.cancel();
+    if (response.status === 401) throw new AppError('MODEL_HTTP', '模型服务返回 HTTP 401。请更新该服务的模型连接设置。', 502);
     throw new AppError('MODEL_HTTP', `模型服务返回 HTTP ${response.status}。`, 502);
   }
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {

@@ -85,6 +85,11 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
     assert.throws(() => service.action({ ...edited, id: crypto.randomUUID() }), /草案已更新/);
     const next = f.prepare('suggest');
     service.action(next);
+    if (service.task(next.id).creationExecutor) {
+      const read = await f.wait(next.id, task => task.status === 'waiting');
+      assert.ok(read.needed.some(item => item.operation === 'read' && item.protection));
+      f.control('task.approve', read);
+    }
     await f.wait(next.id, task => task.status === 'completed');
     const context = JSON.parse(f.model.requests.at(-1)!.messages.find(message => message.role === 'tool')!.content);
     assert.equal(context.blueprint, '手动选择的新月蓝图');

@@ -4,20 +4,24 @@ import type { DirtyHandle } from "@/hooks/useDirtyGuard"
 import { viewKey } from "@/hooks/use-workbench-navigation"
 import { LiveFile, LiveSpace, type ResourceQuote } from "@/components/live-space"
 import { LiveDefinitions, LiveEntry, LiveHistory, LiveWikiIndex } from "@/components/live-wiki"
-import { ChecksPage, SpaceOverview, TimelinePage, WorldOverview } from "@/components/workspace-pages"
+import { SpaceOverview, TimelinePage, WorldOverview } from "@/components/workspace-pages"
+import { LiveWorldGraph } from "./live-world-graph"
+import { LiveWorldChecks } from "./live-world-checks"
 import { TabsContent } from "@/components/ui/tabs"
 import { pathFor, type View, type World } from "@/world"
 import "@/styles/live-controls.css"
 import "@/styles/wiki-controls.css"
+import type { Quote } from "@/hooks/use-creation-chat"
 
 export function isLiveWorldTab(view: View) {
   return view.world && ["wiki", "space", "history"].includes(view.area)
 }
 
-export function LiveWorldTab({ view, world, active, revision, entries, toolbar, navigate, scroll, editorRef, quote, pin }: {
+export function LiveWorldTab({ view, world, active, revision, entries, toolbar, navigate, scroll, editorRef, quote, quoteObjects, pin }: {
   view: View; world: World; active: boolean; revision: number; entries: DirectoryEntry[];
   toolbar: HTMLElement | null; navigate(path: string): void;
-  scroll: Ref<HTMLDivElement>; editorRef: Ref<DirtyHandle>; quote(value: ResourceQuote): void; pin(entry: DirectoryEntry): void;
+  scroll: Ref<HTMLDivElement>; editorRef: Ref<DirtyHandle>; quote(value: Quote | ResourceQuote): void; pin(entry: DirectoryEntry): void;
+  quoteObjects(entries: DirectoryEntry[]): void;
 }) {
   const { world: worldId, area, item } = view
   const common = { active, revision, worldId }
@@ -25,12 +29,13 @@ export function LiveWorldTab({ view, world, active, revision, entries, toolbar, 
   let page
   if (area === "wiki") {
     if (item === "timeline") page = <TimelinePage />
+    else if (item === "graph") page = <LiveWorldGraph {...common} entries={entries} add={quoteObjects} />
     else if (item === "overview") page = <WorldOverview world={world} />
     else if (item === "index") page = <LiveWikiIndex ref={editorRef} {...wiki} />
     else if (item === "definitions") page = <LiveDefinitions ref={editorRef} {...wiki} />
-    else page = <LiveEntry ref={editorRef} {...wiki} id={item} toolbar={toolbar} pin={pin} />
+    else page = <LiveEntry ref={editorRef} {...wiki} id={item} toolbar={toolbar} pin={pin} quote={quote} />
   } else if (area === "space") {
-    if (item === "checks") page = <ChecksPage isSample={false} />
+    if (item === "checks") page = <LiveWorldChecks {...common} />
     else if (item === "overview") page = <SpaceOverview world={world} />
     else if (item === "files") page = <LiveSpace ref={editorRef} {...common} worldName={world.name} overview={false} />
     else page = <LiveFile ref={editorRef} {...common} id={item} initialVersion={view.version} focus={view.selection} quote={quote} />

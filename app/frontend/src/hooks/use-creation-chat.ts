@@ -4,19 +4,24 @@ import type { AgentAction, CollaborationView } from '../../../contracts/collabor
 import type { CreationRequest, SourceQuote } from '../../../contracts/creation-chat.ts';
 import { errorText } from '../workspace-data.ts';
 import type { QuestionAnswers } from '../components/question-card.tsx';
+import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
+import type { AgentTask } from '../../../contracts/collaboration.ts';
+import { api } from '../api.ts';
 
-export type Quote = SourceQuote & { path: string; text: string };
+export type Quote = SourceQuote & { path: string; text: string; entryId?: string };
 const quoteKey = (quote: SourceQuote) => [quote.worldId, quote.resourceId, quote.version, quote.start, quote.end].join(':');
-const initial = { message: '', quotes: [] as Quote[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
+const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as DirectoryEntry[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
 export type ComposeTurn = { message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
-  fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
-type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' }>; turn?: ComposeTurn };
+  workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
+type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
 export type CreationDraft = typeof initial & { pending?: Pending };
+
+export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId;
 
 export function currentConversation(worldId: string, draft: CreationDraft, view?: CollaborationView) {
   if (draft.pending) return draft.pending.task.sessionId;
   if (draft.sessionId) return draft.sessionId;
-  const known = new Set(view?.tasks.filter(task => task.conversation?.worldId === worldId).map(task => task.sessionId));
+  const known = new Set(view?.tasks.filter(task => chatWorld(task) === worldId).map(task => task.sessionId));
   return view?.sessions.findLast(session => known.has(session.id))?.id ?? '';
 }
 
@@ -25,7 +30,7 @@ export function useCreationChat() {
   const working = useRef(new Set<string>());
   const edit = (worldId: string, change: Partial<CreationDraft>) => setDrafts(previous => ({ ...previous, [worldId]: { ...previous[worldId] ?? initial, ...change } }));
   const draft = (worldId: string): CreationDraft => drafts[worldId] ?? initial;
-  async function send(worldId: string, worldName: string, sessionId: string, modelRevision: number, act: (action: AgentAction) => Promise<unknown>, mode?: CreationRequest['mode'], turn?: ComposeTurn) {
+  async function send(worldId: string, worldName: string, sessionId: string, modelRevision: number, act: (action: AgentAction) => Promise<unknown>, mode?: CreationRequest['mode'], turn?: ComposeTurn, worldAgent = false) {
     const current = draft(worldId);
     const message = turn?.message ?? current.message;
     if (!worldId || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
@@ -36,27 +41,45 @@ export function useCreationChat() {
     }
     working.current.add(worldId);
     const session = sessionId ? undefined : { type: 'session.create' as const, id: crypto.randomUUID(), name: worldName.slice(0, 90) + ' · 共创' };
-    const pending: Pending = current.pending ?? {
-      session, turn,
-      task: { type: 'task.compose', id: crypto.randomUUID(), sessionId: session?.id ?? sessionId, authorizeWorld: turn?.authorizeWorld,
-        request: { worldId, prompt: message.trim(), phase: turn?.phase, mode: mode ?? current.mode, expectedModelRevision: modelRevision,
-          quotes: quotes.map(({ path: _path, text: _text, ...item }) => item) } },
-    };
-    edit(worldId, { pending, mode: pending.task.request.mode, busy: true, error: '' });
+    let pending = current.pending;
+    edit(worldId, { busy: true, error: '' });
     try {
+      if (!pending) {
+        const identity = { id: crypto.randomUUID(), sessionId: session?.id ?? sessionId };
+        const task: Pending['task'] = worldAgent ? {
+          type: 'task.world-agent', ...identity, request: { worldId, prompt: message.trim(), expectedModelRevision: modelRevision,
+            sources: [...new Map(quotes.map(({ resourceId, version, start, end }) => [resourceId, { resourceId, version,
+              ...(start !== undefined && end !== undefined ? { range: { start, end: Math.min(end, start + 6000) } } : {}),
+            }])).values()],
+            objects: await Promise.all(current.objectQuotes.map(async ({ id }) => {
+              const entry = await api.entry(worldId, id);
+              return { id, version: Number(entry.object.fields['sys.version']?.[0]) };
+            })),
+          },
+        } : { type: 'task.compose', ...identity, authorizeWorld: turn?.authorizeWorld,
+          request: { worldId, prompt: message.trim(), phase: turn?.phase, mode: mode ?? current.mode, expectedModelRevision: modelRevision,
+            ...(turn?.workbench ? { workbench: true, entryIds: current.objectQuotes.map(item => item.id) } : {}),
+            quotes: quotes.map(({ path: _path, text: _text, entryId: _entryId, ...item }) => item) } };
+        pending = { session, task, turn };
+      }
+      edit(worldId, { pending, ...(pending.task.type === 'task.compose' ? { mode: pending.task.request.mode } : {}) });
       if (pending.session) await act(pending.session);
       await act(pending.task);
       const question = pending.turn?.question;
-      edit(worldId, { sessionId: pending.task.sessionId, ...(!pending.turn || pending.turn.fromComposer ? { message: '', quotes: [] } : {}),
+      edit(worldId, { sessionId: pending.task.sessionId, ...(!pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [] } : {}),
         ...(question ? { answers: { ...current.answers, [question.id]: { ...question.answers, submitted: true } } } : {}),
         pending: undefined, busy: false });
     } catch (error) {
-      const rejected = error instanceof ApiClientError && (error.status >= 400 && error.status < 500 || ['MODEL_NOT_CONFIGURED', 'MODEL_CREDENTIALS'].includes(error.code));
+      const rejected = error instanceof ApiClientError && (error.status >= 400 && error.status < 500 || ['MODEL_NOT_CONFIGURED', 'MODEL_CREDENTIALS', 'WORLD_AGENT_DISABLED'].includes(error.code));
       edit(worldId, { error: errorText(error), pending: rejected ? undefined : pending, busy: false });
     } finally { working.current.delete(worldId); }
   }
   return {
-    draft, edit, send, dirty: Object.values(drafts).some(value => value.message.trim() || value.quotes.length > 0 || value.pending),
+    draft, edit, send, dirty: Object.values(drafts).some(value => value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending),
+    addObjects(worldId: string, entries: DirectoryEntry[]) {
+      const current = draft(worldId);
+      if (!current.pending && !current.busy) edit(worldId, { objectQuotes: [...new Map([...current.objectQuotes, ...entries].map(item => [item.id, item])).values()].slice(0, 12) });
+    },
     addQuote(quote: Quote) {
       const current = draft(quote.worldId);
       if (!current.pending && !current.quotes.some(existing => quoteKey(existing) === quoteKey(quote))) edit(quote.worldId, { quotes: [...current.quotes, quote] });

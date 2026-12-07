@@ -8,6 +8,8 @@ export interface SourceQuote {
 
 export interface CreationRequest {
   phase?: 'foundation' | 'refine';
+  workbench?: true;
+  entryIds?: string[];
   worldId: string;
   prompt: string;
   quotes: SourceQuote[];

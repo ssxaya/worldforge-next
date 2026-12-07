@@ -1,5 +1,6 @@
 import type { WorkspaceCommand, Receipt } from './workspace.ts';
 import type { CreationConversation, CreationRequest, CreationStructure } from './creation-chat.ts';
+import type { WorldAgentRequest, WorldAgentWork, WorldCheckEdit, WorldCheckRequest } from './world-agent.ts';
 export const operations = ['read', 'create', 'modify', 'delete', 'save', 'apply'] as const;
 export type Operation = typeof operations[number];
 export type Permission = 'allow' | 'ask' | 'deny';
@@ -22,9 +23,13 @@ export interface AgentTask {
   /** Failed tasks may retry their unchanged plan; absent on legacy failures means recheck on resume. */
   retryable?: boolean;
   conversation?: CreationConversation;
+  creationExecutor?: 'agents-sdk-v1';
+  worldAgent?: WorldAgentWork;
+  partialReply?: string;
+  checkEdit?: WorldCheckEdit;
   adoption?: { proposalId: string; blueprint?: string; structure?: CreationStructure };
 }
-export interface CollaborationView { eventId: number; defaults: Policy; sessions: Session[]; protections: Protection[]; tasks: AgentTask[] }
+export interface CollaborationView { eventId: number; defaults: Policy; sessions: Session[]; protections: Protection[]; tasks: AgentTask[]; worldAgentEnabled?: boolean }
 export type AgentAction =
   | { type: 'policy.update'; sessionId?: string; expectedVersion: number; policy: Omit<Policy, 'version'> }
   | { type: 'session.create'; id: string; name: string }
@@ -32,6 +37,10 @@ export type AgentAction =
   | { type: 'protection.set'; target: Target; enabled: boolean; expectedVersion: number }
   | { type: 'task.enqueue'; id: string; sessionId: string; title: string; intent: 'read' | 'change'; reads: Target[]; command?: WorkspaceCommand }
   | { type: 'task.compose'; id: string; sessionId: string; request: CreationRequest; authorizeWorld?: true }
+  | { type: 'task.world-agent'; id: string; sessionId: string; request: WorldAgentRequest }
+  | { type: 'task.world-check'; id: string; sessionId: string; request: WorldCheckRequest }
+  | { type: 'task.check-decision'; id: string; expectedVersion: number; decision: 'keep' | 'dismiss' }
+  | { type: 'task.check-apply'; id: string; edit: WorldCheckEdit }
   | { type: 'task.adopt'; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
   | { type: 'task.reject'; id: string; expectedVersion: number }

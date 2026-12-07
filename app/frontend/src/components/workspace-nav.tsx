@@ -13,6 +13,7 @@ import {
   History,
   House,
   ListChecks,
+  Network,
   Plus,
   Search,
   Settings,
@@ -266,8 +267,10 @@ export function WorkspaceNavigation({
                 href("wiki", "index"),
                 current.area === "wiki" &&
                   current.item !== "overview" &&
+                  current.item !== "graph" &&
                   current.item !== "timeline"
               )}
+              {live && subRow("关系图", Network, href("wiki", "graph"))}
               {subRow("时间线", Clock3, href("wiki", "timeline"))}
             </FunctionMenu>
             <FunctionMenu

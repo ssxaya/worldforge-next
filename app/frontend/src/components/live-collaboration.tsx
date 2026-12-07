@@ -154,7 +154,8 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
 export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: string }) {
   const { view } = useLiveCollaboration();
   const { data: directory } = useWorkspaceRead(worldId ?? '', () => api.directory(worldId!));
-  const tasks = view?.tasks.filter(task => !worldId || (task.conversation?.worldId ?? task.command?.worldId) === worldId) ?? [];
+  const tasks = view?.tasks.filter(task => !worldId || (task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ??
+    view.tasks.find(item => item.id === task.checkEdit?.checkId)?.worldAgent?.request.worldId) === worldId) ?? [];
   const ordered = [...tasks].reverse().sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   return <Page title="任务">
     <CollaborationStatus />

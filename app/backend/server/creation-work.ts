@@ -7,6 +7,7 @@ import type { ModelAdapter, ModelContinuation, ModelRequest } from '../../contra
 import type { ResourceVersion, WorkspaceState } from '../../contracts/workspace.ts';
 import type { WorkspaceReads } from './workspace-reads.ts';
 import { modelReplySchema } from './collaboration-schema.ts';
+import { askCreationAgent } from './creation-agent.ts';
 
 const maxContext = 80_000;
 const maxReply = 85_000;
@@ -37,8 +38,16 @@ export function creationTargets(queries: WorkspaceReads, request: CreationReques
     queries.checkResourceVersion(quote.worldId, quote.resourceId, quote.version);
     sources.add(quote.resourceId);
   }
-  const structure = queries.directory(request.worldId).entries.filter(item => item.kind !== 'world' && !item.folder).slice(0, 24);
-  return [{ kind: 'object', id: request.worldId }, ...structure.map(item => ({ kind: 'object' as const, id: item.id })),
+  const entries = queries.directory(request.worldId).entries.filter(item => item.kind !== 'world' && !item.folder);
+  const explicit = (request.entryIds ?? []).map(id => {
+    const entry = entries.find(item => item.id === id);
+    if (!entry) throw new AppError('NOT_FOUND', '当前世界没有此引用条目。', 404);
+    return entry;
+  });
+  const structure = [...new Map([...explicit, ...entries].map(item => [item.id, item])).values()].slice(0, 24);
+  const owners = [...sources].flatMap(id => queries.resourceReferenceOwners(request.worldId, id));
+  const ids = new Set([request.worldId, ...structure.map(item => item.id), ...owners]);
+  return [...Array.from(ids, id => ({ kind: 'object' as const, id })),
     ...[...sources].map(id => ({ kind: 'resource' as const, id }))];
 }
 
@@ -169,6 +178,12 @@ export async function askCreationModel(adapter: ModelAdapter, task: AgentTask, r
     messages[0]!.content += ' Include assessment with established (what is usable in the proposed skeleton) and deferred (details that can wait). Use openQuestions for unresolved facts; prioritize only consequential gaps in questions, explaining their impact. Reuse the latest confirmed user answers; do not re-ask deferred details.';
     messages[0]!.content += ` Phase: ${request.phase}. Call read_world first. For foundation, use suggest_blueprint to give a complete editable blueprint and concrete entries with concept, fields and meaningful relationships for this specific world. Reuse existing entries by existingId and exact title, without body. For refine, apply the user's answer to the latest draft; past proposals are unconfirmed unless in that draft. Every proposed entry and relation needs basis: kind source plus zero-based sourceIndex and exact excerpt, blueprint or idea with exact excerpt, or candidate for an invention/inference. Ask only consequential unresolved questions AFTER the skeleton, with description explaining the gap and impact. Never demand a universal checklist or invent facts to fill one.`;
   }
+  if (request.workbench) messages[0]!.content += ' This is a workbench proposal. Never replace the world blueprint. For a new entry or creative passage, propose a new entry with its Markdown body. For field changes reuse the exact current title and existingId, keep its original body. Include assessment and a verified basis or mark each item as a creative candidate. Propose only the changes the user asked for.';
+  if (task.creationExecutor === 'agents-sdk-v1') return askCreationAgent(adapter, messages[0]!.content, messages.slice(1), signal, readContext,
+    (reply, context) => {
+      if (request.workbench && reply.blueprint) throw new Error('工作台建议请使用条目、字段或关系，保留原世界蓝图。');
+      if (request.phase || request.workbench) validateDraft(reply, request, originalContext?.() ?? context);
+    }, Boolean(request.phase), checkAccess ?? (() => {}));
   let context: Context | undefined;
   let corrected = false;
   while (true) {

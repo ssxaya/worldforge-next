@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { ZodError } from 'zod';
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
-import { canonical } from '../core/model.ts';
+import { canonical, objectVersion } from '../core/model.ts';
 import { agentActionSchema, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
 import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Session, Target } from '../../contracts/collaboration.ts';
 import { WorkspaceRepository } from './workspace.ts';
@@ -14,6 +14,10 @@ import { creationCommand } from './creation-structure.ts';
 import { prepareReading, type ReadingCheckpoint } from './creation-reading.ts';
 import type { ModelRequest } from '../../contracts/demo.ts';
 import { titleOf } from '../../client/wiki.ts';
+import { executeWorldAgentTask } from './world-agent-task.ts';
+import { WorldEvidenceReader } from './world-evidence.ts';
+import type { WorldAgentWork } from '../../contracts/world-agent.ts';
+import { prepareCheckEdit } from './world-check.ts';
 
 const GraphState = Annotation.Root({ id: Annotation<string>() });
 const terminal = new Set(['completed', 'cancelled', 'conflict', 'failed']);
@@ -24,6 +28,7 @@ export class Collaboration {
   private active = new Map<string, Promise<void>>();
   private modelCalls = new Map<string, AbortController>();
   private closing = false;
+  private readonly worldAgentEnabled = process.env.WORLDFORGE_WORLD_AGENT !== '0';
   constructor(private db: Database.Database, private workspace: WorkspaceRepository, private onPhase?: (id: string, phase: string) => Promise<void>, readonly model = new CreationModel()) {
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS agent_meta(id INTEGER PRIMARY KEY CHECK(id=1), eventId INTEGER NOT NULL);
@@ -68,10 +73,16 @@ export class Collaboration {
   tasks() { return this.rows<AgentTask>('agent_tasks'); }
   task(id: string) { const task = this.tasks().find(t => t.id === id); if (!task) fail('NOT_FOUND', '未找到这个任务。', 404); return task; }
   private session(id: string) { const session = this.rows<Session>('agent_sessions').find(s => s.id === id); if (!session) fail('NOT_FOUND', '未找到这个会话。', 404); return session; }
-  private putTask(id: string, patch: Partial<AgentTask>) { const task = this.task(id); this.save('agent_tasks', id, { ...task, ...patch, version: task.version + 1, updatedAt: new Date().toISOString() }); this.changed(); }
+  private putTask(id: string, patch: Partial<AgentTask>) {
+    const task = this.task(id);
+    const progressOnly = 'partialReply' in patch && Object.keys(patch).length === 1;
+    this.save('agent_tasks', id, { ...task, ...patch, ...(patch.status && patch.status !== 'running' ? { partialReply: undefined } : {}),
+      version: task.version + Number(!progressOnly), updatedAt: new Date().toISOString() }); this.changed();
+  }
   read(): CollaborationView {
     return this.db.transaction(() => ({ eventId: (this.db.prepare('SELECT eventId FROM agent_meta WHERE id=1').get() as { eventId: number }).eventId,
-      defaults: this.rows<Policy>('agent_policies')[0] ?? initialPolicy(), sessions: this.rows<Session>('agent_sessions'), protections: this.rows<Protection>('agent_protections'), tasks: this.tasks() }))();
+      defaults: this.rows<Policy>('agent_policies')[0] ?? initialPolicy(), sessions: this.rows<Session>('agent_sessions'), protections: this.rows<Protection>('agent_protections'),
+      tasks: this.tasks().map(task => task.checkEdit ? { ...task, command: undefined } : task), worldAgentEnabled: this.worldAgentEnabled }))();
   }
   private targetExists(target: Target) {
     const state = this.workspace.read();
@@ -135,6 +146,9 @@ export class Collaboration {
           }
           const provider = this.model.identify();
           if (provider.revision !== action.request.expectedModelRevision) fail('MODEL_CHANGED', '模型设置已有更新，请重新读取后再发送。');
+          if (action.request.workbench && !this.worldAgentEnabled) fail('WORLD_AGENT_DISABLED', '全局助手试点入口暂不可用。', 503);
+          if (action.request.workbench && (action.request.mode !== 'suggest' || action.request.phase || action.authorizeWorld) ||
+            action.request.entryIds?.length && !action.request.workbench) fail('MODEL_INVALID', '工作台提议须先给用户审阅，引用条目只用于工作台提议。', 422);
           const reads = creationTargets(this.workspace.queries, action.request);
           if (action.authorizeWorld && action.request.mode !== 'apply') fail('MODEL_INVALID', '全部授权只用于按授权应用的构思任务。', 422);
           if (action.authorizeWorld && !session.fullWorldGrants?.includes(action.request.worldId)) {
@@ -144,8 +158,39 @@ export class Collaboration {
           this.save('agent_tasks', action.id, {
             id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', reads,
             conversation: { ...action.request, modelIdentity: provider.identity }, requestedFullWorldGrant: action.authorizeWorld,
+            ...(this.worldAgentEnabled && (action.request.workbench || process.env.WORLDFORGE_CREATION_SDK === '1') ? { creationExecutor: 'agents-sdk-v1' as const } : {}),
             status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
           } satisfies AgentTask);
+          break;
+        }
+        case 'task.world-agent':
+        case 'task.world-check': {
+          this.enqueueWorldWork(action);
+          break;
+        }
+        case 'task.check-decision': {
+          const task = this.task(action.id);
+          if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '检查结果已改变，请重新读取。');
+          if (task.status !== 'completed' || task.worldAgent?.executor !== 'typescript-check-v1') fail('TASK_STATE', '只有已完成的检查可记录处理决定。');
+          this.putTask(task.id, { worldAgent: { ...task.worldAgent, decision: action.decision } });
+          break;
+        }
+        case 'task.check-apply': {
+          const existing = this.tasks().find(task => task.id === action.id);
+          if (existing) {
+            if (canonical(existing.checkEdit) !== canonical(action.edit)) fail('OPERATION_CONFLICT', '任务编号已用于另一份修改。');
+            return;
+          }
+          const parent = this.task(action.edit.checkId);
+          const work = parent.worldAgent;
+          const evidence = work?.executor === 'typescript-check-v1' && work.findings?.[action.edit.findingIndex]?.evidence?.[action.edit.evidenceIndex];
+          if (parent.status !== 'completed' || !evidence) fail('TASK_STATE', '只能修改已完成检查中的实际引文。');
+          const command = prepareCheckEdit(this.workspace, evidence, action.edit.replacement, action.id);
+          const owners = this.workspace.queries.resourceReferenceOwners(evidence.worldId, evidence.resourceId);
+          const now = new Date().toISOString();
+          this.save('agent_tasks', action.id, { id: action.id, sessionId: parent.sessionId, title: '采纳检查中的资料修改', intent: 'change',
+            checkEdit: action.edit, command, reads: [{ kind: 'resource', id: evidence.resourceId }, ...owners.map(id => ({ kind: 'object' as const, id }))], status: 'queued',
+            step: '等待核对当前资料版本与写入权限', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
           break;
         }
         case 'task.adopt': {
@@ -162,6 +207,7 @@ export class Collaboration {
             fail('TASK_STATE', '只能采纳已完成且尚未应用的蓝图建议。');
           }
           const reply = { ...conversation.reply, blueprint: adoption.blueprint, structure: adoption.structure };
+          if (conversation.workbench && reply.blueprint) fail('MODEL_INVALID', '工作台提议只采纳条目、字段或关系。', 422);
           const command = creationCommand(this.workspace.read(false), conversation.worldId, id, reply, proposal.reads);
           if (!command) fail('MODEL_OUTPUT', '请选择要保存的蓝图或条目。', 422);
           const now = new Date().toISOString();
@@ -177,12 +223,19 @@ export class Collaboration {
           if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '任务状态已改变，请重新读取。');
           if (['completed', 'cancelled'].includes(task.status)) return;
           if (action.type === 'task.reject') {
-            if (!['waiting', 'blocked'].includes(task.status)) fail('TASK_STATE', '当前任务没有等待授权。');
+            if (!['waiting', 'blocked', 'interrupted'].includes(task.status) || !task.needed.length) fail('TASK_STATE', '当前任务没有等待授权。');
+            if (task.worldAgent?.executor === 'typescript-check-v1') {
+              const worldAgent = { ...task.worldAgent, findings: [...task.worldAgent.findings ?? [], {
+                rule: 'permission-required' as const, message: '未授权的资料未纳入检查，其余结果已保留。',
+              }] };
+              this.putTask(task.id, { worldAgent, status: 'completed', needed: [], step: '已保留获准范围的检查结果' });
+              break;
+            }
             this.putTask(task.id, { status: 'cancelled', needed: [], step: '你没有授权。这项任务已结束，可以继续讨论。' });
             break;
           }
           if (action.type === 'task.allow-operation') {
-            const worldId = task.conversation?.worldId;
+            const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
             const cited = task.needed.filter(item => item.operation === action.operation);
             const protections = this.read().protections;
             if (!worldId || !['waiting', 'blocked'].includes(task.status) || task.policy?.permissions[action.operation] === 'deny' ||
@@ -208,7 +261,7 @@ export class Collaboration {
             this.putTask(task.id, { status: 'queued', step: '用户已请求继续原任务', error: undefined, retryable: undefined });
           }
           if (action.type === 'task.approve') {
-            if (!['waiting', 'blocked'].includes(task.status) || !task.needed.length) fail('TASK_STATE', '当前任务没有等待这项授权。');
+            if (!['waiting', 'blocked', 'interrupted'].includes(task.status) || !task.needed.length) fail('TASK_STATE', '当前任务没有等待这项授权。');
             this.putTask(task.id, { grants: [...new Set([...task.grants, ...task.needed.map(r => r.key)])], needed: [], status: 'queued', step: '仅授权本任务的已列明范围' });
           }
         }
@@ -217,13 +270,57 @@ export class Collaboration {
     })();
     void this.pump(); return this.read();
   }
+  private enqueueWorldWork(action: Extract<AgentAction, { type: 'task.world-agent' | 'task.world-check' }>) {
+    this.session(action.sessionId);
+    const executor = action.type === 'task.world-agent' ? 'agents-sdk-v1' : 'typescript-check-v1';
+    const existing = this.tasks().find(task => task.id === action.id);
+    if (existing) {
+      if (existing.sessionId !== action.sessionId || existing.worldAgent?.executor !== executor || canonical(existing.worldAgent.request) !== canonical(action.request)) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。');
+      return;
+    }
+    if (!this.worldAgentEnabled) fail('WORLD_AGENT_DISABLED', '全局助手试点入口暂不可用。', 503);
+    const { worldId, sources, expectedModelRevision } = action.request;
+    this.workspace.queries.assertEditableWorld(worldId);
+    if (new Set(sources.map(item => item.resourceId)).size !== sources.length) fail('MODEL_INVALID', '同一份资料只能选择一个对照版本。', 422);
+    const provider = this.model.identify();
+    if (provider.revision !== expectedModelRevision) fail('MODEL_CHANGED', '模型设置已有更新，请重新读取后再发送。');
+    let work: WorldAgentWork, title: string;
+    if (action.type === 'task.world-agent') {
+      const reader = new WorldEvidenceReader(this.workspace, worldId);
+      for (const source of sources) reader.current(source);
+      const state = this.workspace.read(false);
+      for (const entry of action.request.objects) {
+        const object = state.objects.find(row => row.id === entry.id && row.worldId === worldId);
+        if (!object) fail('NOT_FOUND', '当前世界没有此引用条目。', 404);
+        if (objectVersion(object) !== entry.version) fail('VERSION_CONFLICT', '引用条目已变更，请重新加入引用。');
+      }
+      title = action.request.prompt.slice(0, 60);
+      work = { executor: 'agents-sdk-v1', modelIdentity: provider.identity, request: action.request };
+    } else {
+      const { proposalId, question } = action.request;
+      if (proposalId) {
+        const proposal = this.task(proposalId);
+        const from = proposal.worldAgent?.executor === 'agents-sdk-v1' ? proposal.worldAgent : undefined;
+        if (!from || proposal.status !== 'completed' || proposal.sessionId !== action.sessionId || from.request.worldId !== worldId ||
+          canonical(from.reply?.check) !== canonical({ question, sources })) fail('MODEL_INVALID', '检查范围与原提议不一致。', 422);
+        if (this.tasks().some(task => task.worldAgent?.executor === 'typescript-check-v1' && task.worldAgent.request.proposalId === proposalId)) return;
+      }
+      title = question.slice(0, 60);
+      work = { executor: 'typescript-check-v1', modelIdentity: provider.identity, request: action.request };
+    }
+    const now = new Date().toISOString();
+    this.save('agent_tasks', action.id, { id: action.id, sessionId: action.sessionId, title, intent: 'read', reads: [],
+      worldAgent: work, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
+  }
   private gate(id: string) {
     const check = () => {
       const task = this.task(id), before = this.workspace.read(false);
       const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id }) : undefined;
       const after = prepared && 'state' in prepared ? prepared.state : before;
-      const all = requirements(task, prepared && 'state' in prepared ? prepared.changes : [], before, after);
-      const worldId = task.conversation?.worldId;
+      const worldId = task.conversation?.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
+      const recheckOwners = worldId && (task.creationExecutor || task.checkEdit) ? task.reads.flatMap(target =>
+        target.kind === 'resource' ? this.workspace.queries.resourceReferenceOwners(worldId, target.id).map(id => ({ kind: 'object' as const, id })) : []) : [];
+      const all = requirements({ ...task, reads: [...task.reads, ...recheckOwners] }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
       const inConversationWorld = (target?: Target) => {
         if (!worldId) return false;
         if (!target) return true;
@@ -234,12 +331,12 @@ export class Collaboration {
       };
       const missing = missingPermissions(task, all, this.read().protections, item => inConversationWorld(item.target) && Boolean(
         task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
-      ), task.fullWorldGrant ? before : undefined);
+      ), task.fullWorldGrant || task.checkEdit || task.creationExecutor ? before : undefined);
       const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
       const needed = missing.map(item => {
         const target = item.target;
         const sessionEligible = !protectedOperations.has(item.operation) && task.policy?.permissions[item.operation] !== 'deny' && inConversationWorld(target);
-        if (!target) return { ...item, sessionEligible };
+        if (!target || (task.creationExecutor || task.checkEdit) && protectedOperations.has(item.operation)) return { ...item, sessionEligible };
         const { id, kind } = target;
         const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
         const label = kind === 'object' ? object && titleOf(after, object)
@@ -318,7 +415,7 @@ export class Collaboration {
       if (this.active.has(session.id)) continue;
       const task = this.tasks().find(t => t.sessionId === session.id && !terminal.has(t.status));
       if (!task || task.status !== 'queued') continue;
-      const worldId = task.conversation?.worldId;
+      const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
       const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
       const full = task.policy ? task.fullWorldGrant : worldId ? session.fullWorldGrants?.includes(worldId) : undefined;
       this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, fullWorldGrant: full, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
@@ -327,8 +424,24 @@ export class Collaboration {
   }
   private async run(id: string) {
     try {
-      const config = { configurable: { thread_id: `agent-task:${id}` } }, saved = await this.graph.getState(config);
       const task = this.task(id);
+      if (task.worldAgent) {
+        const controller = new AbortController();
+        this.modelCalls.set(id, controller);
+        try {
+          const work = task.worldAgent;
+          const previous = this.tasks().filter(item => item.id !== id && item.sessionId === task.sessionId && item.status === 'completed').flatMap(item => {
+            const turn = item.worldAgent;
+            return turn?.executor === 'agents-sdk-v1' && turn.request.worldId === work.request.worldId && turn.modelIdentity === work.modelIdentity &&
+              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.evidence.length
+              ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
+          }).slice(-4);
+          await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),
+            () => this.rows<Protection>('agent_protections'), patch => this.putTask(id, patch), controller.signal, previous);
+        } finally { this.modelCalls.delete(id); }
+        return;
+      }
+      const config = { configurable: { thread_id: `agent-task:${id}` } }, saved = await this.graph.getState(config);
       const prior = this.workspace.history().find(h => h.operationId === task.command?.operationId && h.actor === 'agent' && h.taskId === id);
       if (prior) { this.putTask(id, { status: 'completed', step: '核对已提交成果，未重复写入', receipt: { operationId: prior.operationId, revision: prior.revision } }); return; }
       await this.graph.invoke(!saved.createdAt || !saved.next.length ? { id } : saved.tasks.some(t => t.interrupts?.length) ? new Command({ resume: true }) : null, config);

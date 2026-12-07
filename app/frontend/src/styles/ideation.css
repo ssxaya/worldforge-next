@@ -115,6 +115,7 @@
 }
 .draft-graph :is(.draft-graph-node, .draft-graph-edge):is(:hover, :focus-visible) [data-graph-card] { fill: var(--accent); stroke: var(--ring); }
 .draft-graph :is(.draft-graph-node, .draft-graph-edge):focus-visible [data-graph-card] { stroke-width: 2; }
+.draft-graph [aria-pressed="true"] [data-graph-card] { fill: var(--accent); stroke: var(--ring); stroke-width: 2; }
 .draft-field-attach { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .draft-field-select[data-slot="select-trigger"] { width: 100%; min-width: 0; background: var(--card); }
 .draft-field-select [data-slot="select-value"] { min-width: 0; }

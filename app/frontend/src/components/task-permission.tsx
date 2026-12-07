@@ -16,7 +16,7 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [expanded, setExpanded] = useState(false)
-  if (!["waiting", "blocked"].includes(task.status) || !task.needed.length) return null
+  if (!["waiting", "blocked", "interrupted"].includes(task.status) || !task.needed.length) return null
   const allowed = task.needed.find(item => item.sessionEligible)?.operation
   const control = async (action: AgentAction) => {
     setBusy(true)

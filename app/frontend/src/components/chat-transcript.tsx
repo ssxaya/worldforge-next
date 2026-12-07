@@ -14,11 +14,12 @@ function ChatReply() { return <ChatMessage assistant />; }
 
 export default function ChatTranscript({ tasks }: { tasks: AgentTask[] }) {
   const messages: ThreadMessageLike[] = tasks.flatMap(task => {
-    const conversation = task.conversation;
+    const query = task.worldAgent?.executor === 'agents-sdk-v1' ? task.worldAgent : undefined;
+    const conversation = query ? { prompt: query.request.prompt, reply: query.reply } : task.conversation;
     if (!conversation) return [];
     return [
       { id: task.id, role: 'user' as const, content: conversation.prompt },
-      ...(conversation.reply ? [{ id: task.id + '-reply', role: 'assistant' as const, content: conversation.reply.message }] : []),
+      ...(conversation.reply || task.partialReply ? [{ id: task.id + '-reply', role: 'assistant' as const, content: conversation.reply?.message ?? task.partialReply ?? '' }] : []),
     ];
   });
   const runtime = useExternalStoreRuntime({ messages, convertMessage: convert, onNew: readOnly });

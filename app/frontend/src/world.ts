@@ -118,7 +118,7 @@ export type SourceSelection = { start: number; end: number }
 export type View = { world: string; area: Area; item: string; version?: number; selection?: SourceSelection }
 
 export function directoryFor({ area, item }: View) {
-  if (area === "wiki" && item !== "overview" && item !== "timeline")
+  if (area === "wiki" && item !== "overview" && item !== "timeline" && item !== "graph")
     return "wiki"
   if (area === "space" && item !== "overview" && item !== "checks")
     return "space"
@@ -150,7 +150,7 @@ export function routeFor(hash: string, worlds: World[], demo = true): View {
     tasks: ["queue"],
     history: ["changes"],
     create: ["draft", "notes", "outline"],
-    wiki: ["overview", "index", ...(demo ? articleIds : ["definitions"]), "timeline"],
+    wiki: ["overview", "index", ...(demo ? articleIds : ["definitions", "graph"]), "timeline"],
     space: ["overview", "files", "checks", ...(demo ? sourceIds : [])],
     settings: demo ? ["collaboration"] : settingSections.map(([key]) => key),
   }
@@ -169,6 +169,7 @@ export function routeFor(hash: string, worlds: World[], demo = true): View {
 export function viewTitle(view: View) {
   if (view.item === "overview") return areas[view.area]
   if (view.item === "definitions") return "字段定义"
+  if (view.item === "graph") return "关系图"
   if (view.area === "wiki")
     return view.item === "timeline"
       ? "时间线"

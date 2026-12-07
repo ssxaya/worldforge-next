@@ -68,12 +68,13 @@ function DragSurface({ x, y, width, height }: GraphBox) {
   </foreignObject>;
 }
 
-export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel, positions, move }: {
+export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel, positions, move, selection }: {
   data: DraftRelations; locked: boolean; archived: boolean;
   edit(row: DraftStructureRow, trigger: HTMLElement | SVGElement): void;
   typeLabel(row: DraftStructureRow): string;
   positions: ReadonlyMap<string, { x: number; y: number }>;
   move(id: string, point: { x: number; y: number }): void;
+  selection?: ReadonlySet<string>;
 }) {
   const marker = useId();
   const canvas = useRef<HTMLDivElement>(null);
@@ -119,11 +120,12 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
     const x = rescaleX(stored.x, box.width, baseWidth, width);
     return constrainGraphBox(box, { x, y: stored.y }, width, height);
   };
-  const action = archived ? '查看' : '编辑';
+  const action = selection ? '选择' : archived ? '查看' : '编辑';
   const interaction = (row: DraftStructureRow, label: string, box: GraphBox) => ({
     ...drag.capture(row.id, box),
     role: 'button', tabIndex: locked ? -1 : 0, 'aria-disabled': locked,
     'aria-keyshortcuts': movable ? 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight' : undefined,
+    'aria-pressed': selection?.has(row.id),
     'data-dragging': drag.preview?.id === row.id,
     'aria-label': label, onClick: (event: React.MouseEvent<SVGElement>) => { if (!locked) edit(row, event.currentTarget); },
     onKeyDown: (event: KeyboardEvent<SVGGElement>) => {

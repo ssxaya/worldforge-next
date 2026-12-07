@@ -88,7 +88,7 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
   </LiveDirectory>;
 });
 
-export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolbar: HTMLElement | null; pin(entry: DirectoryEntry): void }>(function LiveEntry({ worldId, id, revision, entries, active, navigate, toolbar, pin }, ref) {
+export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolbar: HTMLElement | null; pin(entry: DirectoryEntry): void; quote?(item: import('../hooks/use-creation-chat.ts').Quote): void }>(function LiveEntry({ worldId, id, revision, entries, active, navigate, toolbar, pin, quote }, ref) {
   const item = useWorkspaceRead(worldId + ':' + id, () => api.entry(worldId, id), active, revision);
   const [destination, setDestination] = useState('');
   const [source, setSource] = useState('');
@@ -153,7 +153,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
   return <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
     <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
       <WikiEntry ref={editor} object={detail.object} state={state} execute={execute} onOpen={open} loadVersion={entryVersion} loadVersions={api.versions}
-        workbench={{ toolbar, active, blocked: busy || Boolean(pending), details, related, readStatus: <ReadStatus {...item} />,
+        workbench={{ toolbar, active, blocked: busy || Boolean(pending), details, related, quote, readStatus: <ReadStatus {...item} />,
           article: { section: locations[0] ?? 'Wiki', title: summary?.title ?? titleOf(state, detail.object),
             kind: summary?.folder ? '文件夹' : classification, location: locations.slice(1).join('、') || undefined } }} />
     </WikiPreviewLoader.Provider>

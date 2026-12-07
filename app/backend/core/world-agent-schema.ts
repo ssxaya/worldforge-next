@@ -1,0 +1,32 @@
+import { z } from 'zod';
+
+const version = z.number().int().min(1);
+export const worldSourceSchema = z.object({ resourceId: z.uuid(), version }).strict();
+const evidence = worldSourceSchema.extend({ worldId: z.uuid(), path: z.string(), objectId: z.uuid().optional(), start: z.number().int().nonnegative(), end: z.number().int().positive(), excerpt: z.string() });
+const question = z.string().trim().min(1).max(4000);
+const range = z.object({ start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict()
+  .refine(item => item.end > item.start && item.end - item.start <= 6000, '引用范围最多 6000 字。');
+const rangedSource = worldSourceSchema.extend({ range: range.optional() });
+const check = z.object({ question, sources: z.array(rangedSource).min(1).max(12) }).strict();
+export const worldAgentRequestSchema = z.object({
+  worldId: z.uuid(), prompt: question, objects: z.array(z.object({ id: z.uuid(), version }).strict()).max(12),
+  sources: z.array(rangedSource).max(12), expectedModelRevision: z.number().int().nonnegative(),
+}).strict();
+export const worldCheckRequestSchema = check.extend({
+  worldId: z.uuid(), proposalId: z.uuid().optional(), expectedModelRevision: z.number().int().nonnegative(),
+});
+const evidenceIndex = z.number().int().min(0).max(11);
+const replacement = z.string().max(8000);
+export const worldCheckEditSchema = z.object({ checkId: z.uuid(), findingIndex: z.number().int().nonnegative(), evidenceIndex, replacement }).strict();
+export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
+  executor: z.literal('agents-sdk-v1'), modelIdentity: z.string(), request: worldAgentRequestSchema,
+  reviewedSources: z.array(worldSourceSchema).optional(),
+  restoredEvidence: z.array(rangedSource).optional(),
+  completedLookups: z.array(z.object({ key: z.string(), evidence: z.array(rangedSource) })).optional(),
+  reply: z.object({ message: z.string(), evidence: z.array(evidence), check: check.optional() }).optional(),
+}), z.object({
+  executor: z.literal('typescript-check-v1'), modelIdentity: z.string(), request: worldCheckRequestSchema,
+  findings: z.array(z.object({ rule: z.enum(['source-missing', 'source-version', 'insufficient-evidence', 'meaning', 'permission-required']), message: z.string(),
+    source: worldSourceSchema.optional(), evidence: z.array(evidence).optional(), suggestion: z.object({ evidenceIndex, replacement }).optional() })).optional(),
+  decision: z.enum(['keep', 'dismiss']).optional(),
+})]);

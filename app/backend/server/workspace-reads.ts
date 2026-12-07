@@ -245,7 +245,27 @@ export class WorkspaceReads {
   }
 
   resourcePath(worldId: string, id: string) {
-    return this.first<Resource>('SELECT data FROM core_resources WHERE id=? AND worldId=?', id, worldId)?.path;
+    return this.ownedResource(worldId, id)?.path;
+  }
+
+  ownedResources(worldId: string) {
+    return this.rows<Resource>('SELECT data FROM core_resources WHERE worldId=? ORDER BY id', worldId);
+  }
+
+  ownedResource(worldId: string, id: string) {
+    return this.first<Resource>('SELECT data FROM core_resources WHERE id=? AND worldId=?', id, worldId);
+  }
+
+  resourceBodyOwner(worldId: string, id: string) {
+    return (this.db.prepare(`SELECT x.ownerId FROM core_references x JOIN core_objects o ON o.id=x.ownerId
+      JOIN core_definitions d ON d.id=x.fieldId, json_each(d.data,'$.marks') m
+      WHERE x.targetId=? AND x.kind='resource' AND o.worldId=? AND m.value='body' ORDER BY x.ownerId LIMIT 1`).get(id, worldId) as { ownerId: string } | undefined)?.ownerId;
+  }
+
+  resourceReferenceOwners(worldId: string, id: string) {
+    const rows = this.db.prepare(`SELECT DISTINCT x.ownerId FROM core_references x JOIN core_objects o ON o.id=x.ownerId
+      WHERE x.targetId=? AND x.kind='resource' AND o.worldId=? ORDER BY x.ownerId`).all(id, worldId) as { ownerId: string }[];
+    return rows.map(row => row.ownerId);
   }
 
   resourceVersion(worldId: string, id: string, version: number) {

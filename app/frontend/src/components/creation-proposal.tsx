@@ -67,7 +67,7 @@ function ProposalEditor({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }
   return <details className="live-box">
     <summary>编辑并采纳建议</summary>
     <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void apply(); }}>
-      <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>
+      {!task.conversation?.workbench && <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>}
       {blueprint && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setBlueprint('')}>移除蓝图建议</Button>}
       {structure.entries.map((entry, i) => <fieldset key={entry.key} className="live-box" disabled={locked}>
         <legend>{entry.existingId ? '复用已有条目' : '拟新增条目'} {i + 1}</legend>

@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { bodyRefs, command, encodeText, newObject, newWorld, resourceChange } from '../client/wiki.ts';
+import { CreationModel } from '../backend/server/creation-model.ts';
+import { Store } from '../backend/server/store.ts';
+import { WorkspaceRepository } from '../backend/server/workspace.ts';
+import { askWorldAgent } from '../backend/server/world-agent.ts';
+import { WorldEvidenceReader } from '../backend/server/world-evidence.ts';
+import { Collaboration } from '../backend/server/collaboration.ts';
+import type { AgentTaskStatus } from '../contracts/collaboration.ts';
+import { GeminiAdapter } from '../backend/server/gemini-adapter.ts';
+import { AppError } from '../backend/core/errors.ts';
+
+const claim = '协会只负责资助。';
+const protectedText = '青铜暗纹只会出现在受保护文件';
+const foreignText = '银戒只出现在另一个世界';
+
+function frame(delta: object, finish_reason: string) {
+  return new Response(`data: ${JSON.stringify({ choices: [{ delta, finish_reason }] })}\n\ndata: [DONE]\n\n`, {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
+function toolCall(id: string, name: string, args: object) {
+  return frame({ reasoning_content: 'provider-continuation', tool_calls: [{ id, function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls');
+}
+
+async function fixture() {
+  const dir = await mkdtemp(path.join(tmpdir(), 'worldforge-world-agent-'));
+  const store = new Store(dir);
+  const repo = new WorkspaceRepository(store.db);
+  function createWorld(title: string) {
+    const world = newWorld(repo.read(), title, '');
+    repo.execute(world.command);
+    return world.worldId;
+  }
+  function addFile(worldId: string, name: string, text: string) {
+    const id = crypto.randomUUID();
+    repo.execute(command(repo.read(), worldId, [{ type: 'resource.put', id, worldId, path: `资料/${name}.md`, mime: 'text/markdown', content: encodeText(text) }]));
+    return id;
+  }
+  const worldId = createWorld('法师塔');
+  const approved = addFile(worldId, '旧稿', claim);
+  const protectedId = addFile(worldId, '私密文件', protectedText);
+  const foreign = addFile(createWorld('其他世界'), '其他世界文件', foreignText);
+  const reader = new WorldEvidenceReader(repo, worldId);
+  return { approved, protectedId, foreign, reader, worldId, repo, store,
+    async close() { store.close(); await rm(dir, { recursive: true, maxRetries: 5, retryDelay: 50 }); } };
+}
+
+test('SDK handles chat, actual SQLite evidence and refused reads through the existing streaming adapter', async () => {
+  const f = await fixture();
+  try {
+    const access = { search: (item: { resourceId: string }) => item.resourceId === f.approved,
+      read: (item: { resourceId: string }) => item.resourceId === f.approved, beforeRequest: () => {} };
+    const answer = async (prompt: string, steps: ((body: any) => Response)[]) => {
+      const agent = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_url, options) => {
+        const sent = String(options?.body);
+        assert.ok(!sent.includes(protectedText) && !sent.includes(foreignText) && !sent.includes('私密文件'));
+        assert.ok(steps.length, 'unexpected provider call');
+        return steps.shift()!(JSON.parse(sent));
+      });
+      const streamed: string[] = [];
+      const result = await askWorldAgent(agent.adapter(), f.reader, access, prompt, new AbortController().signal, text => streamed.push(text));
+      assert.deepEqual(steps, []);
+      assert.equal(streamed.join(''), result.message);
+      return result;
+    };
+
+    assert.deepEqual(await answer('你好', [() => frame({ content: '你好！' }, 'stop')]), { message: '你好！', evidence: [] });
+    const result = await answer('旧稿里协会负责什么？', [
+      body => {
+        assert.deepEqual(body.tools.map((item: any) => item.function.name), ['search_world', 'read_version']);
+        return toolCall('search-call', 'search_world', { query: '资助' });
+      },
+      body => {
+        assert.equal(body.messages.at(-2).reasoning_content, 'provider-continuation');
+        assert.equal(body.messages.at(-1).tool_call_id, 'search-call');
+        const [hit] = JSON.parse(body.messages.at(-1).content).matches;
+        assert.equal(hit.excerpt, claim);
+        return toolCall('read-call', 'read_version', { resourceId: hit.resourceId, version: hit.version, start: hit.start, length: 50 });
+      },
+      body => {
+        assert.equal(body.messages.at(-1).tool_call_id, 'read-call');
+        assert.equal(JSON.parse(body.messages.at(-1).content).evidence.excerpt, claim);
+        return frame({ content: `旧稿写道「${claim}」资料/旧稿.md v1` }, 'stop');
+      },
+    ]);
+    assert.deepEqual(result.evidence, [{ resourceId: f.approved, worldId: f.worldId, path: '资料/旧稿.md', version: 1, start: 0, end: claim.length, excerpt: claim }]);
+    for (const forbidden of [f.protectedId, f.foreign]) {
+      const refused = await answer('读取这份资料', [
+        () => toolCall('refused', 'read_version', { resourceId: forbidden, version: 1, start: 0, length: 50 }),
+        body => {
+          assert.equal(JSON.parse(body.messages.at(-1).content).status, 'unavailable');
+          return frame({ content: '这份资料当前无法读取。' }, 'stop');
+        },
+      ]);
+      assert.deepEqual(refused.evidence, []);
+    }
+  } finally { await f.close(); }
+});
+
+async function waitFor(service: Collaboration, id: string, status: AgentTaskStatus) {
+  return new Promise<ReturnType<Collaboration['task']>>((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error(`Expected ${status}, got ${service.task(id).status}: ${service.task(id).error ?? ''}`)), 3000);
+    function finish(error?: Error) {
+      service.events.off('change', inspect);
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(service.task(id));
+    }
+    function inspect() { if (service.task(id).status === status) finish(); }
+    service.events.on('change', inspect);
+    inspect();
+  });
+}
+
+test('dynamic protected matches are recorded without disclosing content and can be rejected after restart', async () => {
+  const f = await fixture();
+  const sent: string[] = [];
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_url, init) => {
+    const input = String(init?.body);
+    sent.push(input);
+    if (JSON.parse(input).messages.at(-1).role === 'tool') return frame({ content: '目前没有已授权的证据。' }, 'stop');
+    return toolCall('find', 'search_world', { query: '青铜' });
+  });
+  let service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+    service.action({ type: 'session.create', id: sessionId, name: '检查权限' });
+    service.action({ type: 'protection.set', target: { kind: 'resource', id: f.protectedId }, enabled: true, expectedVersion: 0 });
+    const request = { worldId: f.worldId, prompt: '查找青铜线索', sources: [], objects: [], expectedModelRevision: 0 };
+    const action = { type: 'task.world-agent', id, sessionId, request };
+    service.action(action);
+    service.action(action);
+    await waitFor(service, id, 'waiting');
+    assert.equal(service.tasks().filter(task => task.id === id).length, 1);
+    assert.ok(service.task(id).needed.some(item => item.protection && item.target?.id === f.protectedId));
+    assert.ok(sent.every(body => !body.includes(protectedText) && !body.includes('私密文件')));
+    assert.ok(!JSON.stringify(service.read()).includes(protectedText));
+    await service.stop();
+    service = new Collaboration(f.store.db, f.repo, undefined, model);
+    assert.equal(service.task(id).status, 'interrupted');
+    service.action({ type: 'task.reject', id, expectedVersion: service.task(id).version });
+    assert.equal(service.task(id).status, 'cancelled');
+    assert.ok(!JSON.stringify(service.read()).includes(protectedText));
+    assert.throws(() => service.action({ ...action, id: crypto.randomUUID(), request: { ...request, sources: [{ resourceId: f.foreign, version: 1 }] } }), /当前世界没有此资料/);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('resolved checks share one durable result and confirmed edits reconcile after a commit interruption', async () => {
+  const f = await fixture();
+  let fault = true;
+  const repo = new WorkspaceRepository(f.store.db, () => {}, stage => {
+    if (stage === 'afterCommit' && fault) { fault = false; throw new Error('simulate loss of acknowledgement'); }
+  });
+  const second = crypto.randomUUID(), other = '协会被指定管理法师塔。';
+  f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: second, worldId: f.worldId, path: '资料/新版.md', mime: 'text/markdown', content: encodeText(other) }]));
+  const replace = '协会资助法师塔，塔主管理。';
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_url, init) => {
+    const user = JSON.parse(JSON.parse(String(init?.body)).messages.at(-1).content);
+    assert.equal(user.excerpts.length, 2);
+    assert.equal(user.excerpts[0].excerpt, claim);
+    return frame({ content: JSON.stringify({ conclusion: 'conflict', explanation: '职责不同。',
+      citations: [{ index: 0, quote: claim }, { index: 1, quote: other }], suggestion: { evidenceIndex: 1, replacement: replace } }) }, 'stop');
+  });
+  let service = new Collaboration(f.store.db, repo, undefined, model);
+  try {
+    const sessionId = crypto.randomUUID(), id = crypto.randomUUID(), editId = crypto.randomUUID();
+    service.action({ type: 'session.create', id: sessionId, name: '检查' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'suggest', contribution: 'expand',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    const check = { type: 'task.world-check', id, sessionId, request: { worldId: f.worldId, question: '管理职责有分歧吗？', expectedModelRevision: 0,
+      sources: [{ resourceId: f.approved, version: 1 }, { resourceId: second, version: 1 }] } };
+    service.action(check);
+    service.action(check);
+    const completed = await waitFor(service, id, 'completed');
+    assert.equal(completed.worldAgent?.executor, 'typescript-check-v1');
+    assert.equal(completed.worldAgent.findings?.[0]?.evidence?.[1]?.excerpt, other);
+    assert.equal(service.tasks().filter(task => task.id === id).length, 1);
+    const edit = { type: 'task.check-apply', id: editId, edit: { checkId: id, findingIndex: 0, evidenceIndex: 1, replacement: replace } };
+    service.action(edit);
+    service.action(edit);
+    const waiting = await waitFor(service, editId, 'waiting');
+    assert.equal(waiting.command?.operationId, editId);
+    assert.equal(service.read().tasks.find(item => item.id === editId)?.command, undefined);
+    service.action({ type: 'task.approve', id: editId, expectedVersion: waiting.version });
+    await waitFor(service, editId, 'interrupted');
+    assert.equal(repo.history().filter(item => item.operationId === editId).length, 1);
+    await service.stop();
+    service = new Collaboration(f.store.db, repo, undefined, model);
+    service.action({ type: 'task.resume', id: editId, expectedVersion: service.task(editId).version });
+    const written = await waitFor(service, editId, 'completed');
+    assert.equal(written.receipt?.operationId, editId);
+    assert.equal(repo.history().filter(item => item.operationId === editId).length, 1);
+    assert.equal(f.reader.read({ resourceId: second, version: 2 }, 0, 100)?.excerpt, replace);
+    assert.equal(service.task(id).status, 'completed');
+    assert.throws(() => service.action({ ...edit, id: crypto.randomUUID() }), /资料已修改/);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('Gemini-generated call IDs can repeat across turns while native signatures and tool responses stay paired', async () => {
+  const f = await fixture();
+  try {
+    let turn = 0;
+    const adapter = new GeminiAdapter({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiKey: 'fixture', model: 'gemini-fixture' }, async (_url, init) => {
+      const { contents } = JSON.parse(String(init?.body));
+      let part;
+      if (++turn === 1) part = { functionCall: { name: 'search_world', args: { query: '资助' } }, thoughtSignature: 'one' };
+      else if (turn === 2) {
+        assert.equal(contents.at(-2).parts[0].thoughtSignature, 'one');
+        assert.equal(contents.at(-1).parts[0].functionResponse.name, 'search_world');
+        part = { functionCall: { name: 'read_version', args: { resourceId: f.approved, version: 1, start: 0, length: 30 } }, thoughtSignature: 'two' };
+      } else {
+        assert.equal(contents.at(-2).parts[0].thoughtSignature, 'two');
+        assert.equal(contents.at(-1).parts[0].functionResponse.name, 'read_version');
+        assert.ok(contents.at(-1).parts[0].functionResponse.response.result.includes(claim));
+        part = { text: claim };
+      }
+      return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [part] }, finishReason: 'STOP' }] })}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+    });
+    const onlyApproved = (source: { resourceId: string }) => source.resourceId === f.approved;
+    const result = await askWorldAgent(adapter, f.reader, { search: onlyApproved, read: onlyApproved, beforeRequest: () => {} }, '协会的职责', new AbortController().signal);
+    assert.equal(turn, 3);
+    assert.equal(result.message, claim);
+  } finally { await f.close(); }
+});
+
+test('paused SDK tasks restore authorized evidence and refuse to continue under another model', async () => {
+  const f = await fixture();
+  let entered!: () => void;
+  const waitingForModel = new Promise<void>(resolve => { entered = resolve; });
+  let calls = 0;
+  const config = { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' };
+  const model = new CreationModel(undefined, config, async (_url, options) => {
+    const sent = String(options?.body);
+    calls++;
+    if (calls === 1) return toolCall('first', 'search_world', { query: '资助' });
+    if (calls === 2) {
+      assert.ok(sent.includes(claim));
+      entered();
+      return new Promise((_resolve, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    }
+    assert.ok(sent.includes('verifiedEvidence') && sent.includes(claim));
+    return frame({ content: claim }, 'stop');
+  });
+  let service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+    service.action({ type: 'session.create', id: sessionId, name: '继续原任务' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'respond', contribution: 'organize',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    service.action({ type: 'task.world-agent', id, sessionId, request: { worldId: f.worldId, prompt: '查协会职责', sources: [], objects: [], expectedModelRevision: 0 } });
+    await waitingForModel;
+    service.action({ type: 'task.pause', id, expectedVersion: service.task(id).version });
+    assert.equal(service.task(id).status, 'paused');
+    assert.ok(!JSON.stringify(service.task(id)).includes(claim));
+    await service.stop();
+    service = new Collaboration(f.store.db, f.repo, undefined, model);
+    model.update({ ...config, apiKey: undefined, noApiKey: true, model: 'other', expectedRevision: 0 });
+    service.action({ type: 'task.resume', id, expectedVersion: service.task(id).version });
+    assert.match((await waitFor(service, id, 'failed')).error!, /更换/);
+    assert.equal(calls, 2);
+    model.update({ ...config, apiKey: undefined, noApiKey: true, expectedRevision: 1 });
+    service.action({ type: 'task.resume', id, expectedVersion: service.task(id).version });
+    const completed = await waitFor(service, id, 'completed');
+    assert.equal(completed.worldAgent?.executor, 'agents-sdk-v1');
+    assert.equal(completed.worldAgent.reply?.evidence[0]?.excerpt, claim);
+    assert.equal(calls, 3);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('workbench SDK proposals check protection on the Wiki body owner outside the directory preview', async () => {
+  const f = await fixture();
+  let modelCalls = 0;
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async () => {
+    modelCalls++;
+    return frame({ content: '检查样本' }, 'stop');
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    for (let index = 0; index < 24; index++) f.repo.execute(newObject(f.repo.read(), f.worldId, `A${index}`, 'entry').command);
+    const privateEntry = newObject(f.repo.read(), f.worldId, 'Z 本地稿', 'entry');
+    f.repo.execute(privateEntry.command);
+    const state = f.repo.read();
+    const body = bodyRefs(state, state.objects.find(object => object.id === privateEntry.id)!)[0]!;
+    const file = state.resources.find(item => item.id === body.resource)!;
+    const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+    service.action({ type: 'session.create', id: sessionId, name: '工作台拟稿' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'respond', contribution: 'organize',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    service.action({ type: 'protection.set', target: { kind: 'object', id: privateEntry.id }, enabled: true, expectedVersion: 0 });
+    f.repo.execute(command(state, f.worldId, [resourceChange(file, encodeText(protectedText), 'text/markdown')]));
+    service.action({ type: 'task.compose', id, sessionId, request: { workbench: true, worldId: f.worldId, prompt: '根据附件拟条目',
+      mode: 'suggest', quotes: [{ worldId: f.worldId, resourceId: file.id, version: 2 }], expectedModelRevision: 0 } });
+    const task = await waitFor(service, id, 'waiting');
+    assert.ok(task.needed.some(item => item.target?.id === privateEntry.id && item.protection));
+    assert.ok(!JSON.stringify(service.read()).includes(protectedText));
+    assert.equal(modelCalls, 0);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('an access error during streaming aborts the model exchange before returning', async () => {
+  const f = await fixture();
+  try {
+    let stopped = false, continued = false;
+    const adapter = { async *stream(_request: unknown, signal?: AbortSignal) {
+      try {
+        yield { type: 'text' as const, text: 'first chunk' };
+        if (!signal?.aborted) await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true }));
+        continued = !signal?.aborted;
+      } finally { stopped = true; }
+    } };
+    await assert.rejects(askWorldAgent(adapter, f.reader, { search: () => false, read: () => false, beforeRequest: () => {} },
+      '测试停止', AbortSignal.timeout(1000), () => { throw new AppError('PERMISSION_REQUIRED', '保护已变化。', 403); }),
+    (error: unknown) => error instanceof AppError && error.code === 'PERMISSION_REQUIRED');
+    assert.equal(stopped, true);
+    assert.equal(continued, false);
+  } finally { await f.close(); }
+});

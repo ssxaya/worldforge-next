@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SettingsSelect } from "@/components/settings-select"
+import type { SearchMatch } from "../../../contracts/workspace-read"
 import {
   articleIds,
   articles,
@@ -29,12 +30,14 @@ export function WorkspaceSearch({
   world,
   navigate,
   formal = false,
+  quote,
 }: {
   open: boolean
   onClose: () => void
   world: World
   navigate: (path: string) => void
   formal?: boolean
+  quote?: (match: SearchMatch) => void
 }) {
   const [input, setInput] = useState("")
   const [field, setField] = useState("")
@@ -48,6 +51,7 @@ export function WorkspaceSearch({
         text: articles[id].text,
         href: pathFor(world.id, "wiki", id),
         icon: BookOpen,
+        match: undefined,
       }))
     : []
   const files = sample
@@ -57,6 +61,7 @@ export function WorkspaceSearch({
         text: sources[id].text,
         href: pathFor(world.id, "space", id),
         icon: FileText,
+        match: undefined,
       }))
     : []
   const definitions = useWorkspaceRead(open && formal ? world.id : "", () => api.entry(world.id, world.id))
@@ -68,6 +73,7 @@ export function WorkspaceSearch({
     title: match.title, subtitle: match.source,
     href: pathFor(world.id, match.kind === "entry" ? "wiki" : "space", match.id),
     icon: match.kind === "entry" ? BookOpen : FileText,
+    match,
   }))
   function close() {
     setInput("")
@@ -119,11 +125,13 @@ export function WorkspaceSearch({
         </form>
         <div className="grid gap-0.5">
           {(live.loading || live.error) ? <ReadStatus {...live} /> : results.length ? (
-            results.map(({ title, subtitle, href, icon: Icon }) => (
-              <Button
-                key={href}
+            results.map(({ title, subtitle, href, icon: Icon, match }) => (
+              <div key={href} className="min-w-0">
+              <div className="flex items-center gap-1"><Button
                 variant="ghost"
                 className="asset-row"
+                aria-label={title}
+                id={match ? `search-result-${match.id}` : undefined}
                 onClick={() => {
                   navigate(href)
                   close()
@@ -133,6 +141,9 @@ export function WorkspaceSearch({
                 <span className="grow">{title}</span>
                 <span className="asset-folder">{subtitle}</span>
               </Button>
+              {match && quote && <Button type="button" size="sm" variant="ghost" aria-label="加入引用" aria-describedby={`search-result-${match.id}`} onClick={() => { quote(match); close() }}>引用</Button>}</div>
+              {match?.excerpt && <p className="px-2 pb-1 text-xs text-muted-foreground">{match.excerpt}</p>}
+              </div>
             ))
           ) : (
             <p className="panel-empty">

@@ -27,7 +27,7 @@ function relationFields(detail: EntryDetail) {
     && (detail.object.fields[field.id]?.length ?? 0) > 0));
 }
 
-function relationIds(detail: EntryDetail) {
+export function relationIds(detail: EntryDetail) {
   return relationFields(detail).map(fields => fields.flatMap(field => (detail.object.fields[field.id] ?? []).flatMap(
     value => value && typeof value === 'object' && 'ref' in value ? [String(value.ref)] : [],
   )));
