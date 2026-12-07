@@ -11,6 +11,7 @@ import { WorkspaceRepository } from './workspace.ts';
 import { CreationModel } from './creation-model.ts';
 import { askCreationModel, creationContext, creationTargets } from './creation-work.ts';
 import { creationCommand } from './creation-structure.ts';
+import { prepareReading, type ReadingCheckpoint } from './creation-reading.ts';
 import type { ModelRequest } from '../../contracts/demo.ts';
 import { titleOf } from '../../client/wiki.ts';
 
@@ -26,6 +27,7 @@ export class Collaboration {
   constructor(private db: Database.Database, private workspace: WorkspaceRepository, private onPhase?: (id: string, phase: string) => Promise<void>, readonly model = new CreationModel()) {
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS agent_meta(id INTEGER PRIMARY KEY CHECK(id=1), eventId INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS agent_reading_notes(taskId TEXT NOT NULL, sourceIndex INTEGER NOT NULL, offset INTEGER NOT NULL, notes TEXT NOT NULL, PRIMARY KEY(taskId,sourceIndex));
         CREATE TABLE IF NOT EXISTS agent_policies(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_protections(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -160,7 +162,7 @@ export class Collaboration {
             fail('TASK_STATE', '只能采纳已完成且尚未应用的蓝图建议。');
           }
           const reply = { ...conversation.reply, blueprint: adoption.blueprint, structure: adoption.structure };
-          const command = creationCommand(this.workspace.read(false), conversation.worldId, id, reply);
+          const command = creationCommand(this.workspace.read(false), conversation.worldId, id, reply, proposal.reads);
           if (!command) fail('MODEL_OUTPUT', '请选择要保存的蓝图或条目。', 422);
           const now = new Date().toISOString();
           this.save('agent_tasks', id, {
@@ -267,24 +269,39 @@ export class Collaboration {
       job.conversation?.worldId === request.worldId && job.conversation.modelIdentity === request.modelIdentity &&
       job.conversation.quotes.every(quote => currentQuotes.has(canonical(quote))) && job.reads.every(target => readKeys.has(targetKey(target)))).slice(-4).flatMap(job => {
       const { prompt, reply } = job.conversation!;
-      return [{ role: 'user' as const, content: prompt }, { role: 'assistant' as const, content: reply!.message.slice(0, 2000) }];
+      const summary = JSON.stringify({ message: reply!.message.slice(0, 2000), questions: reply!.questions,
+        proposed: reply!.structure?.entries.map(entry => ({ key: entry.key, title: entry.title, concept: entry.concept, fields: entry.fields })),
+        relations: reply!.structure?.relations.map(({ title, source, target }) => ({ title, source, target })),
+        open: reply!.structure?.openQuestions }).slice(0, 12000);
+      return [{ role: 'user' as const, content: prompt }, { role: 'assistant' as const, content: summary }];
     });
     const controller = new AbortController();
     this.modelCalls.set(task.id, controller);
     this.putTask(task.id, { step: '已核对读取授权，正在向配置的模型请求回复' });
     try {
-      const reply = { ...await askCreationModel(adapter, task, request, () => {
-        // The model may spend time deciding to read, so check protections again before sending bytes.
+      const checkAccess = () => {
+        controller.signal.throwIfAborted();
         this.gate(task.id);
+      };
+      const reply = { ...await askCreationModel(adapter, task, request, async () => {
+        // The model may spend time deciding to read, so check protections again before sending bytes.
+        checkAccess();
         context = creationContext(this.workspace.queries, task, request);
-        return context.content;
-      }, previous, controller.signal), basedOnRevision: context.revision };
+        if (!request.phase) return context.content;
+        return prepareReading(context.content, adapter, controller.signal, request.prompt, {
+          load: index => this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(task.id, index) as ReadingCheckpoint | undefined,
+          save: (index, checkpoint, step) => {
+            this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(task.id, index, checkpoint.offset, checkpoint.notes);
+            this.putTask(task.id, { step });
+          },
+        }, checkAccess);
+      }, previous, controller.signal, () => context.content, checkAccess), basedOnRevision: context.revision };
       if (controller.signal.aborted) throw new AppError('MODEL_ABORTED', '模型请求已停止。', 502);
       let command: AgentTask['command'];
       try {
         this.workspace.queries.assertEditableWorld(request.worldId);
         if (request.mode === 'apply' && reply.blueprint && !context.canEdit) throw new AppError('MODEL_SOURCE_FORMAT', '当前蓝图必须保留原件，可以改用仅建议。', 422);
-        if (request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply);
+        if (request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply, task.reads);
       } catch (error) {
         if (error instanceof AppError && error.status < 500) {
           this.putTask(task.id, { conversation: { ...request, reply }, status: error.code === 'VERSION_CONFLICT' ? 'conflict' : 'failed',

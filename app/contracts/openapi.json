@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.10.0",
+    "version": "1.11.0",
     "description": "支持手工世界、Wiki、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -2131,6 +2131,13 @@
                           "conversation": {
                             "type": "object",
                             "properties": {
+                              "phase": {
+                                "type": "string",
+                                "enum": [
+                                  "foundation",
+                                  "refine"
+                                ]
+                              },
                               "worldId": {
                                 "type": "string",
                                 "format": "uuid",
@@ -2233,6 +2240,54 @@
                                               "type": "string",
                                               "maxLength": 4000
                                             },
+                                            "existingId": {
+                                              "type": "string",
+                                              "format": "uuid",
+                                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            },
+                                            "concept": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 80
+                                            },
+                                            "basis": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "idea",
+                                                    "blueprint",
+                                                    "source",
+                                                    "candidate"
+                                                  ]
+                                                },
+                                                "excerpt": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 320
+                                                },
+                                                "sourceIndex": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 11
+                                                },
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                },
+                                                "end": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                }
+                                              },
+                                              "required": [
+                                                "kind"
+                                              ],
+                                              "additionalProperties": false
+                                            },
                                             "fields": {
                                               "maxItems": 6,
                                               "type": "array",
@@ -2287,6 +2342,44 @@
                                               "minLength": 1,
                                               "maxLength": 40,
                                               "pattern": "^[\\w-]+$"
+                                            },
+                                            "basis": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "idea",
+                                                    "blueprint",
+                                                    "source",
+                                                    "candidate"
+                                                  ]
+                                                },
+                                                "excerpt": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 320
+                                                },
+                                                "sourceIndex": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 11
+                                                },
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                },
+                                                "end": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                }
+                                              },
+                                              "required": [
+                                                "kind"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -2310,6 +2403,35 @@
                                     "required": [
                                       "entries",
                                       "relations"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "assessment": {
+                                    "type": "object",
+                                    "properties": {
+                                      "established": {
+                                        "minItems": 1,
+                                        "maxItems": 12,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 300
+                                        }
+                                      },
+                                      "deferred": {
+                                        "maxItems": 12,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 300
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "established",
+                                      "deferred"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -2405,6 +2527,54 @@
                                           "type": "string",
                                           "maxLength": 4000
                                         },
+                                        "existingId": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "concept": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 80
+                                        },
+                                        "basis": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "idea",
+                                                "blueprint",
+                                                "source",
+                                                "candidate"
+                                              ]
+                                            },
+                                            "excerpt": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 320
+                                            },
+                                            "sourceIndex": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 11
+                                            },
+                                            "start": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            },
+                                            "end": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            }
+                                          },
+                                          "required": [
+                                            "kind"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "fields": {
                                           "maxItems": 6,
                                           "type": "array",
@@ -2459,6 +2629,44 @@
                                           "minLength": 1,
                                           "maxLength": 40,
                                           "pattern": "^[\\w-]+$"
+                                        },
+                                        "basis": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "idea",
+                                                "blueprint",
+                                                "source",
+                                                "candidate"
+                                              ]
+                                            },
+                                            "excerpt": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 320
+                                            },
+                                            "sourceIndex": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 11
+                                            },
+                                            "start": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            },
+                                            "end": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            }
+                                          },
+                                          "required": [
+                                            "kind"
+                                          ],
+                                          "additionalProperties": false
                                         }
                                       },
                                       "required": [
@@ -3470,6 +3678,13 @@
                       "request": {
                         "type": "object",
                         "properties": {
+                          "phase": {
+                            "type": "string",
+                            "enum": [
+                              "foundation",
+                              "refine"
+                            ]
+                          },
                           "worldId": {
                             "type": "string",
                             "format": "uuid",
@@ -3592,6 +3807,54 @@
                                   "type": "string",
                                   "maxLength": 4000
                                 },
+                                "existingId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                "concept": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 80
+                                },
+                                "basis": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "idea",
+                                        "blueprint",
+                                        "source",
+                                        "candidate"
+                                      ]
+                                    },
+                                    "excerpt": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 320
+                                    },
+                                    "sourceIndex": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 11
+                                    },
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "end": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 "fields": {
                                   "maxItems": 6,
                                   "type": "array",
@@ -3646,6 +3909,44 @@
                                   "minLength": 1,
                                   "maxLength": 40,
                                   "pattern": "^[\\w-]+$"
+                                },
+                                "basis": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "idea",
+                                        "blueprint",
+                                        "source",
+                                        "candidate"
+                                      ]
+                                    },
+                                    "excerpt": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 320
+                                    },
+                                    "sourceIndex": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 11
+                                    },
+                                    "start": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    },
+                                    "end": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 1000000
+                                    }
+                                  },
+                                  "required": [
+                                    "kind"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "required": [
@@ -5090,6 +5391,13 @@
                           "conversation": {
                             "type": "object",
                             "properties": {
+                              "phase": {
+                                "type": "string",
+                                "enum": [
+                                  "foundation",
+                                  "refine"
+                                ]
+                              },
                               "worldId": {
                                 "type": "string",
                                 "format": "uuid",
@@ -5192,6 +5500,54 @@
                                               "type": "string",
                                               "maxLength": 4000
                                             },
+                                            "existingId": {
+                                              "type": "string",
+                                              "format": "uuid",
+                                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            },
+                                            "concept": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 80
+                                            },
+                                            "basis": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "idea",
+                                                    "blueprint",
+                                                    "source",
+                                                    "candidate"
+                                                  ]
+                                                },
+                                                "excerpt": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 320
+                                                },
+                                                "sourceIndex": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 11
+                                                },
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                },
+                                                "end": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                }
+                                              },
+                                              "required": [
+                                                "kind"
+                                              ],
+                                              "additionalProperties": false
+                                            },
                                             "fields": {
                                               "maxItems": 6,
                                               "type": "array",
@@ -5246,6 +5602,44 @@
                                               "minLength": 1,
                                               "maxLength": 40,
                                               "pattern": "^[\\w-]+$"
+                                            },
+                                            "basis": {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "idea",
+                                                    "blueprint",
+                                                    "source",
+                                                    "candidate"
+                                                  ]
+                                                },
+                                                "excerpt": {
+                                                  "type": "string",
+                                                  "minLength": 1,
+                                                  "maxLength": 320
+                                                },
+                                                "sourceIndex": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 11
+                                                },
+                                                "start": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                },
+                                                "end": {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 1000000
+                                                }
+                                              },
+                                              "required": [
+                                                "kind"
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           },
                                           "required": [
@@ -5269,6 +5663,35 @@
                                     "required": [
                                       "entries",
                                       "relations"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "assessment": {
+                                    "type": "object",
+                                    "properties": {
+                                      "established": {
+                                        "minItems": 1,
+                                        "maxItems": 12,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 300
+                                        }
+                                      },
+                                      "deferred": {
+                                        "maxItems": 12,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 300
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "established",
+                                      "deferred"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -5364,6 +5787,54 @@
                                           "type": "string",
                                           "maxLength": 4000
                                         },
+                                        "existingId": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "concept": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 80
+                                        },
+                                        "basis": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "idea",
+                                                "blueprint",
+                                                "source",
+                                                "candidate"
+                                              ]
+                                            },
+                                            "excerpt": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 320
+                                            },
+                                            "sourceIndex": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 11
+                                            },
+                                            "start": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            },
+                                            "end": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            }
+                                          },
+                                          "required": [
+                                            "kind"
+                                          ],
+                                          "additionalProperties": false
+                                        },
                                         "fields": {
                                           "maxItems": 6,
                                           "type": "array",
@@ -5418,6 +5889,44 @@
                                           "minLength": 1,
                                           "maxLength": 40,
                                           "pattern": "^[\\w-]+$"
+                                        },
+                                        "basis": {
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "idea",
+                                                "blueprint",
+                                                "source",
+                                                "candidate"
+                                              ]
+                                            },
+                                            "excerpt": {
+                                              "type": "string",
+                                              "minLength": 1,
+                                              "maxLength": 320
+                                            },
+                                            "sourceIndex": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 11
+                                            },
+                                            "start": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            },
+                                            "end": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 1000000
+                                            }
+                                          },
+                                          "required": [
+                                            "kind"
+                                          ],
+                                          "additionalProperties": false
                                         }
                                       },
                                       "required": [

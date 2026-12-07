@@ -13,6 +13,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     for await (const chunk of req) chunks.push(chunk);
     const input = JSON.parse(Buffer.concat(chunks).toString()) as ModelRequest;
     recorded.push(input);
+    const correction = input.messages.findLast(message => message.role === 'user')?.content.includes('补充开放时段');
     if (!connectionDropped && input.tools && input.messages.some(message => message.role === 'tool')) {
       connectionDropped = true;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -21,16 +22,21 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
       return;
     }
     const frame = !input.tools ? { content: 'OK' } : input.messages.some(message => message.role === 'tool')
-      ? { tool_calls: [{ index: 0, id: 'write-1', function: { name: 'suggest_blueprint', arguments: JSON.stringify({
+      ? { tool_calls: [{ index: 0, id: 'write-1', function: { name: 'suggest_blueprint', arguments: JSON.stringify(correction ? {
+        message: '已把开放时段补进现有雏形', blueprint: '手工改过的星塔在春分夜开放。',
+        assessment: { established: ['开放时段已明确'], deferred: ['建造年代'] },
+        structure: { entries: [], relations: [], openQuestions: ['塔名可以以后再定。'] },
+      } : {
         message: '蓝图建议已生成', blueprint: '灯塔照亮整个星湾',
+        assessment: { established: ['已有灯塔、守塔人与值守关系'], deferred: ['建造年代'] },
         questions: input.messages.at(-2)?.content?.includes('海雾守夜') ? [] : [
           { title: '灯塔何时开放？', description: '根据旧稿确定开放时间。', options: ['只在新月', '每晚'] },
-          { title: '谁负责守夜？', options: ['塔主', '巡逻队'] },
+          { title: '谁负责守夜？', description: '值守关系还缺负责人。', options: ['塔主', '巡逻队'] },
         ],
         structure: {
-          entries: [{ key: 'tower', title: '潮塔', fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
-            { key: 'keeper', title: '守塔人' }, { key: 'extra', title: '弃用条目' }],
-          relations: [{ title: '驻守', source: 'keeper', target: 'tower' }, { title: '弃用关系', source: 'tower', target: 'keeper' }],
+          entries: [{ key: 'tower', title: '潮塔', concept: '地点', basis: { kind: 'candidate' }, fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
+            { key: 'keeper', title: '守塔人', concept: '人物', basis: { kind: 'candidate' } }, { key: 'extra', title: '弃用条目', concept: '人物', basis: { kind: 'candidate' } }],
+          relations: [{ title: '驻守', source: 'keeper', target: 'tower', basis: { kind: 'candidate' } }, { title: '弃用关系', source: 'tower', target: 'keeper', basis: { kind: 'candidate' } }],
           openQuestions: ['塔名还能再议。'],
         },
       }) } }] }
@@ -242,6 +248,18 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
       const task = view.tasks.findLast(item => item.conversation?.worldId === reopenedDraftId);
       return task && [task.id !== current.id, task.sessionId, task.status, task.fullWorldGrant];
     }).toEqual([true, current.sessionId, 'completed', true]);
+    const worldNotes = tab().getByRole('textbox', { name: '世界设定' });
+    await expect(worldNotes).toHaveValue('灯塔照亮整个星湾');
+    await worldNotes.fill('手工改过的星塔。');
+    await tab().getByRole('button', { name: '保存草案', exact: true }).click();
+    await expect(tab().getByText('世界草案已保存', { exact: true })).toBeVisible();
+    await dock.getByRole('textbox', { name: '向 AI 提问' }).fill('补充开放时段，春分夜才开放。');
+    await dock.getByRole('button', { name: '发送给 AI' }).click();
+    await expect(dock.getByText('已把开放时段补进现有雏形', { exact: true })).toBeVisible();
+    await expect(worldNotes).toHaveValue('手工改过的星塔在春分夜开放。');
+    await expect(questions).toHaveCount(0);
+    expect(recorded.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('手工改过的星塔。');
+    expect(recorded.at(-1)?.messages[0]?.content).toContain('Phase: refine');
   } finally {
     provider.closeAllConnections();
     await new Promise<void>(resolve => provider.close(() => resolve()));

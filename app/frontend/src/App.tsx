@@ -541,6 +541,7 @@ export default function App() {
                           setAssistantMode(value => value === "closed" ? "docked" : value)
                           void chat.send(id, name, session, modelRevision, collaboration.act, mode === "full" ? "apply" : mode, {
                             message: "请依据当前草案的灵感、设定和本轮材料开始构思。简要说明发现，整理可编辑的候选结构，并提出仍需我决定的问题。",
+                            phase: "foundation",
                             quotes,
                             authorizeWorld: mode === "full" ? true : undefined,
                           })

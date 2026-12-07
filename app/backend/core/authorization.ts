@@ -7,12 +7,19 @@ export const policyInput = z.object({ configured: z.literal(true), initiative: z
 const control = (type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel') => z.object({ type: z.literal(type), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict().describe(type === 'task.resume' ? '继续暂停、中断或可重试失败的原任务，保留原计划/操作编号/授权；冲突和无效方案不能重试。' : type === 'task.cancel' ? '取消未完成任务，包括失败和冲突；不回滚已提交成果。' : '用户控制指定任务，版本必须匹配。');
 const offset = z.number().int().nonnegative().max(1_000_000);
 const candidateKey = z.string().min(1).max(40).regex(/^[\w-]+$/);
+const basis = z.object({
+  kind: z.enum(['idea', 'blueprint', 'source', 'candidate']),
+  excerpt: z.string().trim().min(1).max(320).optional(),
+  sourceIndex: z.number().int().min(0).max(11).optional(),
+  start: offset.optional(), end: offset.optional(),
+}).strict();
 export const creationStructureSchema = z.object({
   entries: z.array(z.object({
     key: candidateKey, title: z.string().trim().min(1).max(120), body: z.string().max(4000).optional(),
+    existingId: z.string().uuid().optional(), concept: z.string().trim().min(1).max(80).optional(), basis: basis.optional(),
     fields: z.array(z.object({ name: z.string().trim().min(1).max(80), value: z.string().trim().min(1).max(1000) }).strict()).max(6).optional(),
   }).strict()).max(12),
-  relations: z.array(z.object({ title: z.string().trim().min(1).max(120), source: candidateKey, target: candidateKey }).strict()).max(16),
+  relations: z.array(z.object({ title: z.string().trim().min(1).max(120), source: candidateKey, target: candidateKey, basis: basis.optional() }).strict()).max(16),
   openQuestions: z.array(z.string().trim().min(1).max(300)).max(12).optional(),
 }).strict();
 export const creationAdoptionSchema = z.object({
@@ -24,6 +31,7 @@ export const sourceQuoteSchema = z.object({
 }).strict().refine(item => item.start === undefined && item.end === undefined ||
   item.start !== undefined && item.end !== undefined && item.end > item.start, '引用需要有效的起止位置。');
 export const creationRequestSchema = z.object({
+  phase: z.enum(['foundation', 'refine']).optional(),
   worldId: z.string().uuid(), prompt: z.string().trim().min(1).max(4000),
   quotes: z.array(sourceQuoteSchema).max(12), mode: z.enum(['suggest', 'apply']),
   expectedModelRevision: z.number().int().nonnegative(),

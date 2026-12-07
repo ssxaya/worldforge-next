@@ -75,7 +75,9 @@ export function LiveAssistantDock({
   const running = active?.status === "queued" || active?.status === "running"
   const replyTask = tasks.findLast(task => !task.adoption && task.conversation?.reply)
   const reply = replyTask?.conversation?.reply
-  const questions = reply?.questions ?? reply?.structure?.openQuestions?.map(title => ({ title, options: [] })) ?? []
+  const previousTurn = tasks.findLast(task => !task.adoption && task.conversation)?.conversation;
+  const questions = reply?.questions ?? (!replyTask?.conversation?.phase
+    ? reply?.structure?.openQuestions?.map(title => ({ title, options: [] })) ?? [] : [])
   const pendingChoices = latest && ["waiting", "blocked"].includes(latest.status)
   const canResume = latest && (["interrupted", "paused"].includes(latest.status) || latest.status === "failed" && latest.retryable !== false)
   const quotes = draft.quotes;
@@ -97,6 +99,14 @@ export function LiveAssistantDock({
     if (!confirmation) return;
     setFirstSend(undefined);
     send(confirmation.session, confirmation.revision, mode);
+  }
+  function submitMessage() {
+    const modelRevision = model.data?.revision ?? 0;
+    if (draft.pending) { send(sessionId, modelRevision); return; }
+    if (!knownSessions.has(sessionId)) { setFirstSend({ world: worldId, session: sessionId, revision: modelRevision }); return; }
+    send(sessionId, modelRevision, previousTurn?.mode, previousTurn?.phase ? {
+      message: draft.message, quotes, phase: 'refine', fromComposer: true,
+    } : undefined);
   }
   const composer = useRef<HTMLTextAreaElement>(null);
   return <AssistantFrame floating={floating} toggleFloating={toggleFloating} close={close}>
@@ -128,6 +138,7 @@ export function LiveAssistantDock({
                 ...item, path: files.find(file => file.id === item.resourceId)?.path ?? "引用资料", text: "",
               }));
               send(sessionId, model.data.revision, replyTask.conversation!.mode, { message, quotes: [...draft.quotes, ...previousQuotes],
+                phase: replyTask.conversation!.phase ? 'refine' : undefined,
                 question: { id: replyTask.id, answers: saved } });
             }} />}
         <div className="composer">
@@ -190,9 +201,7 @@ export function LiveAssistantDock({
               className="send-message"
               disabled={draft.busy || !worldId || !draft.pending && (!draft.message.trim() || !model.data?.configured) || !view || Boolean(active)}
               aria-label={draft.pending ? '重试原发送' : '发送给 AI'}
-              onClick={() => draft.pending || knownSessions.has(sessionId) ? send(sessionId, model.data?.revision ?? 0,
-                tasks.findLast(task => !task.adoption && task.conversation)?.conversation?.mode) :
-                setFirstSend({ world: worldId, session: sessionId, revision: model.data?.revision ?? 0 })}
+              onClick={submitMessage}
             >
               <ArrowUp />
             </Button>}

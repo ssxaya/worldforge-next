@@ -7,6 +7,7 @@ export interface SourceQuote {
 }
 
 export interface CreationRequest {
+  phase?: 'foundation' | 'refine';
   worldId: string;
   prompt: string;
   quotes: SourceQuote[];
@@ -19,6 +20,7 @@ export interface CreationReply {
   blueprint?: string;
   structure?: CreationStructure;
   questions?: CreationQuestion[];
+  assessment?: { established: string[]; deferred: string[] };
   basedOnRevision?: number;
 }
 
@@ -29,10 +31,12 @@ export interface CreationQuestion {
 }
 
 export interface CreationStructure {
-  entries: { key: string; title: string; body?: string; fields?: { name: string; value: string }[] }[];
-  relations: { title: string; source: string; target: string }[];
+  entries: { key: string; title: string; existingId?: string; concept?: string; basis?: CreationBasis; body?: string; fields?: { name: string; value: string }[] }[];
+  relations: { title: string; source: string; target: string; basis?: CreationBasis }[];
   openQuestions?: string[];
 }
+
+export type CreationBasis = { kind: 'idea' | 'blueprint' | 'source' | 'candidate'; excerpt?: string; sourceIndex?: number; start?: number; end?: number };
 
 export interface CreationConversation extends CreationRequest {
   modelIdentity: string;

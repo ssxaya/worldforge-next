@@ -9,6 +9,10 @@ export const modelReplySchema = z.object({
   message: z.string().trim().min(1).max(16_000),
   blueprint: z.string().trim().min(1).max(64_000).optional(),
   structure: creationStructureSchema.optional(),
+  assessment: z.object({
+    established: z.array(z.string().trim().min(1).max(300)).min(1).max(12),
+    deferred: z.array(z.string().trim().min(1).max(300)).max(12),
+  }).strict().optional(),
   questions: z.array(z.object({
     title: z.string().trim().min(1).max(300),
     description: z.string().trim().min(1).max(450).optional(),

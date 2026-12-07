@@ -8,7 +8,8 @@ import type { QuestionAnswers } from '../components/question-card.tsx';
 export type Quote = SourceQuote & { path: string; text: string };
 const quoteKey = (quote: SourceQuote) => [quote.worldId, quote.resourceId, quote.version, quote.start, quote.end].join(':');
 const initial = { message: '', quotes: [] as Quote[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
-export type ComposeTurn = { message: string; quotes: Quote[]; authorizeWorld?: true; question?: { id: string; answers: QuestionAnswers } };
+export type ComposeTurn = { message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
+  fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' }>; turn?: ComposeTurn };
 export type CreationDraft = typeof initial & { pending?: Pending };
 
@@ -38,7 +39,7 @@ export function useCreationChat() {
     const pending: Pending = current.pending ?? {
       session, turn,
       task: { type: 'task.compose', id: crypto.randomUUID(), sessionId: session?.id ?? sessionId, authorizeWorld: turn?.authorizeWorld,
-        request: { worldId, prompt: message.trim(), mode: mode ?? current.mode, expectedModelRevision: modelRevision,
+        request: { worldId, prompt: message.trim(), phase: turn?.phase, mode: mode ?? current.mode, expectedModelRevision: modelRevision,
           quotes: quotes.map(({ path: _path, text: _text, ...item }) => item) } },
     };
     edit(worldId, { pending, mode: pending.task.request.mode, busy: true, error: '' });
@@ -46,7 +47,7 @@ export function useCreationChat() {
       if (pending.session) await act(pending.session);
       await act(pending.task);
       const question = pending.turn?.question;
-      edit(worldId, { sessionId: pending.task.sessionId, ...(pending.turn ? {} : { message: '', quotes: [] }),
+      edit(worldId, { sessionId: pending.task.sessionId, ...(!pending.turn || pending.turn.fromComposer ? { message: '', quotes: [] } : {}),
         ...(question ? { answers: { ...current.answers, [question.id]: { ...question.answers, submitted: true } } } : {}),
         pending: undefined, busy: false });
     } catch (error) {

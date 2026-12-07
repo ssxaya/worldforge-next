@@ -10,6 +10,10 @@ export default defineConfig({
   testDir: './tests/browser/formal',
   outputDir: './test-results/business', workers: 1, timeout: 45_000,
   use: { channel: 'msedge', headless: true, baseURL: url, viewport: { width: 1440, height: 1000 }, actionTimeout: 8_000, trace: 'retain-on-failure' },
+  projects: [
+    { name: 'fresh-database', testMatch: 'reconnected-read.spec.ts' },
+    { name: 'business', testIgnore: 'reconnected-read.spec.ts', dependencies: ['fresh-database'] },
+  ],
   webServer: [
     { command: 'node tests/browser/fixtures/start-formal-api.mjs', url: api + '/api/health', reuseExistingServer: false,
       env: { WORLDFORGE_API_PORT: '4322', WORLDFORGE_FRONTEND_ORIGINS: url, WORLDFORGE_DATA_DIR: data } },

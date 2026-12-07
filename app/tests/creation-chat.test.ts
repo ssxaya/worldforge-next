@@ -6,7 +6,7 @@ import { Collaboration } from '../backend/server/collaboration.ts';
 import { CreationModel, type ModelCredentials } from '../backend/server/creation-model.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
 import { AppError } from '../backend/core/errors.ts';
-import { bodyRefs, command, editWorld, encodeText, newWorld, resourceText, titleOf, valuesFor } from '../client/wiki.ts';
+import { bodyRefs, command, editWorld, encodeText, newObject, newWorld, resourceText, titleOf, valuesFor } from '../client/wiki.ts';
 import { operations, type AgentAction, type AgentTask, type Policy } from '../contracts/collaboration.ts';
 import type { CreationStructure } from '../contracts/creation-chat.ts';
 import type { ModelEvent, ModelRequest } from '../contracts/demo.ts';
@@ -89,6 +89,93 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
     const context = JSON.parse(f.model.requests.at(-1)!.messages.find(message => message.role === 'tool')!.content);
     assert.equal(context.blueprint, '手动选择的新月蓝图');
     assert.deepEqual(context.structure.find((item: { title: string }) => item.title === '驻守'), { title: '驻守', kind: 'relation', fields: [], from: ['守塔人'], to: ['潮塔'] });
+  } finally { await f.close(); }
+});
+
+test('foundation corrects missing output, cites the manuscript and connects an existing gate without duplicating it', async () => {
+  const f = fixture();
+  try {
+    const gate = newObject(f.repo.read(), f.worldId, '北门', 'entry');
+    f.repo.execute(gate.command);
+    const sourceId = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: sourceId, worldId: f.worldId, path: '守则.md', mime: 'text/markdown', content: encodeText('值夜团守北门。') }]));
+    const task = f.prepare('suggest', [{ worldId: f.worldId, resourceId: sourceId, version: 1 }]);
+    const basis = { kind: 'source', sourceIndex: 0, excerpt: '值夜团守北门。' } as const;
+    let round = 0;
+    f.model.adapter = () => ({ async *stream(request) {
+      if (++round === 1) yield { type: 'text', text: '你想建什么世界？' };
+      else if (round === 2) yield { type: 'tool', index: 0, id: 'read', name: 'read_world', arguments: '{}' };
+      else {
+        assert(request.messages.at(-1)!.content.includes(gate.id));
+        yield { type: 'tool', index: 0, id: 'reply', name: 'suggest_blueprint', arguments: JSON.stringify({
+          blueprint: '北门由值夜团看守。', message: '已形成值守雏形。', assessment: { established: ['北门的值守方已明确'], deferred: ['制服颜色'] },
+          structure: { entries: [{ key: 'gate', title: '北门', existingId: gate.id, concept: '地点', basis },
+            { key: 'watch', title: '值夜团', concept: '组织', basis }], relations: [{ title: '守卫', source: 'watch', target: 'gate', basis }] },
+          questions: [{ title: '谁有权开门？', description: '值守已经明确，开门权限仍待决定。', options: ['值夜团', '另有其人'] }],
+        }) };
+      }
+      yield { type: 'done', reason: 'stop' };
+    } });
+    f.service.action({ ...task, request: { ...task.request, phase: 'foundation' } });
+    const proposal = await f.wait(task.id, t => t.status === 'completed');
+    assert.equal(round, 3);
+    assert.equal(f.repo.read().objects.length, 2);
+    const { blueprint, structure } = proposal.conversation!.reply!;
+    assert.deepEqual(structure?.entries[0]?.basis, { ...basis, start: 0, end: basis.excerpt.length });
+    const adopt = { type: 'task.adopt' as const, id: crypto.randomUUID(), proposalId: task.id, blueprint, structure };
+    f.service.action(adopt);
+    await f.wait(adopt.id, t => t.status === 'completed');
+    f.service.action(adopt);
+    const state = f.repo.read();
+    assert.equal(state.objects.filter(o => titleOf(state, o) === '北门').length, 1);
+    assert.deepEqual(valuesFor(state, state.objects.find(o => titleOf(state, o) === '守卫')!, 'target'), [{ ref: gate.id }]);
+  } finally { await f.close(); }
+});
+
+test('long manuscript resumes from its saved chunk and a fabricated citation cannot reach the world', async () => {
+  const f = fixture();
+  try {
+    const id = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id, worldId: f.worldId, path: '长稿.md', mime: 'text/markdown', content: encodeText('塔'.repeat(81000) + '末页印章') }]));
+    const task = f.prepare('apply', [{ worldId: f.worldId, resourceId: id, version: 1 }]);
+    const offsets: number[] = [];
+    let interrupted = false, submissions = 0;
+    f.model.adapter = () => ({ async *stream(request) {
+      if (!request.tools) {
+        const part = JSON.parse(request.messages.at(-1)!.content);
+        offsets.push(part.offset);
+        if (part.offset === 24000 && !interrupted) { interrupted = true; throw new AppError('MODEL_NETWORK', '模拟中断', 502); }
+        yield { type: 'text', text: part.excerpt.includes('末页印章') ? '末页印章' : '塔' };
+      } else if (!request.messages.some(m => m.role === 'tool')) {
+        yield { type: 'tool', index: 0, id: 'r', name: 'read_world', arguments: '{}' };
+      } else {
+        assert(request.messages.some(m => m.role === 'tool' && m.content.includes('末页印章')));
+        submissions++;
+        yield { type: 'tool', index: 0, id: 'p', name: 'suggest_blueprint', arguments: JSON.stringify({
+          message: '准备完成', blueprint: '塔', assessment: { established: ['塔'], deferred: [] },
+          structure: { entries: [{ key: 'tower', title: '塔', concept: '地点', basis: { kind: 'source', sourceIndex: 0,
+            excerpt: submissions <= 2 ? '并不存在的原句' : '末页印章' } }], relations: [] },
+        }) };
+      }
+      yield { type: 'done', reason: 'stop' };
+    } });
+    f.service.action({ ...task, request: { ...task.request, phase: 'foundation' } });
+    await f.wait(task.id, t => t.status === 'failed' && t.retryable === true);
+    await f.restart();
+    f.control('task.resume', f.service.task(task.id));
+    const failed = await f.wait(task.id, t => t.status === 'failed' && t.retryable === false);
+    assert.match(failed.error!, /原句/);
+    assert.deepEqual(offsets, [0, 24000, 24000, 48000, 72000]);
+    assert.equal(submissions, 2);
+    assert.equal(f.repo.read().objects.length, 1);
+    const valid = f.prepare('apply', task.request.quotes);
+    f.service.action({ ...valid, request: { ...valid.request, phase: 'foundation' } });
+    const completed = await f.wait(valid.id, t => t.status === 'completed');
+    assert.equal(completed.receipt?.operationId, valid.id);
+    assert.deepEqual(completed.conversation?.reply?.structure?.entries[0]?.basis, {
+      kind: 'source', sourceIndex: 0, excerpt: '末页印章', start: 81000, end: 81004,
+    });
+    assert.equal(f.repo.read().objects.length, 2);
   } finally { await f.close(); }
 });
 
