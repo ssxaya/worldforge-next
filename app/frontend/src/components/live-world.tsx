@@ -37,7 +37,7 @@ type WorldFormProps = {
 };
 type Blueprint = { detail?: EntryDetail; name: string; notes: string; notesUnavailable?: boolean };
 type SaveIntent = 'save' | 'structure' | 'confirm' | 'chat';
-const emptyStructure: DraftStructureChanges = { items: [], updates: {}, fields: [] };
+const emptyStructure: DraftStructureChanges = { items: [], updates: {}, removedRelations: {}, fields: [] };
 class DraftStructureConflict extends Error {}
 
 async function readBlueprint(worldId: string) {
@@ -99,12 +99,13 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   }, [initial, busy, pending, hasInput, remoteRevision, savedRevision]);
 
   async function verifyDraftStructure(worldId: string, structure: DraftStructureChanges) {
-    for (const [id, update] of Object.entries(structure.updates)) {
+    for (const [id, update] of Object.entries({ ...structure.updates, ...structure.removedRelations })) {
       const latest = await api.entry(worldId, id).catch(error => {
         if (error instanceof ApiClientError && error.status === 404) return undefined;
         throw error;
       });
-      if (Number(latest?.object.fields['sys.version']?.[0]) !== update.observedVersion) {
+      if (Number(latest?.object.fields['sys.version']?.[0]) !== update.observedVersion ||
+        (id in structure.removedRelations && latest?.object.fields['sys.kind']?.[0] !== 'relation')) {
         setStructureConflict(true);
         throw new DraftStructureConflict(`「${update.title}」已变化，请重新打开该条目或关系核对后应用到草案。`);
       }

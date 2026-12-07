@@ -132,6 +132,7 @@ export type DraftFieldChange = DefinitionInput & { observedVersion?: number };
 export interface DraftStructureChanges {
   items: DraftStructureItem[];
   updates: Record<string, DraftStructureUpdate>;
+  removedRelations: Record<string, { title: string; observedVersion: number }>;
   fields: DraftFieldChange[];
 }
 
@@ -146,6 +147,7 @@ export function appendDraftStructure(state: WorkspaceState, draft: WorkspaceComm
     draft.changes.push(...added.command.changes);
   }
   for (const update of Object.values(structure.updates)) draft.changes.push(...update.changes);
+  for (const id of Object.keys(structure.removedRelations)) draft.changes.push({ type: 'object.delete', id });
 }
 
 export function renameObject(state: WorkspaceState, object: ContentObject, name: string) {

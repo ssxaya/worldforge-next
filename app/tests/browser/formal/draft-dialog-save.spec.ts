@@ -63,6 +63,36 @@ test('the draft structure dialog saves edits and hides workflow fields from quic
   await expect(page.getByRole('tabpanel', { name: '世界设定' }).getByText('旧设定', { exact: true })).toBeVisible();
 });
 
+test('a relationship can be deleted from the draft without deleting either endpoint', async ({ page, request }) => {
+  const { worldId, command: create } = newWorld(await state(request), '删除关系草案', '');
+  await commit(request, create);
+  const tower = await seedEntry(request, worldId, '北塔');
+  const keeper = await seedEntry(request, worldId, '守塔人');
+  const relation = newObject(await state(request), worldId, '值守', 'relation', [keeper], [tower]);
+  await commit(request, relation.command);
+  await page.goto(pageFor(worldId, 'create', 'draft'));
+  const edge = page.getByRole('button', { name: /编辑关系 值守/ });
+  const dialog = page.getByRole('dialog', { name: '编辑条目与关系' });
+  const deleteButton = dialog.getByRole('button', { name: '删除关系', exact: true });
+  await edge.press('Enter');
+  await deleteButton.click();
+  await expect(dialog.getByRole('button', { name: '返回编辑' })).toBeFocused();
+  await dialog.getByRole('button', { name: '返回编辑' }).click();
+  await expect(deleteButton).toBeFocused();
+  expect((await state(request)).objects.some(item => item.id === relation.id)).toBe(true);
+  await deleteButton.click();
+  await dialog.getByRole('button', { name: '确认删除关系' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(edge).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '编辑条目与关系', exact: true })).toBeFocused();
+  await page.reload();
+  await expect(page.getByRole('button', { name: '编辑 北塔' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '编辑 守塔人' })).toBeVisible();
+  await expect(edge).toHaveCount(0);
+  const stored = await state(request);
+  expect(stored.objects.filter(item => [tower, keeper, relation.id].includes(item.id)).map(item => item.id).sort()).toEqual([tower, keeper].sort());
+});
+
 test('direct edit retries the same draft save after the response is lost', async ({ page, request }) => {
   const { worldId, command: create } = newWorld(await state(request), '重试草案', '');
   await commit(request, create);

@@ -67,7 +67,9 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   const [view, setView] = useState<'graph' | 'list'>('graph');
   const graphPositions = useDraftGraphPositions(worldId);
   const trigger = useRef<HTMLElement | SVGElement>(null);
+  const editStructure = useRef<HTMLButtonElement>(null);
   const attemptedSave = useRef(false);
+  const deletedRelation = useRef(false);
   const relationReads = useRef(new Map<string, { revision: number; request: Promise<EntryDetail> }>());
   const readRelation = (id: string) => {
     const cached = relationReads.current.get(id);
@@ -91,6 +93,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   function open(kind: 'entries' | 'fields', element: HTMLElement | SVGElement, id = '') {
     trigger.current = element;
     attemptedSave.current = false;
+    deletedRelation.current = false;
     setSelection(id);
     setShowTable(!id);
     setDialog(kind);
@@ -156,7 +159,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
         <Button size="sm" variant="ghost" disabled={locked} onClick={event => open('fields', event.currentTarget)}>管理字段</Button>
         <Button size="sm" variant="outline" disabled={locked || !rows.some(row => row.kind === 'entry' && !row.relationDefinition)}
           onClick={event => open('entries', event.currentTarget, newRelation)}>添加关系</Button>
-        <Button size="sm" variant="outline" disabled={locked} onClick={event => open('entries', event.currentTarget)}>编辑条目与关系</Button>
+        <Button ref={editStructure} size="sm" variant="outline" disabled={locked} onClick={event => open('entries', event.currentTarget)}>编辑条目与关系</Button>
       </div>}
     </div>
     <Dialog open={active && opened} onOpenChange={value => { if (!value && !saving) close(); }}>
@@ -165,7 +168,9 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
         event.preventDefault();
         if (!active) return;
         if (attemptedSave.current && restoreSaveFocus()) return;
+        if (deletedRelation.current) { editStructure.current?.focus(); return; }
         if (trigger.current?.getClientRects().length && !trigger.current.matches(':disabled')) trigger.current.focus();
+        else editStructure.current?.focus();
       }}>
         <DialogHeader>
           <DialogTitle>{dialog === 'fields' ? '管理字段' : '编辑条目与关系'}</DialogTitle>
@@ -178,7 +183,17 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
             row={rows.find(item => item.id === selection)} staged={structure.items.find(item => item.id === selection)}
             newKind={selection === newEntry ? 'entry' : 'relation'}
             update={structure.updates[selection]} options={rows.filter(item => item.kind === 'entry' && !item.relationDefinition)}
-            cancel={finishItem} apply={(item, update, stage) => {
+            cancel={finishItem} remove={async detail => {
+              const id = detail.object.id;
+              const updates = { ...structure.updates };
+              delete updates[id];
+              attemptedSave.current = true;
+              deletedRelation.current = true;
+              await save({ ...structure, updates, removedRelations: {
+                ...structure.removedRelations, [id]: { title: titleOf(workspaceState(detail), detail.object), observedVersion: Number(detail.object.fields['sys.version']?.[0]) },
+              } });
+              close();
+            }} apply={(item, update, stage) => {
               let next: DraftStructureChanges;
               if (update) {
                 const updates = { ...structure.updates };
@@ -201,6 +216,7 @@ type ItemEditorProps = {
   worldId: string; root?: EntryDetail; fields: DraftFieldChange[]; directory: DirectoryEntry[];
   row?: Row; newKind: 'entry' | 'relation'; staged?: DraftStructureItem; update?: DraftStructureChanges['updates'][string];
   options: Row[]; saving: boolean; batch: boolean; cancel(): void;
+  remove(detail: EntryDetail): Promise<void>;
   apply(item: DraftStructureItem, changes: DraftStructureChanges['updates'][string] | undefined, stage: boolean): void;
 };
 
@@ -211,7 +227,7 @@ function DraftItemEditor(props: ItemEditorProps) {
   return <DraftItemFields {...props} detail={remote.data} />;
 }
 
-function DraftItemFields({ worldId, root, fields, directory, row, newKind, staged, detail, update, options, saving, batch, cancel, apply }: ItemEditorProps & { detail?: EntryDetail }) {
+function DraftItemFields({ worldId, root, fields, directory, row, newKind, staged, detail, update, options, saving, batch, cancel, remove, apply }: ItemEditorProps & { detail?: EntryDetail }) {
   const kind = row ? row.kind === 'entry' ? 'entry' : 'relation' : newKind;
   const [id] = useState(() => row?.id ?? crypto.randomUUID());
   const [entry] = useState(() => kind === 'entry'
@@ -219,6 +235,10 @@ function DraftItemFields({ worldId, root, fields, directory, row, newKind, stage
     : undefined);
   const [values, setValues] = useState(entry?.initial ?? {});
   const [fieldError, setFieldError] = useState('');
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const cancelRemoval = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (confirmRemoval) cancelRemoval.current?.focus(); }, [confirmRemoval]);
   const ends = detail && kind === 'relation' ? relationIds(detail) : undefined;
   const [sourceFields, targetFields] = detail && ends ? relationFields(detail) : [[], []];
   const simpleEnds = ends?.every(side => side.length === 1) && sourceFields.length === 1 && targetFields.length === 1
@@ -232,6 +252,16 @@ function DraftItemFields({ worldId, root, fields, directory, row, newKind, stage
   const endpointOptions = (selected: string) => selected && !options.some(item => item.id === selected)
     ? [...emptyOptions, { value: selected, label: detail?.linked.find(item => item.id === selected)?.title ?? '当前条目' }] : emptyOptions;
   const missing = !title.trim() || canConnect && (!source || !target);
+  if (confirmRemoval && detail) return <div className="draft-quick-form">
+    <p role="status">删除「{row?.title}」？两端条目会保留。</p>
+    <DialogFooter>
+      <Button ref={cancelRemoval} type="button" variant="ghost" disabled={saving} onClick={() => {
+        setConfirmRemoval(false);
+        requestAnimationFrame(() => deleteButton.current?.focus());
+      }}>返回编辑</Button>
+      <Button type="button" variant="destructive" disabled={saving} onClick={() => void remove(detail)}>{saving ? '删除中…' : '确认删除关系'}</Button>
+    </DialogFooter>
+  </div>;
   return <form className="draft-quick-form draft-table-view" onSubmit={event => {
     event.preventDefault();
     if (missing || saving) return;
@@ -270,7 +300,9 @@ function DraftItemFields({ worldId, root, fields, directory, row, newKind, stage
       </>}
       {kind === 'relation' && detail && !canConnect && <p className="draft-muted">多端点关系可在 Wiki 编辑。</p>}
     </fieldset>
-    <DialogFooter><Button type="button" variant="ghost" disabled={saving} onClick={cancel}>取消</Button>
+    <DialogFooter>{kind === 'relation' && detail && <Button ref={deleteButton} type="button" variant="ghost" disabled={saving}
+      onClick={() => setConfirmRemoval(true)}>删除关系</Button>}
+      <Button type="button" variant="ghost" disabled={saving} onClick={cancel}>取消</Button>
       {batch && <Button type="submit" value="stage" variant="outline" disabled={saving || missing}>加入本次编辑</Button>}
       <Button type="submit" disabled={saving || missing}>{saving ? '保存中…' : '保存到草案'}</Button></DialogFooter>
   </form>;
