@@ -138,7 +138,14 @@ export function LiveAssistantDock({
             {tasks.filter(task => task.conversation?.workbench && !task.adoption).map(task => <CreationProposal key={task.id} task={task} editable />)}
             {draft.busy && <p role="status">{worldAgent ? '正在发送…' : '正在启动构思…'}</p>}
             {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
-              <p role="status">{running ? "正在分析" : statuses[latest.status]} · {latest.step}</p>
+              {running ? <p className="assistant-task-progress" role="status">
+                <span>正在分析<span className="assistant-task-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
+                <span aria-hidden="true">·</span>
+                {latest.conversation && latest.partialReply ? <>
+                  <span className="sr-only">{latest.step}</span>
+                  <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>
+                </> : <span className="assistant-task-step">{latest.step}</span>}
+              </p> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && <p role="alert">{latest.error}</p>}
               {canResume && <Button size="sm" variant="outline" disabled={controlBusy} onClick={() => void control("task.resume")}>继续原任务</Button>}
               {latest.status === "paused" && <Button size="sm" variant="ghost" disabled={controlBusy} onClick={() => void control("task.cancel")}>结束本轮</Button>}

@@ -341,6 +341,7 @@ export class Collaboration {
     const controller = new AbortController();
     this.modelCalls.set(task.id, controller);
     this.putTask(task.id, { step: '已核对读取授权，正在向配置的模型请求回复' });
+    let previewTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const checkAccess = () => {
         controller.signal.throwIfAborted();
@@ -348,6 +349,26 @@ export class Collaboration {
         if (gate.state !== 'ready') fail(gate.state === 'waiting' ? 'PERMISSION_REQUIRED' : 'TASK_HOLD', '任务已停止，等待用户决定。', 403);
       };
       const checkBaseline = () => assertCreationBaseline(task, this.workspace.queries.entry(request.worldId, request.worldId));
+      let displayed = '', pendingPreview = '';
+      const publishPreview = () => {
+        previewTimer = undefined;
+        if (pendingPreview === displayed) return;
+        checkAccess();
+        this.putTask(task.id, { partialReply: pendingPreview || undefined });
+        displayed = pendingPreview;
+      };
+      const showPreview = (text: string) => {
+        pendingPreview = Array.from(text.replace(/\s+/gu, ' ').trim()).slice(-180).join('');
+        if (!pendingPreview || !displayed) {
+          clearTimeout(previewTimer);
+          publishPreview();
+        } else if (pendingPreview !== displayed && !previewTimer) {
+          previewTimer = setTimeout(() => {
+            try { publishPreview(); }
+            catch (error) { controller.abort(error); }
+          }, 120);
+        }
+      };
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();
@@ -360,7 +381,7 @@ export class Collaboration {
             this.putTask(task.id, { step });
           })(),
         }, () => { checkAccess(); checkBaseline(); });
-      }, previous, controller.signal, () => context.content, checkAccess), basedOnRevision: context.revision };
+      }, previous, controller.signal, () => context.content, checkAccess, showPreview), basedOnRevision: context.revision };
       checkAccess();
       let command: AgentTask['command'];
       try {
@@ -375,8 +396,17 @@ export class Collaboration {
         }
         throw error;
       }
-      this.putTask(task.id, { conversation: { ...request, reply }, command, step: command ? '蓝图建议已准备，核对写入授权' : '回复已保存' });
-    } finally { this.modelCalls.delete(task.id); }
+      this.putTask(task.id, { conversation: { ...request, reply }, partialReply: undefined, command, step: command ? '蓝图建议已准备，核对写入授权' : '回复已保存' });
+    } catch (error) {
+      if (controller.signal.reason instanceof AppError) throw controller.signal.reason;
+      if (error instanceof AppError && error.code === 'MODEL_TIMEOUT') {
+        throw new AppError(error.code, `${error.message}材料已保留，可以继续原任务。`, error.status);
+      }
+      throw error;
+    } finally {
+      clearTimeout(previewTimer);
+      this.modelCalls.delete(task.id);
+    }
   }
   private async pump() {
     if (this.closing) return;

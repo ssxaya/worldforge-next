@@ -239,9 +239,24 @@
 .assistant-model-preferences[open] summary { margin-bottom: 6px; }
 .assistant-model-settings-link { justify-content: flex-start; }
 .assistant-grant-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
-.assistant-task-state { display: grid; gap: 8px; margin-top: 10px; font-size: 13px; }
+.assistant-task-state { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; font-size: 13px; }
 .assistant-task-state [role="alert"] { color: var(--destructive); }
 .assistant-task-state button { justify-self: start; }
+.assistant-task-progress { display: flex; align-items: baseline; gap: .35em; min-width: 0; white-space: nowrap; }
+.assistant-task-step { overflow: hidden; text-overflow: ellipsis; }
+.assistant-task-preview { display: flex; justify-content: end; min-width: 0; overflow: hidden; }
+.assistant-task-preview > span { flex: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-task-dots > span { animation: assistant-wait-dot 1.2s infinite both; }
+  .assistant-task-dots > span:nth-child(2) { animation-delay: .16s; }
+  .assistant-task-dots > span:nth-child(3) { animation-delay: .32s; }
+}
+
+@keyframes assistant-wait-dot {
+  0%, 65%, 100% { opacity: .3; }
+  30% { opacity: 1; }
+}
 .question-card, .permission-card { margin-bottom: 8px; }
 .question-card { max-height: min(43dvh, 380px); overflow: auto; }
 .question-head { display: flex; align-items: start; justify-content: space-between; }

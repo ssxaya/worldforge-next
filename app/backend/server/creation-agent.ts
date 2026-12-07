@@ -8,9 +8,15 @@ import { modelReplySchema } from './collaboration-schema.ts';
 
 const runner = new Runner({ tracingDisabled: true, traceIncludeSensitiveData: false });
 
+function leadingSuggestionMessage(args: string) {
+  // Match whole JSON string characters only, even when a chunk ends inside an escape.
+  const match = /^\s*\{\s*"message"\s*:\s*"((?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/u.exec(args.slice(0, 1024));
+  return match ? JSON.parse(`"${match[1]}"`) as string : undefined;
+}
+
 export async function askCreationAgent<Context>(adapter: ModelAdapter, system: string, history: ModelRequest['messages'],
   signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context) => void,
-  phased: boolean, checkAccess: () => void) {
+  phased: boolean, checkAccess: () => void, preview?: (text: string) => void) {
   let context: Context | undefined, validated: CreationReply | undefined, interrupted: unknown;
   let correction = false;
   function verify() {
@@ -31,7 +37,11 @@ export async function askCreationAgent<Context>(adapter: ModelAdapter, system: s
   }
 
   const agent = new Agent({
-    name: 'WorldForge Creation', instructions: system, model: new AgentsModel(adapter, verify, 85_000, 1),
+    name: 'WorldForge Creation', instructions: system,
+    model: new AgentsModel(adapter, () => { verify(); preview?.(''); }, 85_000, 1, preview && ((text, tool) => {
+      const message = tool?.name === 'suggest_blueprint' ? leadingSuggestionMessage(tool.args) : undefined;
+      if (message || text) preview(message || text);
+    })),
     toolUseBehavior: () => validated
       ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
     tools: [tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
@@ -42,7 +52,7 @@ export async function askCreationAgent<Context>(adapter: ModelAdapter, system: s
         catch (error) { interrupted = error; throw error; }
         return JSON.stringify(context);
       },
-    }), tool({ name: 'suggest_blueprint', description: 'Return the reply and optional proposed blueprint, Wiki entries, fields, relations and questions for validation.',
+    }), tool({ name: 'suggest_blueprint', description: 'Return the short user-facing message as the first JSON property, followed by any proposed blueprint, Wiki entries, fields, relations and questions for validation.',
       parameters: modelReplySchema,
       errorFunction: (_run, error) => feedback(error),
       execute(input) {

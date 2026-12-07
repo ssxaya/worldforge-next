@@ -5,9 +5,19 @@ import type { CollaborationView } from '../../../contracts/collaboration.ts';
 import type { WorkspaceView } from '../../../contracts/workspace.ts';
 import { titleOf, valuesFor } from '../../../client/wiki.ts';
 
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(release => { resolve = release; });
+  return { promise, resolve };
+}
+
 test('formal ideation starts automatically with multiple manuscripts, answers questions and adopts a structure', async ({ page, request }, testInfo) => {
   const recorded: ModelRequest[] = [];
   let connectionDropped = false;
+  const beginPartial = latch();
+  const disconnect = latch();
+  const finishSuggestion = latch();
+  let streamRetry = true;
   const provider = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -17,8 +27,13 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     if (!connectionDropped && input.tools && input.messages.some(message => message.role === 'tool')) {
       connectionDropped = true;
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-      res.write('data: {"choices":[{"delta":{"content":"部分回复"}}]}\n\n');
-      setTimeout(() => res.destroy(), 30);
+      res.write(': connected\n\n');
+      await beginPartial.promise;
+      const content = '我从稿件中读到了灯塔。'.repeat(24);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content, reasoning_content: '内部推理' } }] })}\n\n`);
+      res.write('data: {"choices":[{"delta":{"content":"\\n正在生成部分回复"}}]}\n\n');
+      await disconnect.promise;
+      res.destroy();
       return;
     }
     const frame = !input.tools ? { content: 'OK' } : input.messages.some(message => message.role === 'tool')
@@ -42,6 +57,16 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
       }) } }] }
       : { tool_calls: [{ index: 0, id: 'read-1', function: { name: 'read_world', arguments: '{}' } }] };
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if (streamRetry && frame.tool_calls?.[0]?.function.name === 'suggest_blueprint') {
+      streamRetry = false;
+      const call = frame.tool_calls[0];
+      const args = call.function.arguments;
+      const split = args.indexOf('议') + 1;
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ ...call, function: { ...call.function, arguments: args.slice(0, split) } }] } }] })}\n\n`);
+      await finishSuggestion.promise;
+      res.end(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(split) } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
     res.end(`data: ${JSON.stringify({ choices: [{ delta: frame, finish_reason: input.tools ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
@@ -130,11 +155,29 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(tab().getByText('蓝图协作进度', { exact: true })).toHaveCount(0);
     expect(recorded).toHaveLength(1);
     await card.getByRole('button', { name: '本对话允许读取' }).click();
+    const progress = dock.locator('.assistant-task-progress');
+    const dot = progress.locator('.assistant-task-dots > span').first();
+    await expect(progress).toContainText('正在分析');
+    await expect(dot).toHaveCSS('animation-name', 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(dot).toHaveCSS('animation-name', 'assistant-wait-dot');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    beginPartial.resolve();
+    const preview = progress.locator('.assistant-task-preview');
+    await expect(preview).toContainText('正在生成部分回复');
+    await expect(dock.locator('.assistant-message')).toHaveCount(0);
+    await expect(dock).not.toContainText('内部推理');
+    expect(await preview.evaluate(row => row.scrollHeight === row.clientHeight && getComputedStyle(row).whiteSpace === 'nowrap')).toBe(true);
+    disconnect.resolve();
     await expect(dock.getByRole('alert')).toContainText('模型消息流已中断');
+    await expect(preview).toHaveCount(0);
     await expect(dock.locator('[data-task-id]').first()).toHaveAttribute('data-task-id', id!);
     await page.screenshot({ path: testInfo.outputPath('03-消息中断原地恢复.png') });
     await dock.getByRole('button', { name: '继续原任务' }).click();
+    await expect(preview).toHaveText('蓝图建议');
+    finishSuggestion.resolve();
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
+    await expect(preview).toHaveCount(0);
     const modelTrigger = dock.getByRole('button', { name: 'fixture-model' });
     await modelTrigger.click();
     const quick = page.getByRole('dialog', { name: '模型快捷设置' });
@@ -261,6 +304,9 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     expect(recorded.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('手工改过的星塔。');
     expect(recorded.at(-1)?.messages[0]?.content).toContain('Phase: refine');
   } finally {
+    beginPartial.resolve();
+    disconnect.resolve();
+    finishSuggestion.resolve();
     provider.closeAllConnections();
     await new Promise<void>(resolve => provider.close(() => resolve()));
   }

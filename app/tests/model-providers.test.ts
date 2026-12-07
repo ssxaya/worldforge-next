@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { CreationModel, type ModelCredentials } from '../backend/server/creation-model.ts';
 import { askCreationModel } from '../backend/server/creation-work.ts';
+import { modelFrames } from '../backend/server/model-stream.ts';
 import { modelProviders, type ModelProvider } from '../contracts/creation-chat.ts';
 import type { AgentTask } from '../contracts/collaboration.ts';
 
@@ -11,6 +12,51 @@ function sse(...frames: (object | '[DONE]')[]) {
     headers: { 'content-type': 'text/event-stream' },
   });
 }
+
+test('active model streams outlive the idle timeout while silence and the overall limit still abort', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const encoder = new TextEncoder();
+  let write!: (text: string) => void;
+  const fakeFetch: typeof fetch = async (_url, init) => new Response(new ReadableStream({
+    start(controller) {
+      write = text => controller.enqueue(encoder.encode(text));
+      init!.signal!.addEventListener('abort', () => controller.error(init!.signal!.reason), { once: true });
+      write('data: {"part":1}\n\n');
+    },
+  }), { headers: { 'content-type': 'text/event-stream' } });
+  const frames = (signal?: AbortSignal) => modelFrames(new URL('https://fixture.invalid'), {}, {}, signal, fakeFetch,
+    { idleMs: 60, totalMs: 180 })[Symbol.asyncIterator]();
+
+  const silent = frames();
+  assert.deepEqual((await silent.next()).value, { part: 1 });
+  t.mock.timers.tick(50);
+  write(': keepalive\n\ndata: {"part":2}\n\n');
+  assert.deepEqual((await silent.next()).value, { part: 2 });
+  t.mock.timers.tick(50);
+  write('data: {"part":3}\n\n');
+  assert.deepEqual((await silent.next()).value, { part: 3 });
+  const idleFailure = assert.rejects(silent.next(), { code: 'MODEL_TIMEOUT', message: /未收到新数据/ });
+  t.mock.timers.tick(60);
+  await idleFailure;
+
+  const bounded = frames();
+  await bounded.next();
+  for (let part = 2; part <= 4; part++) {
+    t.mock.timers.tick(50);
+    write(`data: {"part":${part}}\n\n`);
+    assert.deepEqual((await bounded.next()).value, { part });
+  }
+  const totalFailure = assert.rejects(bounded.next(), { code: 'MODEL_TIMEOUT', message: /总时长上限/ });
+  t.mock.timers.tick(30);
+  await totalFailure;
+
+  const stop = new AbortController();
+  const cancelled = frames(stop.signal);
+  await cancelled.next();
+  const aborted = assert.rejects(cancelled.next(), { code: 'MODEL_ABORTED' });
+  stop.abort();
+  await aborted;
+});
 
 const provided = {
   deepseek: { path: 'https://api.deepseek.com/chat/completions', model: 'deepseek-fixture' },

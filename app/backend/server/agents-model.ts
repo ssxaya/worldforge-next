@@ -53,7 +53,8 @@ function invalid() {
 
 /** Bridges SDK turns to the same credentials, transport and protocol as world creation. */
 export class AgentsModel implements Model {
-  constructor(private adapter: ModelAdapter, private beforeRequest: () => void = () => {}, private maxOutput = 32_000, private maxCalls = 4) {}
+  constructor(private adapter: ModelAdapter, private beforeRequest: () => void = () => {}, private maxOutput = 32_000,
+    private maxCalls = 4, private observeOutput?: (text: string, tool?: { name: string; args: string }) => void) {}
 
   async getResponse(request: SdkRequest): Promise<ModelResponse> {
     for await (const event of this.getStreamedResponse(request)) {
@@ -95,6 +96,7 @@ export class AgentsModel implements Model {
         calls.set(event.index, call);
       }
       if (size > this.maxOutput || calls.size > this.maxCalls) throw new AppError('MODEL_OUTPUT', '模型回复过长或工具调用过多。', 422);
+      this.observeOutput?.(text, event.type === 'tool' ? calls.get(event.index) : undefined);
       if (event.type === 'text') yield { type: 'output_text_delta', itemId, delta: event.text };
     }
     if (!done || !['stop', 'tool_calls'].includes(done.reason) || done.reason === 'tool_calls' && !calls.size) throw invalid();

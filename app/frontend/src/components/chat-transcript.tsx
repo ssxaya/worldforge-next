@@ -17,9 +17,10 @@ export default function ChatTranscript({ tasks }: { tasks: AgentTask[] }) {
     const query = task.worldAgent?.executor === 'agents-sdk-v1' ? task.worldAgent : undefined;
     const conversation = query ? { prompt: query.request.prompt, reply: query.reply } : task.conversation;
     if (!conversation) return [];
+    const reply = conversation.reply?.message ?? (query ? task.partialReply : undefined);
     return [
       { id: task.id, role: 'user' as const, content: conversation.prompt },
-      ...(conversation.reply || task.partialReply ? [{ id: task.id + '-reply', role: 'assistant' as const, content: conversation.reply?.message ?? task.partialReply ?? '' }] : []),
+      ...(reply ? [{ id: task.id + '-reply', role: 'assistant' as const, content: reply }] : []),
     ];
   });
   const runtime = useExternalStoreRuntime({ messages, convertMessage: convert, onNew: readOnly });
