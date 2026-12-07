@@ -30,7 +30,7 @@ async function start(dataDir: string) {
 const post = (url: string, data?: unknown) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: data ? JSON.stringify(data) : undefined });
 const snapshot = (url: string) => fetch(`${url}/api/snapshot`).then(r => r.json()) as Promise<Snapshot>;
 
-test('SQLite checkpoints survive service restart; resume and duplicate clicks retain a single task and reply', async () => {
+test('SQLite task progress survives restart; resume and duplicate clicks retain a single task and reply', async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'worldforge-restart-'));
   let current = await start(dataDir);
   try {
@@ -42,7 +42,7 @@ test('SQLite checkpoints survive service restart; resume and duplicate clicks re
     const { taskId } = await created.json();
     const before = await waitFor(() => snapshot(current.url), s => s.tasks[0]?.status === 'waiting');
     assert(before.messages[1]?.text.includes('第一步已完成'));
-    assert((current.app.store.db.prepare('SELECT count(*) AS n FROM checkpoints').get() as { n: number }).n > 0);
+    assert.deepEqual(current.app.store.db.prepare("SELECT name FROM sqlite_master WHERE name IN ('checkpoints','writes')").all(), []);
     await current.app.close();
     current = await start(dataDir);
     await delay(100);
@@ -56,10 +56,8 @@ test('SQLite checkpoints survive service restart; resume and duplicate clicks re
     assert.equal(completed.messages.length, 2);
     assert.equal(completed.tasks.length, 1);
     assert.equal(completed.messages[1]?.text.match(/任务已从保存的位置继续并完成/g)?.length, 1);
-    const count = (current.app.store.db.prepare('SELECT count(*) AS n FROM checkpoints').get() as { n: number }).n;
     assert.equal((await post(`${current.url}/api/demo/tasks/${taskId}/resume`)).status, 202);
-    assert.equal((current.app.store.db.prepare('SELECT count(*) AS n FROM checkpoints').get() as { n: number }).n, count);
-    assert.deepEqual((await snapshot(current.url)).messages, completed.messages);
+    assert.deepEqual(await snapshot(current.url), completed);
   } finally { await current.app.close(); await rm(dataDir, { recursive: true, force: true }); }
 });
 

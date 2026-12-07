@@ -203,7 +203,7 @@ test('a copied v2 database backfills directory edges, historical versions and sp
       const db = new Database(filename);
       try {
         const repo = new WorkspaceRepository(db);
-        assert.equal(db.pragma('user_version', { simple: true }), 3);
+        assert.equal(db.pragma('user_version', { simple: true }), 4);
         assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
         assert.equal(repo.queries.worlds().worlds[0]?.name, '旧世界');
         assert.deepEqual(repo.queries.directory(worldId).entries.find(item => item.id === entryId)?.locations, [folder]);

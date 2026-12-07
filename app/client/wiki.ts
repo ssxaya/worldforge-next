@@ -32,7 +32,7 @@ export function resourceText(state: WorkspaceState, id: string, version: number)
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { return new TextDecoder('gb18030', { fatal: true }).decode(bytes); }
 }
-export function bodyRefs(state: WorkspaceState, object: ContentObject) {
+export function bodyRefs(state: Pick<WorkspaceState, 'definitions'>, object: ContentObject) {
   return state.definitions.filter(d => d.marks.includes('body')).flatMap(d => (object.fields[d.id] ?? []).flatMap(v => {
     if (!v || typeof v !== 'object' || !('resource' in v) || !('version' in v)) return [];
     return [{ fieldId: d.id, fieldName: d.name, resource: String(v.resource), version: Number(v.version) }];

@@ -143,7 +143,7 @@ test('dynamic protected matches are recorded without disclosing content and can 
     assert.ok(!JSON.stringify(service.read()).includes(protectedText));
     await service.stop();
     service = new Collaboration(f.store.db, f.repo, undefined, model);
-    assert.equal(service.task(id).status, 'interrupted');
+    assert.equal(service.task(id).status, 'waiting');
     service.action({ type: 'task.reject', id, expectedVersion: service.task(id).version });
     assert.equal(service.task(id).status, 'cancelled');
     assert.ok(!JSON.stringify(service.read()).includes(protectedText));

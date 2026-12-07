@@ -6,7 +6,8 @@ import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, Historica
 import { resourceMembership } from './resource-space.ts';
 import { isRelationDefinition } from '../../contracts/relations.ts';
 
-export const WORKSPACE_DB_VERSION = 3;
+export const WORKSPACE_DB_VERSION = 4;
+const DIRECTORY_DB_VERSION = 3;
 
 function notFound(message: string): never {
   throw new AppError('NOT_FOUND', message, 404);
@@ -34,8 +35,8 @@ export class WorkspaceReads {
 
   migrate(history: () => HistoryRecord[]) {
     const version = Number(this.db.pragma('user_version', { simple: true }));
-    if (version === WORKSPACE_DB_VERSION) return;
     if (version > WORKSPACE_DB_VERSION) throw new Error('数据版本较新，请使用对应版本的程序。');
+    if (version >= DIRECTORY_DB_VERSION) return;
     this.db.exec(
       "ALTER TABLE core_objects ADD COLUMN worldId TEXT GENERATED ALWAYS AS (json_extract(data, '$.worldId')) VIRTUAL;" +
       "ALTER TABLE core_definitions ADD COLUMN scope TEXT GENERATED ALWAYS AS (json_extract(data, '$.scope')) VIRTUAL;" +
@@ -64,7 +65,7 @@ export class WorkspaceReads {
     }
     for (const resource of resources) owner.run(resource.id, resource.worldId);
     this.syncDirectory(this.rows<ContentObject>('SELECT data FROM core_objects ORDER BY id'), this.allDefinitions());
-    this.db.pragma('user_version = ' + WORKSPACE_DB_VERSION);
+    this.db.pragma('user_version = ' + DIRECTORY_DB_VERSION);
   }
 
   private allDefinitions() {

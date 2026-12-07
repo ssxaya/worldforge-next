@@ -85,11 +85,10 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
     assert.throws(() => service.action({ ...edited, id: crypto.randomUUID() }), /草案已更新/);
     const next = f.prepare('suggest');
     service.action(next);
-    if (service.task(next.id).creationExecutor) {
-      const read = await f.wait(next.id, task => task.status === 'waiting');
-      assert.ok(read.needed.some(item => item.operation === 'read' && item.protection));
-      f.control('task.approve', read);
-    }
+    assert.equal(service.task(next.id).creationExecutor, 'agents-sdk-v1');
+    const read = await f.wait(next.id, task => task.status === 'waiting');
+    assert.ok(read.needed.some(item => item.operation === 'read' && item.protection));
+    f.control('task.approve', read);
     await f.wait(next.id, task => task.status === 'completed');
     const context = JSON.parse(f.model.requests.at(-1)!.messages.find(message => message.role === 'tool')!.content);
     assert.equal(context.blueprint, '手动选择的新月蓝图');
@@ -415,7 +414,7 @@ test('the model gets only authorized current blueprint and exact quoted bytes; a
     assert.deepEqual(context.quotes, [{ path: '资料/旧稿.txt', version: 1, text: '获准片段' }]);
     assert.equal(repo.history().filter(item => item.taskId === action.id).length, 0);
     await f.restart();
-    f.control('task.resume', f.service.task(action.id));
+    assert.throws(() => f.control('task.resume', f.service.task(action.id)), /先明确授权/);
     const reopened = await f.wait(action.id, task => task.status === 'waiting');
     f.control('task.approve', reopened);
     const completed = await f.wait(action.id, task => task.status === 'completed');
@@ -461,6 +460,24 @@ test('model failure retries the same task and concurrent user edits prevent a st
     assert(completed.conversation?.reply);
     assert.equal(completed.receipt, undefined);
     assert.equal(repo.history().filter(item => item.taskId === read.id).length, 0);
+  } finally { await f.close(); }
+});
+
+test('approving a protected blueprint version does not send a hand-edited later version', async () => {
+  const f = fixture();
+  try {
+    const state = f.repo.read(), root = state.objects.find(item => item.id === f.worldId)!;
+    const body = bodyRefs(state, root)[0]!;
+    f.service.action({ type: 'protection.set', target: { kind: 'resource', id: body.resource }, enabled: true, expectedVersion: 0 });
+    const action = f.prepare('suggest');
+    f.service.action(action);
+    const waiting = await f.wait(action.id, task => task.status === 'waiting');
+    assert.deepEqual(waiting.creationBaseline, { resourceId: body.resource, version: body.version });
+    f.repo.execute(editWorld(state, root, '', '手改后的受保护正文', false, true, false));
+    f.control('task.approve', waiting);
+    const conflict = await f.wait(action.id, task => task.status === 'conflict');
+    assert.match(conflict.error!, /蓝图版本已改变/);
+    assert.equal(f.model.requests.length, 0);
   } finally { await f.close(); }
 });
 

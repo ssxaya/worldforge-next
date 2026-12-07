@@ -1,5 +1,3 @@
-import { Annotation, Command, END, START, StateGraph, interrupt } from '@langchain/langgraph';
-import { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import { EventEmitter } from 'node:events';
 import { ZodError } from 'zod';
 import type Database from 'better-sqlite3';
@@ -18,13 +16,12 @@ import { executeWorldAgentTask } from './world-agent-task.ts';
 import { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorldAgentWork } from '../../contracts/world-agent.ts';
 import { prepareCheckEdit } from './world-check.ts';
+import { assertCreationBaseline } from './creation-baseline.ts';
 
-const GraphState = Annotation.Root({ id: Annotation<string>() });
 const terminal = new Set(['completed', 'cancelled', 'conflict', 'failed']);
 function fail(code: string, message: string, status = 409): never { throw new AppError(code, message, status); }
 export class Collaboration {
   readonly events = new EventEmitter();
-  private graph;
   private active = new Map<string, Promise<void>>();
   private modelCalls = new Map<string, AbortController>();
   private closing = false;
@@ -38,34 +35,10 @@ export class Collaboration {
         CREATE TABLE IF NOT EXISTS agent_protections(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         INSERT OR IGNORE INTO agent_meta VALUES(1,0);`);
-      for (const task of this.tasks()) if ((!terminal.has(task.status) || task.status === 'failed' && task.retryable !== false) && task.status !== 'paused') this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续后恢复原任务' });
+      for (const task of this.tasks()) if (['queued', 'running'].includes(task.status) || task.status === 'failed' && task.retryable !== false) {
+        this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续后恢复原任务' });
+      }
     })();
-    this.graph = new StateGraph(GraphState)
-      .addNode('start', async ({ id }) => {
-        const task = this.task(id);
-        if (!task.policy) this.putTask(id, { policy: this.session(task.sessionId).policy });
-        this.putTask(id, { step: '核对原任务范围与适用授权' }); await this.onPhase?.(id, 'started'); return {};
-      })
-      .addNode('authorize', ({ id }) => { this.gate(id); return {}; })
-      .addNode('apply', async ({ id }) => {
-        await this.onPhase?.(id, 'beforeApply');
-        let task = this.task(id);
-        const prior = this.workspace.history().find(h => h.operationId === task.command?.operationId);
-        if (prior?.actor === 'agent' && prior.taskId === id) { this.putTask(id, { receipt: { operationId: prior.operationId, revision: prior.revision } }); return {}; }
-        this.gate(id);
-        if (task.conversation && !task.conversation.reply) {
-          await this.compose(task);
-          task = this.task(id);
-          this.gate(id);
-        }
-        if (task.command) {
-          // No awaits between the final gate and synchronous atomic commit.
-          const receipt = this.workspace.commit(this.workspace.prepare(task.command, { actor: 'agent', taskId: id }));
-          this.putTask(id, { receipt, step: '正式修改已整体保存' });
-        } else if (!task.conversation) this.putTask(id, { step: '读取范围已获授权', result: this.authorizedRead(id) });
-        return {};
-      }).addEdge(START, 'start').addEdge('start', 'authorize').addEdge('authorize', 'apply').addEdge('apply', END)
-      .compile({ checkpointer: new SqliteSaver(db) });
   }
   private rows<T>(table: string): T[] { return (this.db.prepare(`SELECT data FROM ${table} ORDER BY rowid`).all() as { data: string }[]).map(r => JSON.parse(r.data)); }
   private save(table: string, id: string, value: unknown) { this.db.prepare(`INSERT INTO ${table} VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(id, JSON.stringify(value)); }
@@ -149,16 +122,16 @@ export class Collaboration {
           if (action.request.workbench && !this.worldAgentEnabled) fail('WORLD_AGENT_DISABLED', '全局助手试点入口暂不可用。', 503);
           if (action.request.workbench && (action.request.mode !== 'suggest' || action.request.phase || action.authorizeWorld) ||
             action.request.entryIds?.length && !action.request.workbench) fail('MODEL_INVALID', '工作台提议须先给用户审阅，引用条目只用于工作台提议。', 422);
-          const reads = creationTargets(this.workspace.queries, action.request);
+          const plan = creationTargets(this.workspace.queries, action.request);
           if (action.authorizeWorld && action.request.mode !== 'apply') fail('MODEL_INVALID', '全部授权只用于按授权应用的构思任务。', 422);
           if (action.authorizeWorld && !session.fullWorldGrants?.includes(action.request.worldId)) {
             this.save('agent_sessions', session.id, { ...session, fullWorldGrants: [...session.fullWorldGrants ?? [], action.request.worldId] });
           }
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, {
-            id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', reads,
+            id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', ...plan,
             conversation: { ...action.request, modelIdentity: provider.identity }, requestedFullWorldGrant: action.authorizeWorld,
-            ...(this.worldAgentEnabled && (action.request.workbench || process.env.WORLDFORGE_CREATION_SDK === '1') ? { creationExecutor: 'agents-sdk-v1' as const } : {}),
+            creationExecutor: 'agents-sdk-v1',
             status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
           } satisfies AgentTask);
           break;
@@ -313,48 +286,41 @@ export class Collaboration {
       worldAgent: work, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
   }
   private gate(id: string) {
-    const check = () => {
-      const task = this.task(id), before = this.workspace.read(false);
-      const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id }) : undefined;
-      const after = prepared && 'state' in prepared ? prepared.state : before;
-      const worldId = task.conversation?.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
-      const recheckOwners = worldId && (task.creationExecutor || task.checkEdit) ? task.reads.flatMap(target =>
-        target.kind === 'resource' ? this.workspace.queries.resourceReferenceOwners(worldId, target.id).map(id => ({ kind: 'object' as const, id })) : []) : [];
-      const all = requirements({ ...task, reads: [...task.reads, ...recheckOwners] }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
-      const inConversationWorld = (target?: Target) => {
-        if (!worldId) return false;
-        if (!target) return true;
-        const { id, kind, objectId } = target;
-        if (kind === 'object' || objectId) return [...after.objects, ...before.objects].some(row => row.id === (objectId ?? id) && row.worldId === worldId);
-        if (kind === 'resource') return [...after.resources, ...before.resources].some(row => row.id === id && row.worldId === worldId);
-        return [...after.definitions, ...before.definitions].some(row => row.id === id && row.scope === worldId);
-      };
-      const missing = missingPermissions(task, all, this.read().protections, item => inConversationWorld(item.target) && Boolean(
-        task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
-      ), task.fullWorldGrant || task.checkEdit || task.creationExecutor ? before : undefined);
-      const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
-      const needed = missing.map(item => {
-        const target = item.target;
-        const sessionEligible = !protectedOperations.has(item.operation) && task.policy?.permissions[item.operation] !== 'deny' && inConversationWorld(target);
-        if (!target || (task.creationExecutor || task.checkEdit) && protectedOperations.has(item.operation)) return { ...item, sessionEligible };
-        const { id, kind } = target;
-        const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
-        const label = kind === 'object' ? object && titleOf(after, object)
-          : kind === 'resource' ? (after.resources.find(row => row.id === id) ?? before.resources.find(row => row.id === id))?.path
-            : (after.definitions.find(row => row.id === id) ?? before.definitions.find(row => row.id === id))?.name;
-        return { ...item, label, sessionEligible };
-      });
-      if (needed.length) this.putTask(id, { status: needed.some(r => task.policy?.permissions[r.operation] === 'deny' && !r.protection) ? 'blocked' : 'waiting', needed, step: '尚未应用，等待用户决定授权范围' });
-      return needed;
+    const task = this.task(id);
+    if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
+    const before = this.workspace.read(false);
+    const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id }) : undefined;
+    const after = prepared && 'state' in prepared ? prepared.state : before;
+    const worldId = task.conversation?.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
+    const recheckOwners = worldId ? task.reads.flatMap(target =>
+      target.kind === 'resource' ? this.workspace.queries.resourceReferenceOwners(worldId, target.id).map(id => ({ kind: 'object' as const, id })) : []) : [];
+    const all = requirements({ ...task, reads: [...task.reads, ...recheckOwners] }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
+    const inConversationWorld = (target?: Target) => {
+      if (!worldId) return false;
+      if (!target) return true;
+      const { id, kind, objectId } = target;
+      if (kind === 'object' || objectId) return [...after.objects, ...before.objects].some(row => row.id === (objectId ?? id) && row.worldId === worldId);
+      if (kind === 'resource') return [...after.resources, ...before.resources].some(row => row.id === id && row.worldId === worldId);
+      return [...after.definitions, ...before.definitions].some(row => row.id === id && row.scope === worldId);
     };
-    if (this.closing || ['paused', 'cancelled'].includes(this.task(id).status)) {
-      interrupt({ reason: '执行已暂停或关闭' });
-      if (this.closing || ['paused', 'cancelled'].includes(this.task(id).status)) fail('TASK_HOLD', '任务仍处于暂停状态。');
-    }
-    if (check().length) {
-      interrupt({ reason: '授权不足' });
-      if (check().length) fail('PERMISSION_REQUIRED', '仍未获得本任务所需授权。', 403);
-    }
+    const missing = missingPermissions(task, all, this.read().protections, item => inConversationWorld(item.target) && Boolean(
+      task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
+    ), task.conversation || task.checkEdit ? before : undefined);
+    const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
+    const needed = missing.map(item => {
+      const target = item.target;
+      const sessionEligible = !protectedOperations.has(item.operation) && task.policy?.permissions[item.operation] !== 'deny' && inConversationWorld(target);
+      if (!target || (task.conversation || task.checkEdit) && protectedOperations.has(item.operation)) return { ...item, sessionEligible };
+      const { id, kind } = target;
+      const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
+      const label = kind === 'object' ? object && titleOf(after, object)
+        : kind === 'resource' ? (after.resources.find(row => row.id === id) ?? before.resources.find(row => row.id === id))?.path
+          : (after.definitions.find(row => row.id === id) ?? before.definitions.find(row => row.id === id))?.name;
+      return { ...item, label, sessionEligible };
+    });
+    if (!needed.length) return { state: 'ready', prepared } as const;
+    this.putTask(id, { status: needed.some(r => task.policy?.permissions[r.operation] === 'deny' && !r.protection) ? 'blocked' : 'waiting', needed, step: '尚未应用，等待用户决定授权范围' });
+    return { state: 'waiting' } as const;
   }
   private async compose(task: AgentTask) {
     const request = task.conversation!;
@@ -378,8 +344,10 @@ export class Collaboration {
     try {
       const checkAccess = () => {
         controller.signal.throwIfAborted();
-        this.gate(task.id);
+        const gate = this.gate(task.id);
+        if (gate.state !== 'ready') fail(gate.state === 'waiting' ? 'PERMISSION_REQUIRED' : 'TASK_HOLD', '任务已停止，等待用户决定。', 403);
       };
+      const checkBaseline = () => assertCreationBaseline(task, this.workspace.queries.entry(request.worldId, request.worldId));
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();
@@ -387,16 +355,17 @@ export class Collaboration {
         if (!request.phase) return context.content;
         return prepareReading(context.content, adapter, controller.signal, request.prompt, {
           load: index => this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(task.id, index) as ReadingCheckpoint | undefined,
-          save: (index, checkpoint, step) => {
+          save: (index, checkpoint, step) => this.db.transaction(() => {
             this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(task.id, index, checkpoint.offset, checkpoint.notes);
             this.putTask(task.id, { step });
-          },
-        }, checkAccess);
+          })(),
+        }, () => { checkAccess(); checkBaseline(); });
       }, previous, controller.signal, () => context.content, checkAccess), basedOnRevision: context.revision };
-      if (controller.signal.aborted) throw new AppError('MODEL_ABORTED', '模型请求已停止。', 502);
+      checkAccess();
       let command: AgentTask['command'];
       try {
         this.workspace.queries.assertEditableWorld(request.worldId);
+        checkBaseline();
         if (request.mode === 'apply' && reply.blueprint && !context.canEdit) throw new AppError('MODEL_SOURCE_FORMAT', '当前蓝图必须保留原件，可以改用仅建议。', 422);
         if (request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply, task.reads);
       } catch (error) {
@@ -419,12 +388,14 @@ export class Collaboration {
       const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
       const full = task.policy ? task.fullWorldGrant : worldId ? session.fullWorldGrants?.includes(worldId) : undefined;
       this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, fullWorldGrant: full, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
-      const run = this.run(task.id).finally(() => { this.active.delete(session.id); if (!this.closing) void this.pump(); }); this.active.set(session.id, run);
+      const run = Promise.resolve().then(() => this.run(task.id)).finally(() => { this.active.delete(session.id); if (!this.closing) void this.pump(); });
+      this.active.set(session.id, run);
     }
   }
   private async run(id: string) {
     try {
       const task = this.task(id);
+      if (this.closing || task.status !== 'running') return;
       if (task.worldAgent) {
         const controller = new AbortController();
         this.modelCalls.set(id, controller);
@@ -441,17 +412,35 @@ export class Collaboration {
         } finally { this.modelCalls.delete(id); }
         return;
       }
-      const config = { configurable: { thread_id: `agent-task:${id}` } }, saved = await this.graph.getState(config);
       const prior = this.workspace.history().find(h => h.operationId === task.command?.operationId && h.actor === 'agent' && h.taskId === id);
-      if (prior) { this.putTask(id, { status: 'completed', step: '核对已提交成果，未重复写入', receipt: { operationId: prior.operationId, revision: prior.revision } }); return; }
-      await this.graph.invoke(!saved.createdAt || !saved.next.length ? { id } : saved.tasks.some(t => t.interrupts?.length) ? new Command({ resume: true }) : null, config);
-      const result = await this.graph.getState(config), latest = this.task(id);
-      if (!result.next.length && !result.tasks.some(t => t.interrupts?.length) && (latest.receipt || latest.result || latest.conversation?.reply) && !['cancelled', 'paused', 'waiting', 'blocked'].includes(latest.status)) this.putTask(id, { status: 'completed', step: latest.receipt ? '任务已完成，正式修改已保存' : latest.conversation ? '已保存 AI 回复' : '读取任务已完成', needed: [] });
+      if (prior) { this.putTask(id, { status: 'completed', step: '核对已提交成果，未重复写入', needed: [], receipt: { operationId: prior.operationId, revision: prior.revision } }); return; }
+      if (task.result && !task.command) {
+        this.putTask(id, { status: 'completed', step: '读取任务已完成', needed: [] });
+        return;
+      }
+      await this.onPhase?.(id, 'started');
+      if (this.gate(id).state !== 'ready') return;
+      await this.onPhase?.(id, 'beforeApply');
+      let gate = this.gate(id);
+      if (gate.state !== 'ready') return;
+      if (task.conversation && !task.conversation.reply) {
+        await this.compose(this.task(id));
+        gate = this.gate(id);
+        if (gate.state !== 'ready') return;
+      }
+      // The final authorization and synchronous write share the same turn.
+      if (gate.prepared) {
+        const receipt = this.workspace.commit(gate.prepared);
+        this.putTask(id, { receipt, status: 'completed', step: '任务已完成，正式修改已保存', needed: [] });
+      } else if (task.conversation) {
+        this.putTask(id, { status: 'completed', step: '已保存 AI 回复', needed: [] });
+      } else {
+        const result = this.authorizedRead(id);
+        this.putTask(id, { result, status: 'completed', step: '读取任务已完成', needed: [] });
+      }
     } catch (e) {
       const task = this.task(id);
-      if (e instanceof AppError && e.code === 'PERMISSION_REQUIRED') return;
-      if (e instanceof AppError && e.code === 'MODEL_ABORTED' && task.status === 'queued' && !this.closing) return;
-      if (task.status === 'paused' || terminal.has(task.status)) return;
+      if (task.status !== 'running') return;
       const committed = this.workspace.history().find(h => h.operationId === task.command?.operationId && h.actor === 'agent' && h.taskId === id);
       if (committed) { this.putTask(id, { status: 'interrupted', step: '保存结果待核对，点击继续原任务', error: '正式修改可能已经生效，继续时只核对原操作。' }); return; }
       const conflict = e instanceof AppError && e.code === 'VERSION_CONFLICT';
@@ -467,5 +456,5 @@ export class Collaboration {
     if (task.status !== 'running' || !task.policy || missingPermissions(task, requirements({ ...task, command: undefined }, [], state, state), []).length) fail('PERMISSION_REQUIRED', '尚未授权本任务的读取范围。', 403);
     return task.reads.map(target => { this.targetExists(target); return { target, value: target.kind === 'object' ? state.objects.find(o => o.id === target.id) : target.kind === 'field' ? (target.objectId ? state.objects.find(o => o.id === target.objectId)?.fields[target.id] : state.objects.filter(o => target.id in o.fields).map(o => ({ id: o.id, values: o.fields[target.id] }))) : target.kind === 'definition' ? state.definitions.find(d => d.id === target.id) : state.resourceVersions.find(v => v.id === target.id && v.version === state.resources.find(r => r.id === target.id)?.version) }; });
   }
-  async stop() { this.closing = true; for (const call of this.modelCalls.values()) call.abort(); await Promise.allSettled(this.active.values()); for (const task of this.tasks()) if (!terminal.has(task.status) && task.status !== 'paused') this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续原任务' }); }
+  async stop() { this.closing = true; for (const call of this.modelCalls.values()) call.abort(); await Promise.allSettled(this.active.values()); for (const task of this.tasks()) if (['queued', 'running'].includes(task.status)) this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续原任务' }); }
 }

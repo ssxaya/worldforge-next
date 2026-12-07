@@ -4,6 +4,7 @@ import { AppError } from '../core/errors.ts';
 import { synchronizeRelations } from '../core/relations.ts';
 import { resourceMembership } from './resource-space.ts';
 import { WorkspaceReads } from './workspace-reads.ts';
+import { migrateTaskStorage } from './task-storage-migration.ts';
 import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type HistoryRecord, type Receipt, type ReferenceIndex, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
 
 export type CommitStage = 'afterRows' | 'beforeHistory' | 'afterCommit';
@@ -46,6 +47,7 @@ export class WorkspaceRepository {
       }
       for (const table of ['definitions', 'objects', 'resources']) db.prepare(`INSERT OR IGNORE INTO core_identities SELECT id, '${table}' FROM core_${table}`).run();
       this.queries.migrate(() => this.history());
+      migrateTaskStorage(db);
     })();
   }
 

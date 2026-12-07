@@ -1,23 +1,14 @@
 import { AppError } from '../core/errors.ts';
-import { z } from 'zod';
 import { bodyRefs, resourceText, textResourceKind, titleOf, valuesFor } from '../../client/wiki.ts';
 import type { AgentTask, Target } from '../../contracts/collaboration.ts';
 import type { CreationConversation, CreationReply, CreationRequest } from '../../contracts/creation-chat.ts';
-import type { ModelAdapter, ModelContinuation, ModelRequest } from '../../contracts/demo.ts';
+import type { ModelAdapter, ModelRequest } from '../../contracts/demo.ts';
 import type { ResourceVersion, WorkspaceState } from '../../contracts/workspace.ts';
 import type { WorkspaceReads } from './workspace-reads.ts';
-import { modelReplySchema } from './collaboration-schema.ts';
 import { askCreationAgent } from './creation-agent.ts';
+import { assertCreationBaseline, creationBaseline } from './creation-baseline.ts';
 
 const maxContext = 80_000;
-const maxReply = 85_000;
-const blueprintTools = [
-  { name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false } },
-  { name: 'suggest_blueprint', description: 'Return a reply, optional complete Markdown blueprint and optional proposed Wiki entries, fields, relations and open questions. Use local keys for new entries and their relation endpoints. The application checks write permissions.',
-    parameters: z.toJSONSchema(modelReplySchema, { target: 'draft-2020-12' }) },
-];
-
 function current(queries: WorkspaceReads, request: CreationRequest) {
   queries.assertEditableWorld(request.worldId);
   const detail = queries.entry(request.worldId, request.worldId);
@@ -29,8 +20,8 @@ function current(queries: WorkspaceReads, request: CreationRequest) {
   return { state, root: detail.object, body };
 }
 
-export function creationTargets(queries: WorkspaceReads, request: CreationRequest): Target[] {
-  const { state, body } = current(queries, request);
+export function creationTargets(queries: WorkspaceReads, request: CreationRequest) {
+  const { state, body, root } = current(queries, request);
   const sources = new Set<string>();
   if (body && state.resources.find(item => item.id === body.resource)?.worldId === request.worldId) sources.add(body.resource);
   for (const quote of request.quotes) {
@@ -47,12 +38,13 @@ export function creationTargets(queries: WorkspaceReads, request: CreationReques
   const structure = [...new Map([...explicit, ...entries].map(item => [item.id, item])).values()].slice(0, 24);
   const owners = [...sources].flatMap(id => queries.resourceReferenceOwners(request.worldId, id));
   const ids = new Set([request.worldId, ...structure.map(item => item.id), ...owners]);
-  return [...Array.from(ids, id => ({ kind: 'object' as const, id })),
-    ...[...sources].map(id => ({ kind: 'resource' as const, id }))];
+  return { reads: [...Array.from(ids, id => ({ kind: 'object' as const, id })),
+    ...[...sources].map(id => ({ kind: 'resource' as const, id }))] satisfies Target[], creationBaseline: creationBaseline({ ...state, object: root }) };
 }
 
 export function creationContext(queries: WorkspaceReads, task: AgentTask, request: CreationConversation) {
   const { state, root, body } = current(queries, request);
+  assertCreationBaseline(task, { definitions: state.definitions, object: root });
   function read(id: string, version: number): ResourceVersion {
     if (!task.reads.some(target => target.kind === 'resource' && target.id === id)) {
       throw new AppError('VERSION_CONFLICT', '蓝图正文引用已经改变，请重新发起任务。', 409);
@@ -108,27 +100,6 @@ export function creationContext(queries: WorkspaceReads, task: AgentTask, reques
   };
 }
 
-async function turn(adapter: ModelAdapter, messages: ModelRequest['messages'], signal: AbortSignal) {
-  const tools = new Map<number, { id: string; name: string; arguments: string }>();
-  let text = '';
-  let continuation: ModelContinuation | undefined;
-  for await (const event of adapter.stream({ messages, tools: blueprintTools }, signal)) {
-    if (event.type === 'text') text += event.text;
-    if (event.type === 'tool') {
-      const tool = tools.get(event.index) ?? { id: '', name: '', arguments: '' };
-      tool.id = event.id ?? tool.id;
-      tool.name += event.name ?? '';
-      tool.arguments += event.arguments;
-      tools.set(event.index, tool);
-    }
-    if (event.type === 'done') continuation = event.continuation;
-    if (tools.size > 1 || text.length + [...tools.values()].reduce((size, item) => size + item.arguments.length, 0) > maxReply) {
-      throw new AppError('MODEL_OUTPUT', '模型返回的建议过大或包含过多操作。', 422);
-    }
-  }
-  return { text, tool: [...tools.values()][0], continuation };
-}
-
 type Context = ReturnType<typeof creationContext>['content'];
 
 function validateDraft(reply: CreationReply, request: CreationConversation, context: Context) {
@@ -179,42 +150,9 @@ export async function askCreationModel(adapter: ModelAdapter, task: AgentTask, r
     messages[0]!.content += ` Phase: ${request.phase}. Call read_world first. For foundation, use suggest_blueprint to give a complete editable blueprint and concrete entries with concept, fields and meaningful relationships for this specific world. Reuse existing entries by existingId and exact title, without body. For refine, apply the user's answer to the latest draft; past proposals are unconfirmed unless in that draft. Every proposed entry and relation needs basis: kind source plus zero-based sourceIndex and exact excerpt, blueprint or idea with exact excerpt, or candidate for an invention/inference. Ask only consequential unresolved questions AFTER the skeleton, with description explaining the gap and impact. Never demand a universal checklist or invent facts to fill one.`;
   }
   if (request.workbench) messages[0]!.content += ' This is a workbench proposal. Never replace the world blueprint. For a new entry or creative passage, propose a new entry with its Markdown body. For field changes reuse the exact current title and existingId, keep its original body. Include assessment and a verified basis or mark each item as a creative candidate. Propose only the changes the user asked for.';
-  if (task.creationExecutor === 'agents-sdk-v1') return askCreationAgent(adapter, messages[0]!.content, messages.slice(1), signal, readContext,
+  return askCreationAgent(adapter, messages[0]!.content, messages.slice(1), signal, readContext,
     (reply, context) => {
       if (request.workbench && reply.blueprint) throw new Error('工作台建议请使用条目、字段或关系，保留原世界蓝图。');
       if (request.phase || request.workbench) validateDraft(reply, request, originalContext?.() ?? context);
     }, Boolean(request.phase), checkAccess ?? (() => {}));
-  let context: Context | undefined;
-  let corrected = false;
-  while (true) {
-    checkAccess?.();
-    const result = await turn(adapter, [...messages], signal);
-    const tool = result.tool;
-    const answerTool = (call: NonNullable<typeof tool>, content: string) => {
-      const { id, name, arguments: args } = call;
-      messages.push({ role: 'assistant', content: result.text, continuation: result.continuation, toolCalls: [{ id, type: 'function', function: { name, arguments: args } }] },
-        { role: 'tool', toolCallId: id, content });
-    };
-    if (tool?.name === 'read_world' && tool.id && !context) {
-      context = await readContext();
-      answerTool(tool, JSON.stringify(context));
-      continue;
-    }
-    try {
-      if (tool) {
-        if (tool.name !== 'suggest_blueprint' || !tool.id || !context) throw new Error('请先读取当前世界，再提交蓝图。');
-        const reply = modelReplySchema.parse(JSON.parse(tool.arguments));
-        if (request.phase) validateDraft(reply, request, originalContext?.() ?? context);
-        return reply;
-      }
-      if (request.phase) throw new Error('请用 suggest_blueprint 返回这一轮的草案成果。');
-      return modelReplySchema.parse({ message: result.text });
-    } catch (error) {
-      const reason = error instanceof Error && !(error instanceof z.ZodError || error instanceof SyntaxError) ? error.message : '模型返回的蓝图格式无效。';
-      if (!request.phase || corrected) throw new AppError('MODEL_OUTPUT', reason, 422);
-      corrected = true;
-      if (tool?.id) answerTool(tool, reason);
-      else messages.push({ role: 'user', content: reason });
-    }
-  }
 }

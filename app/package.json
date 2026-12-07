@@ -26,8 +26,6 @@
   "dependencies": {
     "@assistant-ui/react": "0.15.37",
     "@fontsource-variable/geist": "5.3.0",
-    "@langchain/langgraph": "1.7.5",
-    "@langchain/langgraph-checkpoint-sqlite": "1.1.1",
     "@milkdown/kit": "7.23.0",
     "@milkdown/react": "7.23.0",
     "@openai/agents-core": "0.23.1",

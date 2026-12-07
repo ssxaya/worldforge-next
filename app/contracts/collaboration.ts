@@ -24,6 +24,7 @@ export interface AgentTask {
   retryable?: boolean;
   conversation?: CreationConversation;
   creationExecutor?: 'agents-sdk-v1';
+  creationBaseline?: { resourceId: string; version: number } | null;
   worldAgent?: WorldAgentWork;
   partialReply?: string;
   checkEdit?: WorldCheckEdit;

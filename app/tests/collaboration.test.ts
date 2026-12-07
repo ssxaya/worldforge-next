@@ -74,8 +74,8 @@ test('Q24 pause/resume and restart retain task identity and authorization withou
     await f.restart(); assert.equal(f.repo.read().revision, 1); f.control('task.resume', id); await f.wait(id, 'completed');
     assert.equal(f.service.task(id).policy!.permissions.modify, 'allow'); assert.equal(f.repo.read().revision, 2);
     const waiting = f.enqueue(s, '被禁止的下一项'); await f.wait(waiting, 'blocked'); await f.restart();
-    assert.equal(f.service.task(waiting).status, 'interrupted'); await delay(30); assert.equal(f.repo.read().revision, 2);
-    f.control('task.resume', waiting); await f.wait(waiting, 'blocked');
+    assert.equal(f.service.task(waiting).status, 'blocked'); assert.equal(f.repo.read().revision, 2);
+    assert.throws(() => f.control('task.resume', waiting), /先明确授权/);
   } finally { release(); await f.close(); }
 });
 test('cross-session content protection is rechecked at commit and task grants do not remove it', async () => {
@@ -99,7 +99,7 @@ test('independent sessions can proceed while one waits, and committed work recon
     const a = f.session('ask'), waiting = f.enqueue(a); await f.wait(waiting, 'waiting');
     const b = f.session(), id = f.enqueue(b, '独立任务'); f.fault(); await f.wait(id, 'interrupted');
     const revision = f.repo.read().revision; assert.equal(revision, 2); await f.restart();
-    assert.equal(f.service.task(waiting).status, 'interrupted'); f.control('task.resume', id); await f.wait(id, 'completed');
+    assert.equal(f.service.task(waiting).status, 'waiting'); f.control('task.resume', id); await f.wait(id, 'completed');
     assert.equal(f.repo.read().revision, revision); assert.equal(f.repo.history().filter(h => h.taskId === id).length, 1);
   } finally { await f.close(); }
 });

@@ -6,6 +6,7 @@ import { AppError } from '../core/errors.ts';
 import { acquireDataLock } from './data-lock.ts';
 import { WORKSPACE_DB_VERSION } from './workspace-reads.ts';
 import type { DemoDocument, DemoMessage, DemoTask, Snapshot, TaskStatus } from '../../contracts/demo.ts';
+import type { DemoPhase } from './demo-progress.ts';
 
 export const SAMPLE_MARKDOWN = `# 雾海来信
 
@@ -69,7 +70,9 @@ export class Store {
       `);
       this.db.prepare('INSERT INTO demo_document VALUES (1, ?, 1, ?)').run(SAMPLE_MARKDOWN, new Date().toISOString());
     })();
-    // Merely opening the application never invokes the graph.
+  }
+
+  interruptDemoTasks() {
     this.db.prepare("UPDATE demo_tasks SET status='interrupted', step='程序已中断，请点击继续', updatedAt=? WHERE status='running'").run(new Date().toISOString());
   }
 
@@ -78,7 +81,7 @@ export class Store {
       eventId: (this.db.prepare('SELECT coalesce(max(id), 0) AS id FROM app_events').get() as { id: number }).id,
       document: this.db.prepare('SELECT markdown, version, updatedAt FROM demo_document').get() as DemoDocument,
       messages: this.db.prepare('SELECT id, role, text, createdAt FROM demo_messages ORDER BY seq').all() as DemoMessage[],
-      tasks: this.db.prepare('SELECT * FROM demo_tasks ORDER BY createdAt DESC, id').all() as DemoTask[],
+      tasks: this.db.prepare('SELECT id,prompt,status,step,error,createdAt,updatedAt FROM demo_tasks ORDER BY createdAt DESC, id').all() as DemoTask[],
     }))();
   }
 
@@ -104,20 +107,24 @@ export class Store {
         throw new AppError('TASK_PENDING', '请先继续并完成当前演示任务。', 409);
       }
       const now = new Date().toISOString();
-      this.db.prepare('INSERT INTO demo_tasks VALUES (?, ?, ?, ?, NULL, ?, ?)').run(id, prompt, 'running', '正在保存输入', now, now);
+      this.db.prepare('INSERT INTO demo_tasks (id,prompt,status,step,createdAt,updatedAt) VALUES (?,?,?,?,?,?)').run(id, prompt, 'running', '正在保存输入', now, now);
       this.db.prepare('INSERT INTO demo_messages(id, role, text, createdAt) VALUES (?, ?, ?, ?)').run(`${id}:user`, 'user', prompt, now);
       this.db.prepare('INSERT INTO demo_messages(id, role, text, createdAt) VALUES (?, ?, ?, ?)').run(`${id}:assistant`, 'assistant', '', now);
     });
   }
 
   task(id: string) {
-    const task = this.db.prepare('SELECT * FROM demo_tasks WHERE id=?').get(id) as DemoTask | undefined;
+    const task = this.db.prepare('SELECT id,prompt,status,step,error,createdAt,updatedAt FROM demo_tasks WHERE id=?').get(id) as DemoTask | undefined;
     if (!task) throw new AppError('NOT_FOUND', '未找到这个任务。', 404);
     return task;
   }
 
-  setTask(id: string, status: TaskStatus, step: string, error: string | null = null) {
-    this.change('task.updated', () => this.db.prepare('UPDATE demo_tasks SET status=?, step=?, error=?, updatedAt=? WHERE id=?').run(status, step, error, new Date().toISOString(), id));
+  demoPhase(id: string) {
+    return (this.db.prepare('SELECT phase FROM demo_tasks WHERE id=?').get(id) as { phase: DemoPhase }).phase;
+  }
+
+  setTask(id: string, status: TaskStatus, step: string, error: string | null = null, phase?: DemoPhase) {
+    this.change('task.updated', () => this.db.prepare('UPDATE demo_tasks SET status=?, step=?, error=?, phase=coalesce(?,phase), updatedAt=? WHERE id=?').run(status, step, error, phase ?? null, new Date().toISOString(), id));
   }
 
   reply(id: string): string {
