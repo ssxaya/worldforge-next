@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { setImmediate as flushStream } from 'node:timers/promises';
 import { CreationModel, type ModelCredentials } from '../backend/server/creation-model.ts';
 import { askCreationModel } from '../backend/server/creation-work.ts';
-import { modelFrames } from '../backend/server/model-stream.ts';
+import { OpenAiCompatibleAdapter } from '../backend/server/model-adapter.ts';
+import { ClaudeAdapter } from '../backend/server/claude-adapter.ts';
+import { OpenAiResponsesAdapter } from '../backend/server/openai-responses-adapter.ts';
 import { modelProviders, type ModelProvider } from '../contracts/creation-chat.ts';
 import type { AgentTask } from '../contracts/collaboration.ts';
 
@@ -13,50 +16,91 @@ function sse(...frames: (object | '[DONE]')[]) {
   });
 }
 
-test('active model streams outlive the idle timeout while silence and the overall limit still abort', async t => {
+async function collect<T>(stream: AsyncIterable<T>) {
+  const events: T[] = [];
+  for await (const event of stream) events.push(event);
+  return events;
+}
+
+test('DeepSeek reasoning and tool output keep an active stream alive beyond six minutes', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { fetcher, send } = streamFixture();
+  const adapter = new OpenAiCompatibleAdapter({ baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' }, fetcher);
+  const reply = collect(adapter.stream({ messages: [] }));
+  await flushStream();
+  for (let i = 0; i < 7; i++) {
+    t.mock.timers.tick(60_000);
+    send({ choices: [{ delta: { reasoning_content: '继续' } }] });
+    await flushStream();
+  }
+  t.mock.timers.tick(60_000);
+  send({ choices: [{ delta: { tool_calls: [{ id: 'call', function: { name: 'read_world', arguments: '{' } }] } }] });
+  await flushStream();
+  t.mock.timers.tick(60_000);
+  send({ choices: [{ delta: { tool_calls: [{ function: { arguments: '}' } }] }, finish_reason: 'tool_calls' }] });
+  send('[DONE]');
+  const events = await reply;
+  assert.deepEqual(events.map(event => event.type), ['tool', 'tool', 'done']);
+});
+
+test('connection heartbeats and empty frames do not prevent an idle timeout, and stop still cancels', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { fetcher, send, writeComment } = streamFixture();
+  const config = { baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' };
+  const chat = new OpenAiCompatibleAdapter(config, fetcher);
+  const claude = new ClaudeAdapter(config, fetcher);
+  const responses = new OpenAiResponsesAdapter(config, fetcher);
+  const chatTimeout = assert.rejects(collect(chat.stream({ messages: [] })), { code: 'MODEL_TIMEOUT' });
+  await flushStream();
+  t.mock.timers.tick(60_000);
+  writeComment();
+  send({ choices: [{ delta: { role: 'assistant', content: '', reasoning_content: '' } }] });
+  send({ choices: [{ delta: {}, finish_reason: 'stop' }] });
+  await flushStream();
+  t.mock.timers.tick(30_000);
+  await chatTimeout;
+
+  const claudeTimeout = assert.rejects(collect(claude.stream({ messages: [] })), { code: 'MODEL_TIMEOUT' });
+  await flushStream();
+  t.mock.timers.tick(60_000);
+  send({ type: 'ping' });
+  await flushStream();
+  t.mock.timers.tick(30_000);
+  await claudeTimeout;
+
+  const openAiTimeout = assert.rejects(collect(responses.stream({ messages: [] })), { code: 'MODEL_TIMEOUT' });
+  await flushStream();
+  t.mock.timers.tick(60_000);
+  send({ type: 'response.output_item.done', item: { type: 'reasoning', encrypted_content: 'opaque-fixture' } });
+  await flushStream();
+  t.mock.timers.tick(60_000);
+  send({ type: 'gateway.ping.delta', delta: 'heartbeat' });
+  await flushStream();
+  t.mock.timers.tick(30_000);
+  await openAiTimeout;
+
+  const stop = new AbortController();
+  const cancelled = assert.rejects(collect(chat.stream({ messages: [] }, stop.signal)), { code: 'MODEL_ABORTED' });
+  await flushStream();
+  stop.abort();
+  await cancelled;
+});
+
+function streamFixture() {
   const encoder = new TextEncoder();
   let write!: (text: string) => void;
-  const fakeFetch: typeof fetch = async (_url, init) => new Response(new ReadableStream({
+  const fetcher: typeof fetch = async (_url, init) => new Response(new ReadableStream({
     start(controller) {
       write = text => controller.enqueue(encoder.encode(text));
       init!.signal!.addEventListener('abort', () => controller.error(init!.signal!.reason), { once: true });
-      write('data: {"part":1}\n\n');
     },
   }), { headers: { 'content-type': 'text/event-stream' } });
-  const frames = (signal?: AbortSignal) => modelFrames(new URL('https://fixture.invalid'), {}, {}, signal, fakeFetch,
-    { idleMs: 60, totalMs: 180 })[Symbol.asyncIterator]();
-
-  const silent = frames();
-  assert.deepEqual((await silent.next()).value, { part: 1 });
-  t.mock.timers.tick(50);
-  write(': keepalive\n\ndata: {"part":2}\n\n');
-  assert.deepEqual((await silent.next()).value, { part: 2 });
-  t.mock.timers.tick(50);
-  write('data: {"part":3}\n\n');
-  assert.deepEqual((await silent.next()).value, { part: 3 });
-  const idleFailure = assert.rejects(silent.next(), { code: 'MODEL_TIMEOUT', message: /未收到新数据/ });
-  t.mock.timers.tick(60);
-  await idleFailure;
-
-  const bounded = frames();
-  await bounded.next();
-  for (let part = 2; part <= 4; part++) {
-    t.mock.timers.tick(50);
-    write(`data: {"part":${part}}\n\n`);
-    assert.deepEqual((await bounded.next()).value, { part });
-  }
-  const totalFailure = assert.rejects(bounded.next(), { code: 'MODEL_TIMEOUT', message: /总时长上限/ });
-  t.mock.timers.tick(30);
-  await totalFailure;
-
-  const stop = new AbortController();
-  const cancelled = frames(stop.signal);
-  await cancelled.next();
-  const aborted = assert.rejects(cancelled.next(), { code: 'MODEL_ABORTED' });
-  stop.abort();
-  await aborted;
-});
+  return {
+    fetcher,
+    send: (frame: object | '[DONE]') => write(`data: ${typeof frame === 'string' ? frame : JSON.stringify(frame)}\n\n`),
+    writeComment: () => write(': keepalive\n\n'),
+  };
+}
 
 const provided = {
   deepseek: { path: 'https://api.deepseek.com/chat/completions', model: 'deepseek-fixture' },

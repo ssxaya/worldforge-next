@@ -4,9 +4,29 @@ import type { ModelConfig } from './model-adapter.ts';
 import { incompleteModelStream, modelFrames } from './model-stream.ts';
 
 type ResponseItem = Record<string, unknown> & {
-  type: string; call_id?: string; name?: string; arguments?: string; status?: string; content?: { type: string }[];
+  type: string; call_id?: string; name?: string; arguments?: string; status?: string;
+  content?: { type: string; text?: string }[]; summary?: { text?: string }[]; encrypted_content?: string;
 };
-type ResponseFrame = { type: string; delta?: string; response?: { status?: string; output?: ResponseItem[] } };
+type ResponseFrame = {
+  type: string; delta?: string; text?: string; arguments?: string; item?: ResponseItem;
+  response?: { status?: string; output?: ResponseItem[] };
+};
+const generationDeltas = new Set([
+  'response.output_text.delta', 'response.reasoning_text.delta', 'response.reasoning_summary_text.delta',
+  'response.function_call_arguments.delta',
+]);
+
+function hasResponseProgress(frame: ResponseFrame) {
+  if (frame.type === 'response.output_item.done') {
+    const item = frame.item;
+    return Boolean(item?.arguments || item?.encrypted_content ||
+      (Array.isArray(item?.content) && item.content.some(part => part?.text)) ||
+      (Array.isArray(item?.summary) && item.summary.some(part => part?.text)));
+  }
+  if (frame.type === 'response.function_call_arguments.done') return Boolean(frame.arguments);
+  if (['response.output_text.done', 'response.reasoning_text.done', 'response.reasoning_summary_text.done'].includes(frame.type)) return Boolean(frame.text);
+  return typeof frame.delta === 'string' && frame.delta.length > 0 && generationDeltas.has(frame.type);
+}
 
 function inputFor(request: ModelRequest) {
   return request.messages.flatMap((message): Record<string, unknown>[] => {
@@ -31,7 +51,7 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
     };
     const url = new URL(this.config.baseUrl + '/responses');
     const headers = { Authorization: `Bearer ${this.config.apiKey}` };
-    for await (const frame of modelFrames<ResponseFrame>(url, headers, body, signal, this.fetcher)) {
+    for await (const frame of modelFrames(url, headers, body, signal, this.fetcher, hasResponseProgress)) {
       if (frame === '[DONE]') break;
       if (frame.type === 'error' || frame.type === 'response.failed') throw new AppError('MODEL_PROVIDER', 'OpenAI 未能完成本次请求。', 502);
       if (frame.type === 'response.incomplete' || frame.type === 'response.refusal.delta') throw new AppError('MODEL_OUTPUT', 'OpenAI 未完整生成可用回复，未应用任何修改。', 422);

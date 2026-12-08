@@ -11,6 +11,18 @@ type ClaudeFrame = {
   delta?: { type?: string; text?: string; partial_json?: string; thinking?: string; signature?: string; stop_reason?: string };
 };
 
+function hasClaudeProgress(frame: ClaudeFrame) {
+  if (frame.type === 'content_block_start') {
+    const block = frame.content_block;
+    return Boolean(block?.text || block?.thinking || block?.name);
+  }
+  if (frame.type === 'content_block_delta') {
+    const delta = frame.delta;
+    return Boolean(delta?.text || delta?.thinking || delta?.partial_json || delta?.signature);
+  }
+  return false;
+}
+
 function messagesFor(request: ModelRequest) {
   return request.messages.filter(message => message.role !== 'system').map(message => {
     if (message.role === 'tool') {
@@ -37,7 +49,7 @@ export class ClaudeAdapter implements ModelAdapter {
     const headers = { 'x-api-key': this.config.apiKey, 'anthropic-version': '2023-06-01' };
     const blocks = new Map<number, { content: ClaudeBlock; arguments: string }>();
     let reason: string | undefined;
-    for await (const frame of modelFrames<ClaudeFrame>(url, headers, body, signal, this.fetcher)) {
+    for await (const frame of modelFrames(url, headers, body, signal, this.fetcher, hasClaudeProgress)) {
       if (frame === '[DONE]') break;
       if (frame.type === 'error') throw new AppError('MODEL_PROVIDER', '模型服务报告执行失败。', 502);
       if (frame.type === 'message_delta') reason = frame.delta?.stop_reason ?? reason;

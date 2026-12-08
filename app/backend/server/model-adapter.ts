@@ -12,6 +12,12 @@ type ChatDelta = {
 };
 type ChatFrame = { error?: unknown; choices?: { delta?: ChatDelta; finish_reason?: string | null }[] };
 
+function hasChatProgress(frame: ChatFrame) {
+  const delta = frame.choices?.[0]?.delta;
+  return Boolean(delta?.content || delta?.reasoning_content ||
+    (Array.isArray(delta?.tool_calls) && delta.tool_calls.some(call => call?.function?.name || call?.function?.arguments)));
+}
+
 export class OpenAiCompatibleAdapter implements ModelAdapter {
   constructor(private config: ModelConfig, private fetcher: typeof fetch = fetch) {}
 
@@ -35,7 +41,7 @@ export class OpenAiCompatibleAdapter implements ModelAdapter {
     const headers: Record<string, string> = {};
     if (this.config.apiKey) headers.Authorization = `Bearer ${this.config.apiKey}`;
     let reason: string | undefined, reasoning = '', sawTool = false;
-    for await (const frame of modelFrames<ChatFrame>(url, headers, body, signal, this.fetcher)) {
+    for await (const frame of modelFrames(url, headers, body, signal, this.fetcher, hasChatProgress)) {
       if (frame === '[DONE]') {
         if (!sawTool) reason ??= 'stop';
         break;

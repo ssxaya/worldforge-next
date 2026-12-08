@@ -10,6 +10,11 @@ type GeminiFrame = {
   candidates?: { finishReason?: string; content?: { parts?: GeminiPart[] } }[];
 };
 
+function hasGeminiProgress(frame: GeminiFrame) {
+  const parts = frame.candidates?.[0]?.content?.parts;
+  return Array.isArray(parts) && parts.some(part => part?.text || part?.functionCall?.name);
+}
+
 function contentsFor(request: ModelRequest) {
   const calls = new Map<string, { name: string; providerId?: string }>();
   const contents: { role: 'user' | 'model'; parts: Record<string, unknown>[] }[] = [];
@@ -51,7 +56,7 @@ export class GeminiAdapter implements ModelAdapter {
     };
     const parts: GeminiPart[] = [];
     let reason: string | undefined;
-    for await (const frame of modelFrames<GeminiFrame>(url, { 'x-goog-api-key': this.config.apiKey }, body, signal, this.fetcher)) {
+    for await (const frame of modelFrames(url, { 'x-goog-api-key': this.config.apiKey }, body, signal, this.fetcher, hasGeminiProgress)) {
       if (frame === '[DONE]') break;
       if (frame.error || frame.promptFeedback?.blockReason) throw new AppError('MODEL_PROVIDER', 'Gemini 未能完成本次请求。', 502);
       const candidate = frame.candidates?.[0];
