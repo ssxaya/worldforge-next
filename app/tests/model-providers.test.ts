@@ -350,3 +350,19 @@ test('OpenAI incomplete responses cannot supply a tool result even when the argu
   await assert.rejects(runComposition(api), { code: 'MODEL_OUTPUT' });
   assert.equal(requests, 1);
 });
+
+test('compatible gateways can restart tool numbering on each turn without losing the suggestion', async () => {
+  let round = 0;
+  const api = new CreationModel(undefined, { baseUrl: 'http://localhost:9393', apiKey: '', model: 'fixture' }, async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (++round === 2) {
+      assert.equal(body.messages.at(-2).tool_calls[0].id, 'tool-1');
+      assert.equal(body.messages.at(-1).tool_call_id, 'tool-1');
+    }
+    assert.ok(round <= 2);
+    const fn = round === 1 ? { name: 'read_world', arguments: '{}' } : { name: 'suggest_blueprint', arguments: JSON.stringify(proposal) };
+    return sse({ choices: [{ delta: { tool_calls: [{ id: 'tool-1', function: fn }] }, finish_reason: 'tool_calls' }] }, '[DONE]');
+  });
+  assert.deepEqual(await runComposition(api), proposal);
+  assert.equal(round, 2);
+});

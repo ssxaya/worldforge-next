@@ -47,8 +47,13 @@ function checkOutput(request: ModelRequest, output: protocol.StreamEventResponse
       }
     } else if (item.type !== 'reasoning') invalid();
   }
-  if (size > maxOutput || ids.size > maxCalls) throw new AppError('MODEL_OUTPUT', '模型回复过长或工具调用过多。', 422);
+  if (size > maxOutput) throw new OutputLimitError();
+  if (ids.size > maxCalls) throw new AppError('MODEL_OUTPUT', '模型工具调用过多。', 422);
   if (!size) invalid();
+}
+
+export class OutputLimitError extends AppError {
+  constructor() { super('MODEL_OUTPUT', '模型回复过长。', 422); }
 }
 
 /** Validate the SDK's completed turn before Runner can dispatch any of its tools. */
@@ -61,7 +66,7 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
       request.signal?.throwIfAborted();
       if (event.type === 'output_text_delta') {
         text += event.delta;
-        if (text.length > maxOutput) throw new AppError('MODEL_OUTPUT', '模型回复过长。', 422);
+        if (text.length > maxOutput) throw new OutputLimitError();
         preview?.(text);
       }
       // Preview only the beginning of a suggestion. The SDK assembles and executes the call.

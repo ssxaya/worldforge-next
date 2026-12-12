@@ -143,13 +143,15 @@ test('long manuscript resumes from its saved chunk and a fabricated citation can
     f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id, worldId: f.worldId, path: '长稿.md', mime: 'text/markdown', content: encodeText('塔'.repeat(81000) + '末页印章') }]));
     const task = f.prepare('apply', [{ worldId: f.worldId, resourceId: id, version: 1 }]);
     const offsets: number[] = [];
-    let interrupted = false, submissions = 0;
+    let interrupted = false, oversized = false, submissions = 0;
     f.model.adapter = () => nativeModel({ async *stream(request) {
       if (!request.tools) {
         const part = JSON.parse(request.messages.at(-1)!.content);
         offsets.push(part.offset);
         if (part.offset === 24000 && !interrupted) { interrupted = true; throw new AppError('MODEL_NETWORK', '模拟中断', 502); }
-        yield { type: 'text', text: part.excerpt.includes('末页印章') ? '末页印章' : '塔' };
+        const tooLong = part.offset === 24000 && !oversized;
+        if (tooLong) oversized = true;
+        yield { type: 'text', text: tooLong ? '塔'.repeat(3001) : part.excerpt.includes('末页印章') ? '末页印章' : '塔' };
       } else if (!request.messages.some(m => m.role === 'tool')) {
         yield { type: 'tool', id: 'r', name: 'read_world', arguments: '{}' };
       } else {
@@ -167,9 +169,13 @@ test('long manuscript resumes from its saved chunk and a fabricated citation can
     await f.wait(task.id, t => t.status === 'failed' && t.retryable === true);
     await f.restart();
     f.control('task.resume', f.service.task(task.id));
+    const tooLong = await f.wait(task.id, t => t.status === 'failed');
+    assert.equal(tooLong.retryable, true);
+    assert.match(tooLong.error!, /笔记/);
+    f.control('task.resume', tooLong);
     const failed = await f.wait(task.id, t => t.status === 'failed' && t.retryable === false);
     assert.match(failed.error!, /原句/);
-    assert.deepEqual(offsets, [0, 24000, 24000, 48000, 72000]);
+    assert.deepEqual(offsets, [0, 24000, 24000, 24000, 48000, 72000]);
     assert.equal(submissions, 2);
     assert.equal(f.repo.read().objects.length, 1);
     const valid = f.prepare('apply', task.request.quotes);

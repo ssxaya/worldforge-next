@@ -1,5 +1,6 @@
 import { OpenAIChatCompletionsModel, OpenAIResponsesModel } from '@openai/agents-openai';
 import type { Model } from '@openai/agents-core';
+import { randomUUID } from 'node:crypto';
 import OpenAI from 'openai';
 import { Stream } from 'openai/core/streaming';
 import type { ChatCompletionChunk } from 'openai/resources/chat';
@@ -85,6 +86,9 @@ class CompatibleClient extends OpenAI {
 export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch): Model {
   const responses = config.provider === 'openai';
   const baseURL = config.baseUrl.replace(/\/chat\/completions\/?$/, '');
+  // A gateway may restart its call counter each turn. Runner requires IDs unique
+  // across the run, but each assistant/tool pair must go back with its wire ID.
+  const wireIds = new Map<string, string>();
   return streamingModel(request => modelConnection(request.signal, fetcher, request.tools.length > 0, async function* (connection) {
     const Client = responses ? OpenAI : CompatibleClient;
     const client = new Client({
@@ -103,7 +107,13 @@ export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch):
     // Blueprint proposals contain optional fields. Keep local Zod validation authoritative.
     const tools = request.tools.map(tool => tool.type === 'function' ? { ...tool, strict: false } : tool);
     let completed = false;
-    for await (const event of model.getStreamedResponse({ ...request, tools, modelSettings, signal: connection.signal })) {
+    const prior = new Set<string>();
+    const input = responses || typeof request.input === 'string' ? request.input : request.input.map(item => {
+      if (item.type !== 'function_call' && item.type !== 'function_call_result') return item;
+      prior.add(item.callId);
+      return { ...item, callId: wireIds.get(item.callId) ?? item.callId };
+    });
+    for await (const event of model.getStreamedResponse({ ...request, input, tools, modelSettings, signal: connection.signal })) {
       if (event.type === 'output_text_delta' && event.delta) connection.progress();
       if (event.type === 'model' && responses) {
         const frame = event.event as ResponseStreamEvent;
@@ -116,6 +126,15 @@ export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch):
       }
       if (event.type === 'response_done') {
         if (responses && event.response.providerData?.status !== 'completed') incompleteModelStream();
+        const renamed = new Map<string, string>();
+        for (const item of event.response.output) {
+          if (item.type !== 'function_call' || !prior.has(item.callId)) continue;
+          // Keep duplicates within a single turn identical so validation rejects them.
+          const id = renamed.get(item.callId) ?? randomUUID();
+          renamed.set(item.callId, id);
+          wireIds.set(id, item.callId);
+          item.callId = id;
+        }
         completed = true;
       }
       yield event;
