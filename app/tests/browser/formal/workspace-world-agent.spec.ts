@@ -5,10 +5,11 @@ import type { CollaborationView } from '../../../contracts/collaboration.ts';
 import { command, encodeText, newObject } from '../../../client/wiki.ts';
 import { commit, pageFor, seedEntry, seedWorld, state } from './workbench-fixtures.ts';
 
-test('formal graph references launch a check shared by assistant, space and tasks', async ({ page, request }) => {
+test('formal graph references launch a check shared by assistant, space and tasks', async ({ page, request }, testInfo) => {
   let release!: () => void;
   const finish = new Promise<void>(resolve => { release = resolve; });
-  const old = '魔法协会只负责资助法师塔。', newer = '魔法协会负责管理法师塔。';
+  const longPath = '档案/' + 'TowerRecord'.repeat(15) + '.md';
+  const old = '魔法协会只负责资助法师塔。' + 'FoundingCharter'.repeat(11), newer = '魔法协会负责管理法师塔。';
   let interpretationCount = 0;
   const provider = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -20,7 +21,7 @@ test('formal graph references launch a check shared by assistant, space and task
       interpretationCount++;
       const { excerpts } = JSON.parse(input.messages.at(-1).content);
       await finish;
-      delta = { content: JSON.stringify({ conclusion: 'conflict', explanation: '资助与管理职责不同。',
+      delta = { content: JSON.stringify({ conclusion: 'conflict', explanation: '资助与管理职责不同。', suggestion: { evidenceIndex: 0, replacement: '由协会资助。' },
         citations: [old, newer].map(quote => ({ index: excerpts.findIndex((item: { excerpt: string }) => item.excerpt.includes(quote)), quote })) }) };
     } else {
       const tools = input.messages.filter((item: { role: string }) => item.role === 'tool');
@@ -42,7 +43,7 @@ test('formal graph references launch a check shared by assistant, space and task
     const tower = await seedEntry(request, world, '法师塔');
     const association = await seedEntry(request, world, '魔法协会');
     await commit(request, newObject(await state(request), world, '可能管理', 'relation', [association], [tower]).command);
-    const documents = [['旧稿.md', old], ['新稿.md', newer]] as const;
+    const documents = [[longPath, old], ['新稿.md', newer]] as const;
     await commit(request, command(await state(request), world, documents.map(([path, text]) => ({ type: 'resource.put', id: crypto.randomUUID(), worldId: world,
       path, mime: 'text/markdown', content: encodeText(text) }))));
     const current = await (await request.get(API.collaboration)).json() as CollaborationView;
@@ -63,6 +64,13 @@ test('formal graph references launch a check shared by assistant, space and task
     await page.getByLabel('向 AI 提问').fill('旧稿里有没有证据说协会管理这座塔？');
     await page.getByRole('button', { name: '发送给 AI' }).click();
     await expect(page.getByText('旧稿只写资助，新稿写管理。', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const evidence = page.getByRole('list', { name: '原文证据' });
+    await expect(evidence).toContainText(longPath);
+    await evidence.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('evidence.png') });
+    expect(await evidence.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 1000 });
     const accepted = page.getByRole('button', { name: '同意并开始检查' });
     await accepted.dblclick();
     const seen = page.locator('.assistant-task-state').filter({ hasText: '正在比较已获准的原文' });
@@ -85,12 +93,33 @@ test('formal graph references launch a check shared by assistant, space and task
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(pageFor(world, 'space', 'checks'));
     const check = page.getByRole('tabpanel').locator(`[data-task-id="${id}"]`);
-    await expect(check.getByText(old, { exact: true })).toBeVisible();
+    await expect(check.getByRole('list', { name: '原文证据' }).getByText(old, { exact: true })).toBeVisible();
+    const toggle = check.getByText('编辑或采纳修改建议');
+    await toggle.click();
+    await expect(check.getByLabel('替换文字')).toHaveValue('由协会资助。');
+    await toggle.click();
+    await expect(check.getByLabel('替换文字')).toBeHidden();
     await check.getByRole('button', { name: '保留分歧' }).click();
     await expect(check).toContainText('已记录保留分歧');
     await page.reload();
     await expect(check).toContainText('已记录保留分歧');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.setViewportSize({ width: 320, height: 800 });
+    const panel = page.getByRole('tabpanel');
+    await panel.getByLabel('要核对的问题').fill('第二次核对');
+    await panel.getByRole('checkbox', { name: /TowerRecord/ }).check();
+    await panel.getByRole('checkbox', { name: /新稿/ }).check();
+    await panel.getByRole('button', { name: '开始检查' }).click();
+    await expect(panel.getByText('检查结果已保存', { exact: false })).toHaveCount(2);
+    const cards = panel.locator('[data-task-id]');
+    await expect(cards).toHaveCount(2);
+    await cards.first().getByText('编辑或采纳修改建议').click();
+    await expect(cards.first().getByLabel('替换文字')).toBeVisible();
+    await expect(cards.last().getByLabel('替换文字')).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('checks.png') });
+    await cards.last().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('second-card.png') });
+    expect(await panel.locator('[data-task-id], fieldset').evaluateAll(els => els.every(el => el.getBoundingClientRect().right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1))).toBe(true);
   } finally {
     release();
     provider.closeAllConnections();

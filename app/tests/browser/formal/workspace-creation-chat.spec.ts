@@ -13,6 +13,7 @@ function latch() {
 }
 
 test('formal ideation starts automatically with multiple manuscripts, answers questions and adopts a structure', async ({ page, request }, testInfo) => {
+  const longBasis = '灯塔只在新月开放。' + 'Observation'.repeat(16);
   const recorded: ModelRequest[] = [];
   let connectionDropped = false;
   const beginPartial = latch();
@@ -37,6 +38,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
       res.destroy();
       return;
     }
+    const expanded = streamRetry && input.messages.some(item => item.role === 'tool' && item.content.includes(longBasis));
     const frame = !input.tools ? { content: 'OK' } : input.messages.some(message => message.role === 'tool')
       ? { tool_calls: [{ index: 0, id: 'write-1', function: { name: 'suggest_blueprint', arguments: JSON.stringify(correction ? {
         message: '已把开放时段补进现有雏形', blueprint: '手工改过的星塔在春分夜开放。',
@@ -50,8 +52,10 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
           { title: '谁负责守夜？', description: '值守关系还缺负责人。', options: ['塔主', '巡逻队'] },
         ],
         structure: {
-          entries: [{ key: 'tower', title: '潮塔', concept: '地点', basis: { kind: 'candidate' }, fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
-            { key: 'keeper', title: '守塔人', concept: '人物', basis: { kind: 'candidate' } }, { key: 'extra', title: '弃用条目', concept: '人物', basis: { kind: 'candidate' } }],
+          entries: [{ key: 'tower', title: '潮塔', concept: '地点', basis: expanded ? { kind: 'source', sourceIndex: 0, excerpt: longBasis } : { kind: 'candidate' }, fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
+            { key: 'keeper', title: '守塔人', concept: '人物', basis: { kind: 'candidate' } },
+            ...Array.from({ length: expanded ? 6 : 0 }, (_, i) => ({ key: 'bay' + i, title: '沿岸观测站' + i, concept: '地点', basis: { kind: 'candidate' } })),
+            { key: 'extra', title: '弃用条目', concept: '人物', basis: { kind: 'candidate' } }],
           relations: [{ title: '驻守', source: 'keeper', target: 'tower', basis: { kind: 'candidate' } }, { title: '弃用关系', source: 'tower', target: 'keeper', basis: { kind: 'candidate' } }],
           openQuestions: ['塔名还能再议。'],
         },
@@ -121,7 +125,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     const upload = materials.getByLabel('添加 TXT 或 Markdown 旧稿');
     const nextStep = materials.getByRole('button', { name: '继续构思' });
     await upload.setInputFiles([
-      { name: '潮汛旧稿.md', mimeType: 'text/markdown', buffer: Buffer.from('灯塔只在新月开放。') },
+      { name: '潮汛旧稿.md', mimeType: 'text/markdown', buffer: Buffer.from(longBasis) },
       { name: '港湾守卫.txt', mimeType: 'text/plain', buffer: Buffer.from('灰港的守卫叫阿岚。') },
     ]);
     await expect(materials.getByRole('list', { name: '待保存的材料' })).toContainText('港湾守卫.txt');
@@ -169,6 +173,20 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(dock.locator('.assistant-message')).toHaveCount(0);
     await expect(dock).not.toContainText('内部推理');
     expect(await preview.evaluate(row => row.scrollHeight === row.clientHeight && getComputedStyle(row).whiteSpace === 'nowrap')).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const zoom of [1, 1.25, 1.5]) {
+      await page.evaluate(scale => { document.documentElement.style.zoom = String(scale); }, zoom);
+      await expect.poll(() => preview.evaluate(row => {
+        const rect = row.getBoundingClientRect();
+        const span = row.firstElementChild!.getBoundingClientRect();
+        const dots = row.parentElement!.querySelector('.assistant-task-dots')!.getBoundingClientRect();
+        return Math.abs(rect.right - span.right) < 1 && rect.right <= innerWidth + 1 && rect.width > 70 &&
+          dots.left > 0 && dots.right < rect.left && row.scrollHeight === row.clientHeight;
+      })).toBe(true);
+    }
+    await page.screenshot({ path: testInfo.outputPath('progress.png') });
+    await page.evaluate(() => { document.documentElement.style.zoom = ''; });
+    await page.setViewportSize({ width: 1440, height: 1000 });
     disconnect.resolve();
     await expect(dock.getByRole('alert')).toContainText('模型消息流已中断');
     await expect(preview).toHaveCount(0);
@@ -215,6 +233,26 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toHaveCount(2);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await dock.getByRole('button', { name: '收起 AI' }).click();
+    await page.setViewportSize({ width: 320, height: 800 });
+    const proposals = tab().getByRole('region', { name: 'AI 建议' });
+    const entries = proposals.getByRole('list', { name: '条目建议' }).first();
+    await expect(entries.getByRole('listitem')).toHaveCount(9);
+    await expect(entries).toContainText(longBasis);
+    await expect(proposals.getByRole('region', { name: '雏形完成情况' }).first()).toContainText('建造年代');
+    await entries.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('basis.png') });
+    const toggle = proposals.getByText('编辑并采纳建议', { exact: true }).first();
+    await toggle.click();
+    const editing = proposals.locator('details[open]').filter({ has: page.getByLabel('建议蓝图') }).first();
+    await expect(editing.getByLabel('条目名称')).toHaveCount(9);
+    await editing.getByLabel('条目名称').first().fill('窄屏编辑');
+    await page.screenshot({ path: testInfo.outputPath('proposal.png') });
+    expect(await proposals.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+    await toggle.click();
+    await toggle.click();
+    await expect(editing.getByLabel('条目名称').first()).toHaveValue('窄屏编辑');
+    await toggle.click();
+    await page.setViewportSize({ width: 1440, height: 1000 });
     const before = await (await request.get('/api/core/snapshot')).json() as WorkspaceView;
     expect(before.state.objects.filter(object => object.worldId === worldId)).toHaveLength(1);
     const candidate = tab().getByText('编辑并采纳建议', { exact: true }).last();

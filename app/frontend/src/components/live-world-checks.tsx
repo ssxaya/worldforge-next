@@ -46,13 +46,13 @@ function CheckEdit({ taskId, finding, findingIndex }: { taskId: string; finding:
 
 export function EvidenceList({ evidence, navigate }: { evidence: WorldEvidence[]; navigate?: (route: string) => void }) {
   if (!evidence.length) return null;
-  return <ul className="space-y-2" aria-label="原文证据">
+  return <ul className="min-w-0 space-y-2 wrap-anywhere" aria-label="原文证据">
     {evidence.map(item => <li key={`${item.resourceId}:${item.version}:${item.start}:${item.end}`}>
-      <a className="source-link" href={item.objectId ? pathFor(item.worldId, 'wiki', item.objectId) : pathFor(item.worldId, 'space', item.resourceId, item.version, item)} onClick={navigate ? event => {
+      <a className="source-link break-all" href={item.objectId ? pathFor(item.worldId, 'wiki', item.objectId) : pathFor(item.worldId, 'space', item.resourceId, item.version, item)} onClick={navigate ? event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault(); navigate(event.currentTarget.hash);
       } : undefined}>{item.path} · v{item.version}</a>
-      <blockquote className="live-notes">{item.excerpt}</blockquote>
+      <blockquote className="live-notes mt-1 whitespace-pre-wrap">{item.excerpt}</blockquote>
     </li>)}
   </ul>;
 }
@@ -144,13 +144,13 @@ export function LiveWorldChecks({ worldId, active, revision }: { worldId: string
   }
   return <Page title="一致性检查">
     {view?.worldAgentEnabled === false && <p>新检查暂不可用。</p>}
-    {view?.worldAgentEnabled && <form className="workspace-section space-y-3" onSubmit={event => { event.preventDefault(); void start(); }}>
+    {view?.worldAgentEnabled && <form className="workspace-section space-y-3 p-(--card-spacing)" onSubmit={event => { event.preventDefault(); void start(); }}>
       <Label htmlFor={questionId}>要核对的问题</Label>
       <Input id={questionId} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)} maxLength={4000} />
-      <fieldset className="space-y-1" disabled={busy}>
+      <fieldset className="min-w-0 space-y-1 wrap-anywhere" disabled={busy}>
         <legend>对照资料</legend>
         {files.data?.files.filter(file => /\.(txt|md|markdown)$/i.test(file.path)).map(file =>
-          <label key={file.id} className="flex items-center gap-2"><input type="checkbox" checked={chosen.includes(file.id)}
+          <label key={file.id} className="flex items-baseline gap-2 break-all"><input className="shrink-0" type="checkbox" checked={chosen.includes(file.id)}
             disabled={!chosen.includes(file.id) && chosen.length >= 12}
             onChange={event => setChosen(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))} />{file.path} · v{file.version}</label>)}
       </fieldset>

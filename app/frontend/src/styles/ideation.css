@@ -119,6 +119,11 @@
 .draft-field-attach { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .draft-field-select[data-slot="select-trigger"] { width: 100%; min-width: 0; background: var(--card); }
 .draft-field-select [data-slot="select-value"] { min-width: 0; }
+.draft-field-select-menu[data-slot="select-content"] {
+  width: min(max(20rem, var(--radix-select-trigger-width)), var(--radix-select-content-available-width), 100vw - 20px);
+}
+.draft-field-select-menu [data-slot="select-item"] > span:last-child { min-width: 0; width: 100%; }
+.draft-field-select-menu .draft-field-option-name { white-space: normal; overflow-wrap: anywhere; }
 .draft-field-select-menu [data-slot="select-item"] { min-height: 30px; padding-left: 10px; }
 .draft-field-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .draft-field-option-scope { flex: none; margin-left: 3px; color: var(--muted-foreground); font-size: 11px; }

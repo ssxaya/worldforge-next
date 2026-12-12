@@ -14,9 +14,32 @@ const relationWidth = 108;
 const relationHeight = 24;
 type Node = GraphBox & { row: DraftStructureRow; left: boolean };
 
-function short(text: string, max: number) {
-  const characters = Array.from(text);
-  return characters.length <= max ? text : characters.slice(0, max - 1).join('') + '…';
+// Keep the identifying part of titles that share the same shortened prefix.
+function graphLabels(rows: DraftStructureRow[]) {
+  const groups = new Map<string, string[][]>();
+  const labels = new Map<string, string>();
+  for (const { title } of rows) {
+    const chars = Array.from(title);
+    if (chars.length <= 7) continue;
+    const prefix = chars.slice(0, 6).join('');
+    const group = groups.get(prefix) ?? [];
+    group.push(chars);
+    groups.set(prefix, group);
+  }
+  for (const [prefix, group] of groups) {
+    if (group.length === 1) {
+      labels.set(group[0]!.join(''), prefix + '…');
+      continue;
+    }
+    let offset = 6;
+    while (group[0]![offset] && group.every(chars => chars[offset] === group[0]![offset])) offset++;
+    for (const chars of group) {
+      const start = Math.min(offset, chars.length - 4);
+      const end = start + 4 < chars.length ? chars.slice(start, start + 3).join('') + '…' : chars.slice(start).join('');
+      labels.set(chars.join(''), chars.slice(0, 2).join('') + '…' + end);
+    }
+  }
+  return (title: string) => labels.get(title) ?? title;
 }
 
 function rescaleX(x: number, boxWidth: number, fromWidth: number, toWidth: number) {
@@ -93,6 +116,8 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
   // Allow more room for the layout on wide canvases while keeping the cards at the same scale.
   const width = Math.max(baseWidth, Math.ceil(viewportWidth * baseWidth / referenceViewportWidth));
   const nodes = layout(data, width);
+  const nodeLabel = graphLabels(data.entries);
+  const edgeLabel = graphLabels(data.edges.map(edge => edge.row));
   const edgeNodes = (ids: string[]) => ids.flatMap(id => nodes.get(id) ?? []);
   const relations = data.edges.map(edge => {
     const source = edgeNodes(edge.source);
@@ -146,7 +171,7 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
         {tags.map(edge => {
           const box = position(edge.row.id, { x: (width - relationWidth) / 2, y: edge.y - relationHeight / 2, width: relationWidth, height: relationHeight });
           const hub = { x: box.x + relationWidth / 2, y: box.y + relationHeight / 2 };
-          const label = short(edge.row.title, 7);
+          const label = edgeLabel(edge.row.title);
           const labelWidth = Math.max(28, Array.from(label).length * 14 + 8);
           const lines = [
             ...edge.source.map(node => ({ node, target: false })),
@@ -173,7 +198,7 @@ export function DraftRelationshipGraph({ data, edit, locked, archived, typeLabel
             {...interaction(row, `${action} ${row.title}`, { x, y, width: nodeWidth, height: nodeHeight })}>
             <title>{row.title}</title>
             <rect data-graph-card="" x={x} y={y} width={nodeWidth} height={nodeHeight} rx="8" />
-            <text x={x + 10} y={y + 16}>{short(row.title, 7)}</text>
+            <text x={x + 10} y={y + 16}>{nodeLabel(row.title)}</text>
             <text x={x + 10} y={y + 29} className="draft-graph-type">{row.staged || row.changed ? '待保存' : typeLabel(row)}</text>
             {movable && <DragSurface x={x} y={y} width={nodeWidth} height={nodeHeight} />}
           </g>;
