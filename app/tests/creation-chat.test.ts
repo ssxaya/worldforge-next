@@ -9,7 +9,7 @@ import { AppError } from '../backend/core/errors.ts';
 import { bodyRefs, command, editWorld, encodeText, newObject, newWorld, resourceText, titleOf, valuesFor } from '../client/wiki.ts';
 import { operations, type AgentAction, type AgentTask, type Policy } from '../contracts/collaboration.ts';
 import type { CreationStructure } from '../contracts/creation-chat.ts';
-import type { ModelEvent, ModelRequest } from '../contracts/demo.ts';
+import { nativeModel, type ModelEvent, type ModelRequest } from '../backend/server/native-model.ts';
 import type { DefinitionInput } from '../contracts/workspace.ts';
 
 const config = { baseUrl: 'http://127.0.0.1:9999/v1', model: 'test-model', apiKey: 'fixture-key-only' };
@@ -22,19 +22,19 @@ class FixtureModel extends CreationModel {
   override adapter(identity?: string) {
     super.adapter(identity);
     const fixture = this;
-    return { async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
+    return nativeModel({ async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
       fixture.requests.push(request);
       await fixture.action?.(request, signal);
       if (!request.messages.some(message => message.role === 'tool')) {
-        yield { type: 'tool', index: 0, id: 'read', name: 'read_world', arguments: '{}' };
+        yield { type: 'tool', id: 'read', name: 'read_world', arguments: '{}' };
       } else {
         const containsQuote = request.messages.some(message => message.role === 'tool' && message.content.includes('获准片段'));
-        yield { type: 'tool', index: 0, id: 'write', name: 'suggest_blueprint', arguments: JSON.stringify({
+        yield { type: 'tool', id: 'write', name: 'suggest_blueprint', arguments: JSON.stringify({
           message: containsQuote ? '共创建议，引用了获准片段' : '共创建议', blueprint: '拟保存蓝图', structure: fixture.structure,
         }) };
       }
       yield { type: 'done', reason: 'tool_calls' };
-    } };
+    } });
   }
 }
 
@@ -106,12 +106,12 @@ test('foundation corrects missing output, cites the manuscript and connects an e
     const task = f.prepare('suggest', [{ worldId: f.worldId, resourceId: sourceId, version: 1 }]);
     const basis = { kind: 'source', sourceIndex: 0, excerpt: '值夜团守北门。' } as const;
     let round = 0;
-    f.model.adapter = () => ({ async *stream(request) {
+    f.model.adapter = () => nativeModel({ async *stream(request) {
       if (++round === 1) yield { type: 'text', text: '你想建什么世界？' };
-      else if (round === 2) yield { type: 'tool', index: 0, id: 'read', name: 'read_world', arguments: '{}' };
+      else if (round === 2) yield { type: 'tool', id: 'read', name: 'read_world', arguments: '{}' };
       else {
         assert(request.messages.at(-1)!.content.includes(gate.id));
-        yield { type: 'tool', index: 0, id: 'reply', name: 'suggest_blueprint', arguments: JSON.stringify({
+        yield { type: 'tool', id: 'reply', name: 'suggest_blueprint', arguments: JSON.stringify({
           blueprint: '北门由值夜团看守。', message: '已形成值守雏形。', assessment: { established: ['北门的值守方已明确'], deferred: ['制服颜色'] },
           structure: { entries: [{ key: 'gate', title: '北门', existingId: gate.id, concept: '地点', basis },
             { key: 'watch', title: '值夜团', concept: '组织', basis }], relations: [{ title: '守卫', source: 'watch', target: 'gate', basis }] },
@@ -144,18 +144,18 @@ test('long manuscript resumes from its saved chunk and a fabricated citation can
     const task = f.prepare('apply', [{ worldId: f.worldId, resourceId: id, version: 1 }]);
     const offsets: number[] = [];
     let interrupted = false, submissions = 0;
-    f.model.adapter = () => ({ async *stream(request) {
+    f.model.adapter = () => nativeModel({ async *stream(request) {
       if (!request.tools) {
         const part = JSON.parse(request.messages.at(-1)!.content);
         offsets.push(part.offset);
         if (part.offset === 24000 && !interrupted) { interrupted = true; throw new AppError('MODEL_NETWORK', '模拟中断', 502); }
         yield { type: 'text', text: part.excerpt.includes('末页印章') ? '末页印章' : '塔' };
       } else if (!request.messages.some(m => m.role === 'tool')) {
-        yield { type: 'tool', index: 0, id: 'r', name: 'read_world', arguments: '{}' };
+        yield { type: 'tool', id: 'r', name: 'read_world', arguments: '{}' };
       } else {
         assert(request.messages.some(m => m.role === 'tool' && m.content.includes('末页印章')));
         submissions++;
-        yield { type: 'tool', index: 0, id: 'p', name: 'suggest_blueprint', arguments: JSON.stringify({
+        yield { type: 'tool', id: 'p', name: 'suggest_blueprint', arguments: JSON.stringify({
           message: '准备完成', blueprint: '塔', assessment: { established: ['塔'], deferred: [] },
           structure: { entries: [{ key: 'tower', title: '塔', concept: '地点', basis: { kind: 'source', sourceIndex: 0,
             excerpt: submissions <= 2 ? '并不存在的原句' : '末页印章' } }], relations: [] },

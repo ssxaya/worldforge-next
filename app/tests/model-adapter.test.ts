@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { OpenAiCompatibleAdapter } from '../backend/server/model-adapter.ts';
-import type { ModelEvent } from '../contracts/demo.ts';
 import { AppError } from '../backend/core/errors.ts';
+import { openAIModel } from '../backend/server/openai-model.ts';
+import type { ModelRequest } from '@openai/agents-core';
+
+const request: ModelRequest = { input: '找灯塔', modelSettings: {}, tools: [], handoffs: [], outputType: 'text', tracing: false };
 
 test('OpenAI-compatible adapter sends messages/tools and decodes fragmented UTF-8 SSE/tool deltas', async () => {
   let captured: any;
@@ -27,19 +29,21 @@ test('OpenAI-compatible adapter sends messages/tools and decodes fragmented UTF-
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const address = server.address(); assert(address && typeof address !== 'string');
-    const adapter = new OpenAiCompatibleAdapter({ baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'fixture-only', model: 'fixture' });
-    const events: ModelEvent[] = [];
-    for await (const event of adapter.stream({ messages: [{ role: 'user', content: '找灯塔' }], tools: [{ name: 'lookup', description: '读取条目', parameters: { type: 'object' } }] })) events.push(event);
+    const adapter = openAIModel({ baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: 'fixture-only', model: 'fixture' });
+    const events = [];
+    for await (const event of adapter.getStreamedResponse({ ...request,
+      tools: [{ type: 'function', strict: false, name: 'lookup', description: '读取条目', parameters: { type: 'object', properties: {}, required: [], additionalProperties: false } }],
+    })) events.push(event);
     assert.equal(captured.url, '/v1/chat/completions');
     assert.equal(captured.auth, 'Bearer fixture-only');
     assert.equal(captured.body.stream, true);
     assert.equal(captured.body.tools[0].function.name, 'lookup');
-    assert.deepEqual(events, [
-      { type: 'text', text: '你好，雾海 🌊' },
-      { type: 'tool', index: 0, id: 'tool-1', name: 'lookup', arguments: '{"id":' },
-      { type: 'tool', index: 0, id: undefined, name: undefined, arguments: '"entry-1"}' },
-      { type: 'done', reason: 'tool_calls' },
-    ]);
+    assert.equal(events.find(event => event.type === 'output_text_delta')?.delta, '你好，雾海 🌊');
+    const output = events.find(event => event.type === 'response_done')?.response.output;
+    const call = output?.find(item => item.type === 'function_call');
+    assert.equal(call?.name, 'lookup');
+    assert.equal(call?.callId, 'tool-1');
+    assert.equal(call?.arguments, '{"id":"entry-1"}');
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
@@ -48,8 +52,8 @@ test('adapter reports provider failures without exposing raw response or credent
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const address = server.address(); assert(address && typeof address !== 'string');
-    const adapter = new OpenAiCompatibleAdapter({ baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'SECRET_FIXTURE', model: 'fixture' });
-    await assert.rejects(async () => { for await (const _event of adapter.stream({ messages: [] })) {} }, error => {
+    const adapter = openAIModel({ baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'SECRET_FIXTURE', model: 'fixture' });
+    await assert.rejects(async () => { for await (const _event of adapter.getStreamedResponse(request)) {} }, error => {
       assert(error instanceof Error); assert(error.message.includes('401')); assert(!error.message.includes('SECRET')); return true;
     });
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
@@ -60,8 +64,8 @@ test('truncated streams fail instead of claiming completion', async () => {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
     const address = server.address(); assert(address && typeof address !== 'string');
-    const adapter = new OpenAiCompatibleAdapter({ baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'fixture', model: 'fixture' });
-    await assert.rejects(async () => { for await (const _event of adapter.stream({ messages: [] })) {} }, /提前中断/);
+    const adapter = openAIModel({ baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'fixture', model: 'fixture' });
+    await assert.rejects(async () => { for await (const _event of adapter.getStreamedResponse(request)) {} }, /提前中断/);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
@@ -71,9 +75,10 @@ test('cancelling an active message stream reports MODEL_ABORTED', async () => {
   try {
     const address = server.address(); assert(address && typeof address !== 'string');
     const controller = new AbortController();
-    const adapter = new OpenAiCompatibleAdapter({ baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'fixture', model: 'fixture' });
-    const stream = adapter.stream({ messages: [] }, controller.signal)[Symbol.asyncIterator]();
-    assert.equal((await stream.next()).value?.type, 'text'); controller.abort();
+    const adapter = openAIModel({ baseUrl: `http://127.0.0.1:${address.port}`, apiKey: 'fixture', model: 'fixture' });
+    const stream = adapter.getStreamedResponse({ ...request, signal: controller.signal })[Symbol.asyncIterator]();
+    while (true) { const event = await stream.next(); assert(!event.done); if (event.value.type === 'output_text_delta') break; }
+    controller.abort();
     await assert.rejects(() => stream.next(), error => error instanceof AppError && error.code === 'MODEL_ABORTED');
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });

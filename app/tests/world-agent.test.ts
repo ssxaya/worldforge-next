@@ -1,3 +1,4 @@
+import { nativeModel } from '../backend/server/native-model.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -223,7 +224,7 @@ test('Gemini-generated call IDs can repeat across turns while native signatures 
       return new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [part] }, finishReason: 'STOP' }] })}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
     });
     const onlyApproved = (source: { resourceId: string }) => source.resourceId === f.approved;
-    const result = await askWorldAgent(adapter, f.reader, { search: onlyApproved, read: onlyApproved, beforeRequest: () => {} }, '协会的职责', new AbortController().signal);
+    const result = await askWorldAgent(nativeModel(adapter), f.reader, { search: onlyApproved, read: onlyApproved, beforeRequest: () => {} }, '协会的职责', new AbortController().signal);
     assert.equal(turn, 3);
     assert.equal(result.message, claim);
   } finally { await f.close(); }
@@ -314,7 +315,7 @@ test('an access error during streaming aborts the model exchange before returnin
         continued = !signal?.aborted;
       } finally { stopped = true; }
     } };
-    await assert.rejects(askWorldAgent(adapter, f.reader, { search: () => false, read: () => false, beforeRequest: () => {} },
+    await assert.rejects(askWorldAgent(nativeModel(adapter), f.reader, { search: () => false, read: () => false, beforeRequest: () => {} },
       '测试停止', AbortSignal.timeout(1000), () => { throw new AppError('PERMISSION_REQUIRED', '保护已变化。', 403); }),
     (error: unknown) => error instanceof AppError && error.code === 'PERMISSION_REQUIRED');
     assert.equal(stopped, true);

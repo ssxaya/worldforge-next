@@ -1,3 +1,4 @@
+import { assistant, user } from '@openai/agents-core';
 import { EventEmitter } from 'node:events';
 import { ZodError } from 'zod';
 import type Database from 'better-sqlite3';
@@ -10,7 +11,6 @@ import { CreationModel } from './creation-model.ts';
 import { askCreationModel, creationContext, creationTargets } from './creation-work.ts';
 import { creationCommand } from './creation-structure.ts';
 import { prepareReading, type ReadingCheckpoint } from './creation-reading.ts';
-import type { ModelRequest } from '../../contracts/demo.ts';
 import { titleOf } from '../../client/wiki.ts';
 import { executeWorldAgentTask } from './world-agent-task.ts';
 import { WorldEvidenceReader } from './world-evidence.ts';
@@ -328,7 +328,7 @@ export class Collaboration {
     let context = creationContext(this.workspace.queries, task, request);
     const currentQuotes = new Set(request.quotes.map(quote => canonical(quote)));
     const readKeys = new Set(task.reads.map(targetKey));
-    const previous: ModelRequest['messages'] = this.tasks().filter(job => job.id !== task.id && !job.adoption && job.sessionId === task.sessionId && job.status === 'completed' &&
+    const previous = this.tasks().filter(job => job.id !== task.id && !job.adoption && job.sessionId === task.sessionId && job.status === 'completed' &&
       job.conversation?.worldId === request.worldId && job.conversation.modelIdentity === request.modelIdentity &&
       job.conversation.quotes.every(quote => currentQuotes.has(canonical(quote))) && job.reads.every(target => readKeys.has(targetKey(target)))).slice(-4).flatMap(job => {
       const { prompt, reply } = job.conversation!;
@@ -336,7 +336,7 @@ export class Collaboration {
         proposed: reply!.structure?.entries.map(entry => ({ key: entry.key, title: entry.title, concept: entry.concept, fields: entry.fields })),
         relations: reply!.structure?.relations.map(({ title, source, target }) => ({ title, source, target })),
         open: reply!.structure?.openQuestions }).slice(0, 12000);
-      return [{ role: 'user' as const, content: prompt }, { role: 'assistant' as const, content: summary }];
+      return [user(prompt), assistant(summary)];
     });
     const controller = new AbortController();
     this.modelCalls.set(task.id, controller);

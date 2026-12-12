@@ -4,11 +4,13 @@ import { createHash } from 'node:crypto';
 import { setImmediate as flushStream } from 'node:timers/promises';
 import { CreationModel, type ModelCredentials } from '../backend/server/creation-model.ts';
 import { askCreationModel } from '../backend/server/creation-work.ts';
-import { OpenAiCompatibleAdapter } from '../backend/server/model-adapter.ts';
+import { openAIModel } from '../backend/server/openai-model.ts';
 import { ClaudeAdapter } from '../backend/server/claude-adapter.ts';
-import { OpenAiResponsesAdapter } from '../backend/server/openai-responses-adapter.ts';
+import type { ModelRequest } from '@openai/agents-core';
 import { modelProviders, type ModelProvider } from '../contracts/creation-chat.ts';
 import type { AgentTask } from '../contracts/collaboration.ts';
+
+const sdkRequest: ModelRequest = { input: '测试', modelSettings: {}, tools: [], handoffs: [], outputType: 'text', tracing: false };
 
 function sse(...frames: (object | '[DONE]')[]) {
   return new Response(frames.map(frame => 'data: ' + (typeof frame === 'string' ? frame : JSON.stringify(frame)) + '\n\n').join(''), {
@@ -25,8 +27,8 @@ async function collect<T>(stream: AsyncIterable<T>) {
 test('DeepSeek reasoning and tool output keep an active stream alive beyond six minutes', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { fetcher, send } = streamFixture();
-  const adapter = new OpenAiCompatibleAdapter({ baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' }, fetcher);
-  const reply = collect(adapter.stream({ messages: [] }));
+  const adapter = openAIModel({ baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' }, fetcher);
+  const reply = collect(adapter.getStreamedResponse(sdkRequest));
   await flushStream();
   for (let i = 0; i < 7; i++) {
     t.mock.timers.tick(60_000);
@@ -40,17 +42,19 @@ test('DeepSeek reasoning and tool output keep an active stream alive beyond six 
   send({ choices: [{ delta: { tool_calls: [{ function: { arguments: '}' } }] }, finish_reason: 'tool_calls' }] });
   send('[DONE]');
   const events = await reply;
-  assert.deepEqual(events.map(event => event.type), ['tool', 'tool', 'done']);
+  const call = events.find(event => event.type === 'response_done')?.response.output.find(item => item.type === 'function_call');
+  assert.equal(call?.name, 'read_world');
+  assert.equal(call?.arguments, '{}');
 });
 
 test('connection heartbeats and empty frames do not prevent an idle timeout, and stop still cancels', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { fetcher, send, writeComment } = streamFixture();
   const config = { baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' };
-  const chat = new OpenAiCompatibleAdapter(config, fetcher);
+  const chat = openAIModel(config, fetcher);
   const claude = new ClaudeAdapter(config, fetcher);
-  const responses = new OpenAiResponsesAdapter(config, fetcher);
-  const chatTimeout = assert.rejects(collect(chat.stream({ messages: [] })), { code: 'MODEL_TIMEOUT' });
+  const responses = openAIModel({ ...config, provider: 'openai' }, fetcher);
+  const chatTimeout = assert.rejects(collect(chat.getStreamedResponse(sdkRequest)), { code: 'MODEL_TIMEOUT' });
   await flushStream();
   t.mock.timers.tick(60_000);
   writeComment();
@@ -68,7 +72,7 @@ test('connection heartbeats and empty frames do not prevent an idle timeout, and
   t.mock.timers.tick(30_000);
   await claudeTimeout;
 
-  const openAiTimeout = assert.rejects(collect(responses.stream({ messages: [] })), { code: 'MODEL_TIMEOUT' });
+  const openAiTimeout = assert.rejects(collect(responses.getStreamedResponse(sdkRequest)), { code: 'MODEL_TIMEOUT' });
   await flushStream();
   t.mock.timers.tick(60_000);
   send({ type: 'response.output_item.done', item: { type: 'reasoning', encrypted_content: 'opaque-fixture' } });
@@ -80,7 +84,7 @@ test('connection heartbeats and empty frames do not prevent an idle timeout, and
   await openAiTimeout;
 
   const stop = new AbortController();
-  const cancelled = assert.rejects(collect(chat.stream({ messages: [] }, stop.signal)), { code: 'MODEL_ABORTED' });
+  const cancelled = assert.rejects(collect(chat.getStreamedResponse({ ...sdkRequest, signal: stop.signal })), { code: 'MODEL_ABORTED' });
   await flushStream();
   stop.abort();
   await cancelled;
@@ -108,10 +112,13 @@ const provided = {
 } as const;
 
 const proposal = { message: '建议已准备', blueprint: '星钟指引夜航。' };
-async function runComposition(model: CreationModel) {
+async function runComposition(model: CreationModel, onRead?: () => void) {
   const request = { worldId: crypto.randomUUID(), prompt: '整理蓝图', mode: 'suggest' as const, quotes: [], expectedModelRevision: 1, modelIdentity: model.identify().identity };
   const task = { conversation: request } as unknown as AgentTask;
-  return askCreationModel(model.adapter(), task, request, () => ({ world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] }), [], new AbortController().signal);
+  return askCreationModel(model.adapter(), task, request, () => {
+    onRead?.();
+    return { world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] };
+  }, [], new AbortController().signal);
 }
 
 for (const provider of Object.keys(provided) as (keyof typeof provided)[]) {
@@ -124,6 +131,7 @@ for (const provider of Object.keys(provided) as (keyof typeof provided)[]) {
       assert.equal(init?.redirect, 'error');
       const body = JSON.parse(String(init?.body));
       assert.equal(body.model, model);
+      assert.equal(body.messages.find((item: { role: string }) => item.role === 'user').content, '整理蓝图');
       assert.equal(body.tools[0].function.name, 'read_world');
       calls++;
       if (calls === 1) return sse({ choices: [{ delta: {
@@ -157,14 +165,14 @@ test('OpenAI Responses replays finalized tool and encrypted reasoning items with
     calls++;
     if (calls === 1) return sse(
       { type: 'response.output_item.added', item: { ...reasoning, encrypted_content: 'in-progress' } },
-      { type: 'response.completed', response: { status: 'completed', output: [reasoning, read] } },
+      { type: 'response.completed', response: { id: 'resp_' + calls, status: 'completed', output: [reasoning, read] } },
     );
     assert.deepEqual(body.input.slice(-3, -1), [reasoning, read]);
     assert.equal(body.input.at(-1).type, 'function_call_output');
     assert.equal(body.input.at(-1).call_id, 'call_read');
     assert.equal(JSON.parse(body.input.at(-1).output).blueprint, '旧蓝图');
-    return sse({ type: 'response.completed', response: { status: 'completed', output: [
-      { type: 'function_call', call_id: 'call_write', name: 'suggest_blueprint', arguments: JSON.stringify(proposal), status: 'completed' },
+    return sse({ type: 'response.completed', response: { id: 'resp_' + calls, status: 'completed', output: [
+      { type: 'function_call', id: 'fc_write', call_id: 'call_write', name: 'suggest_blueprint', arguments: JSON.stringify(proposal), status: 'completed' },
     ] } });
   });
   api.update({ provider: 'openai', model: 'gpt-fixture', apiKey: 'fixture-key', expectedRevision: 0 });
@@ -303,4 +311,42 @@ test('a custom gateway can use CR-only SSE line endings', async () => {
   ));
   api.update({ provider: 'custom', baseUrl: 'http://localhost:9393', model: 'fixture', noApiKey: true, expectedRevision: 0 });
   assert.deepEqual(await api.probe(), { connected: true });
+});
+
+test('a text-only probe cannot execute a tool and a failed request is never retried silently', async () => {
+  let requests = 0;
+  const model = new CreationModel(undefined, { baseUrl: 'http://localhost:9393', apiKey: '', model: 'fixture' }, async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.tools, undefined);
+    if (++requests === 1) return sse({ choices: [{ index: 0, delta: {
+      tool_calls: [{ index: 0, id: 'call', function: { name: 'read_world', arguments: '{}' } }],
+    }, finish_reason: 'tool_calls' }] }, '[DONE]');
+    return new Response('PRIVATE_FIXTURE', { status: 503 });
+  });
+  await assert.rejects(model.probe(), { code: 'MODEL_PROTOCOL' });
+  await assert.rejects(model.probe(), { code: 'MODEL_HTTP', message: '模型服务返回 HTTP 503。' });
+  assert.equal(requests, 2);
+});
+
+test('creation rejects multiple calls before reading any world content', async () => {
+  let reads = 0;
+  const model = new CreationModel(undefined, { baseUrl: 'http://localhost:9393', apiKey: '', model: 'fixture' }, async () =>
+    sse({ choices: [{ index: 0, delta: {
+      tool_calls: [0, 1].map(index => ({ index, id: 'call' + index, function: { name: 'read_world', arguments: '{}' } })),
+    }, finish_reason: 'tool_calls' }] }, '[DONE]'));
+  await assert.rejects(runComposition(model, () => { reads++; }), { code: 'MODEL_OUTPUT' });
+  assert.equal(reads, 0);
+});
+
+test('OpenAI incomplete responses cannot supply a tool result even when the arguments look complete', async () => {
+  let requests = 0;
+  const api = new CreationModel(undefined, undefined, async () => {
+    requests++;
+    return sse({ type: 'response.incomplete', response: { id: 'resp_1', status: 'incomplete', output: [
+      { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'read_world', arguments: '{}', status: 'completed' },
+    ] } });
+  });
+  api.update({ provider: 'openai', model: 'gpt-fixture', apiKey: 'fixture-key', expectedRevision: 0 });
+  await assert.rejects(runComposition(api), { code: 'MODEL_OUTPUT' });
+  assert.equal(requests, 1);
 });

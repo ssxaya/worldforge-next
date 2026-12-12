@@ -1,6 +1,6 @@
 import { AppError } from '../core/errors.ts';
-import type { ModelAdapter, ModelEvent, ModelRequest } from '../../contracts/demo.ts';
-import type { ModelConfig } from './model-adapter.ts';
+import type { ModelAdapter, ModelEvent, ModelRequest } from './native-model.ts';
+import type { ModelConfig } from './creation-model.ts';
 import { incompleteModelStream, modelFrames } from './model-stream.ts';
 
 type ClaudeBlock = Record<string, unknown> & { type: string; id?: string; name?: string; input?: object; text?: string; thinking?: string; signature?: string };
@@ -50,7 +50,6 @@ export class ClaudeAdapter implements ModelAdapter {
     const blocks = new Map<number, { content: ClaudeBlock; arguments: string }>();
     let reason: string | undefined;
     for await (const frame of modelFrames(url, headers, body, signal, this.fetcher, hasClaudeProgress)) {
-      if (frame === '[DONE]') break;
       if (frame.type === 'error') throw new AppError('MODEL_PROVIDER', '模型服务报告执行失败。', 502);
       if (frame.type === 'message_delta') reason = frame.delta?.stop_reason ?? reason;
       if (frame.type === 'message_stop') {
@@ -85,7 +84,7 @@ export class ClaudeAdapter implements ModelAdapter {
         if (!block.content.id || !block.content.name) throw new AppError('MODEL_PROTOCOL', 'Claude 返回了无效的工具调用。', 502);
         try { if (block.arguments) block.content.input = JSON.parse(block.arguments) as object; }
         catch { throw new AppError('MODEL_PROTOCOL', 'Claude 返回的工具参数不完整。', 502); }
-        yield { type: 'tool', index, id: block.content.id, name: block.content.name, arguments: JSON.stringify(block.content.input ?? {}) };
+        yield { type: 'tool', id: block.content.id, name: block.content.name, arguments: JSON.stringify(block.content.input ?? {}) };
       }
     }
     incompleteModelStream();

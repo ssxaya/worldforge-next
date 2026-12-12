@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
 import { modelProviders, type ModelProvider, type ModelSettings, type ModelSettingsInput } from '../../contracts/creation-chat.ts';
-import type { ModelAdapter } from '../../contracts/demo.ts';
-import { OpenAiCompatibleAdapter, type ModelConfig } from './model-adapter.ts';
+import type { Model } from '@openai/agents-core';
+import { nativeModel } from './native-model.ts';
+import { runTextAgent } from './agent-runtime.ts';
+import { openAIModel } from './openai-model.ts';
 import { ClaudeAdapter } from './claude-adapter.ts';
 import { GeminiAdapter } from './gemini-adapter.ts';
-import { OpenAiResponsesAdapter } from './openai-responses-adapter.ts';
+
+export interface ModelConfig { provider?: ModelProvider; baseUrl: string; apiKey: string; model: string }
 
 export const modelProviderSchema = z.enum(Object.keys(modelProviders) as [ModelProvider, ...ModelProvider[]]);
 export const modelSettingsInput = z.object({
@@ -101,22 +104,17 @@ export class CreationModel {
     return { identity, model: config.model, baseUrl: config.baseUrl, revision: this.revision };
   }
 
-  adapter(expectedIdentity?: string): ModelAdapter {
+  adapter(expectedIdentity?: string): Model {
     const { identity, config } = this.selected();
     if (expectedIdentity && expectedIdentity !== identity) throw new AppError('MODEL_CHANGED', '模型或服务地址已更换。请恢复原模型设置，或重新发送任务。', 503);
-    if (config.provider === 'openai') return new OpenAiResponsesAdapter(config, this.fetcher);
-    if (config.provider === 'anthropic') return new ClaudeAdapter(config, this.fetcher);
-    if (config.provider === 'google') return new GeminiAdapter(config, this.fetcher);
-    return new OpenAiCompatibleAdapter(config, this.fetcher);
+    if (config.provider === 'anthropic') return nativeModel(new ClaudeAdapter(config, this.fetcher));
+    if (config.provider === 'google') return nativeModel(new GeminiAdapter(config, this.fetcher));
+    return openAIModel(config, this.fetcher);
   }
 
   async probe(signal?: AbortSignal) {
-    const model = this.adapter();
-    let replied = false;
-    for await (const event of model.stream({ messages: [{ role: 'user', content: '请只回复 OK。' }] }, signal)) {
-      if (event.type === 'text' && event.text.trim()) replied = true;
-    }
-    if (!replied) throw new AppError('MODEL_PROTOCOL', '模型已响应，但没有返回可用的对话文本。', 502);
+    const reply = await runTextAgent(this.adapter(), 'Connection check', '', '请只回复 OK。', signal);
+    if (!reply.trim()) throw new AppError('MODEL_PROTOCOL', '模型已响应，但没有返回可用的对话文本。', 502);
     return { connected: true as const };
   }
 }

@@ -1,9 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
-import type { ModelRequest } from '../../../contracts/demo.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';
 import type { WorkspaceView } from '../../../contracts/workspace.ts';
 import { titleOf, valuesFor } from '../../../client/wiki.ts';
+
+type ModelRequest = { messages: { role: string; content: string }[]; tools?: unknown[] };
 
 function latch() {
   let resolve!: () => void;

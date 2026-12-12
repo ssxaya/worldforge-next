@@ -73,3 +73,17 @@ test('frontend and client depend only on public contracts, with authored styles 
     assert(!source.includes('style={{'), file);
   }
 });
+
+test('product agents and the SDK runner are constructed only in the shared runtime', async () => {
+  const directory = path.join(root, 'backend/server');
+  const constructors: string[] = [];
+  for (const file of await readdir(directory, { recursive: true })) {
+    if (!file.endsWith('.ts')) continue;
+    const source = await readFile(path.join(directory, file), 'utf8');
+    for (const match of source.matchAll(/\bnew\s+(Agent|Runner)\s*\(/g)) constructors.push(file + ':' + match[1]);
+    if (file !== 'agent-runtime.ts') {
+      assert.doesNotMatch(source, /import\s*\{[^}]*\b(?:run|Runner)\b[^}]*\}\s*from\s*['"]@openai\/agents(?:-core)?['"]/, file);
+    }
+  }
+  assert.deepEqual(constructors.sort(), ['agent-runtime.ts:Agent', 'agent-runtime.ts:Runner']);
+});

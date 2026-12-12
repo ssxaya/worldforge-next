@@ -1,12 +1,9 @@
-import { Agent, MaxTurnsExceededError, ModelBehaviorError, Runner, tool, type AgentInputItem } from '@openai/agents-core';
+import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool, type AgentInputItem } from '@openai/agents-core';
 import { z } from 'zod';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
-import type { ModelAdapter, ModelRequest } from '../../contracts/demo.ts';
 import { AppError } from '../core/errors.ts';
-import { AgentsModel } from './agents-model.ts';
+import { runAgent, type TaskAgent } from './agent-runtime.ts';
 import { modelReplySchema } from './collaboration-schema.ts';
-
-const runner = new Runner({ tracingDisabled: true, traceIncludeSensitiveData: false });
 
 function leadingSuggestionMessage(args: string) {
   // Match whole JSON string characters only, even when a chunk ends inside an escape.
@@ -14,7 +11,7 @@ function leadingSuggestionMessage(args: string) {
   return match ? JSON.parse(`"${match[1]}"`) as string : undefined;
 }
 
-export async function askCreationAgent<Context>(adapter: ModelAdapter, system: string, history: ModelRequest['messages'],
+export async function askCreationAgent<Context>(adapter: Model, system: string, input: AgentInputItem[],
   signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context) => void,
   phased: boolean, checkAccess: () => void, preview?: (text: string) => void) {
   let context: Context | undefined, validated: CreationReply | undefined, interrupted: unknown;
@@ -36,12 +33,14 @@ export async function askCreationAgent<Context>(adapter: ModelAdapter, system: s
     return reason;
   }
 
-  const agent = new Agent({
+  const agent: TaskAgent = {
     name: 'WorldForge Creation', instructions: system,
-    model: new AgentsModel(adapter, () => { verify(); preview?.(''); }, 85_000, 1, preview && ((text, tool) => {
+    model: adapter, maxOutput: 85_000, maxCalls: 1,
+    beforeRequest: () => { verify(); preview?.(''); },
+    preview: preview && ((text, tool) => {
       const message = tool?.name === 'suggest_blueprint' ? leadingSuggestionMessage(tool.args) : undefined;
       if (message || text) preview(message || text);
-    })),
+    }),
     toolUseBehavior: () => validated
       ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
     tools: [tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
@@ -64,17 +63,12 @@ export async function askCreationAgent<Context>(adapter: ModelAdapter, system: s
         return '建议已通过格式与出处校验。';
       },
     })],
-  });
-  const input = history.flatMap<AgentInputItem>(message => {
-    if (message.role === 'user') return [{ role: 'user', content: message.content }];
-    if (message.role === 'assistant') return [{ role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: message.content }] }];
-    return [];
-  });
+  };
   try {
-    let result = await runner.run(agent, input, { signal, maxTurns: 5 });
+    let result = await runAgent(agent, input, 5, signal);
     if (phased && !validated && !correction) {
       correction = true;
-      result = await runner.run(agent, [...result.history, { role: 'user', content: '请用 suggest_blueprint 返回这一轮的草案成果。' }], { signal, maxTurns: 3 });
+      result = await runAgent(agent, [...result.history, { role: 'user', content: '请用 suggest_blueprint 返回这一轮的草案成果。' }], 3, signal);
     }
     if (validated) return validated;
     if (phased) throw new AppError('MODEL_OUTPUT', '请用 suggest_blueprint 返回这一轮的草案成果。', 422);

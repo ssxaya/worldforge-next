@@ -1,6 +1,6 @@
 import { AppError } from '../core/errors.ts';
-import type { ModelAdapter, ModelEvent, ModelRequest } from '../../contracts/demo.ts';
-import type { ModelConfig } from './model-adapter.ts';
+import type { ModelAdapter, ModelEvent, ModelRequest } from './native-model.ts';
+import type { ModelConfig } from './creation-model.ts';
 import { incompleteModelStream, modelFrames } from './model-stream.ts';
 
 type GeminiPart = Record<string, unknown> & { text?: string; thought?: boolean; functionCall?: { id?: string; name?: string; args?: object } };
@@ -57,14 +57,13 @@ export class GeminiAdapter implements ModelAdapter {
     const parts: GeminiPart[] = [];
     let reason: string | undefined;
     for await (const frame of modelFrames(url, { 'x-goog-api-key': this.config.apiKey }, body, signal, this.fetcher, hasGeminiProgress)) {
-      if (frame === '[DONE]') break;
       if (frame.error || frame.promptFeedback?.blockReason) throw new AppError('MODEL_PROVIDER', 'Gemini 未能完成本次请求。', 502);
       const candidate = frame.candidates?.[0];
       for (const part of candidate?.content?.parts ?? []) {
         const index = parts.push(part) - 1;
         if (part.text && !part.thought) yield { type: 'text', text: part.text };
         if (part.functionCall?.name) yield {
-          type: 'tool', index, id: part.functionCall.id ?? 'worldforge-generated-' + index, name: part.functionCall.name,
+          type: 'tool', id: part.functionCall.id ?? 'worldforge-generated-' + index, name: part.functionCall.name,
           arguments: JSON.stringify(part.functionCall.args ?? {}),
         };
       }
