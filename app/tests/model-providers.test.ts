@@ -24,6 +24,43 @@ async function collect<T>(stream: AsyncIterable<T>) {
   return events;
 }
 
+test('chat envelopes above 4 MB do not truncate a small reply, but oversized deltas still fail', async () => {
+  const config = { baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' };
+  const frame = { id: 'chatcmpl-' + 'a'.repeat(48), object: 'chat.completion.chunk', created: 1234567890,
+    model: 'fixture', system_fingerprint: 'fp_' + 'b'.repeat(32),
+    choices: [{ index: 0, delta: { reasoning_content: '思' }, logprobs: null, finish_reason: null }] };
+  const batch = new TextEncoder().encode(('data: ' + JSON.stringify(frame) + '\n\n').repeat(200));
+  assert.ok(batch.length * 80 > 4_000_000);
+  const adapter = openAIModel(config, async () => new Response(new ReadableStream({
+    start(controller) {
+      for (let i = 0; i < 80; i++) controller.enqueue(batch);
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"完成"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+      controller.close();
+    },
+  }), { headers: { 'content-type': 'text/event-stream' } }));
+  const reply = await adapter.getResponse(sdkRequest);
+  assert.ok(reply.output.some(item => item.type === 'message' && item.role === 'assistant' &&
+    item.content.some(part => part.type === 'output_text' && part.text === '完成')));
+
+  const large = { choices: [{ delta: { reasoning_content: 'x'.repeat(850_000) } }] };
+  const excessive = openAIModel(config, async () => sse(...Array(5).fill(large), '[DONE]'));
+  await assert.rejects(excessive.getResponse(sdkRequest), { code: 'MODEL_PROTOCOL', message: '模型回复超过大小限制。' });
+});
+
+test('chat framing alone cannot exceed the transport limit', async () => {
+  const comment = new TextEncoder().encode(': ' + 'x'.repeat(500_000) + '\n\n');
+  let sent = 0;
+  const adapter = openAIModel({ baseUrl: 'https://fixture.invalid', apiKey: '', model: 'fixture' }, async () =>
+    new Response(new ReadableStream({
+      pull(controller) {
+        if (++sent > 70) controller.close();
+        else controller.enqueue(comment);
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } }));
+  await assert.rejects(adapter.getResponse(sdkRequest), { code: 'MODEL_PROTOCOL', message: '模型消息流超过传输大小限制。' });
+  assert.ok(sent < 70);
+});
+
 test('DeepSeek reasoning and tool output keep an active stream alive beyond six minutes', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { fetcher, send } = streamFixture();

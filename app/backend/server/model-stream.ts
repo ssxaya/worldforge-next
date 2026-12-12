@@ -2,7 +2,10 @@ import { _iterSSEMessages } from 'openai/core/streaming';
 import { AppError } from '../core/errors.ts';
 
 const maxFrameSize = 1_000_000;
-const maxStreamSize = 4_000_000;
+export const maxStreamSize = 4_000_000;
+// Chat gateways repeat IDs, timestamps and model metadata for each token.
+// Bound the transport separately from the decoded chat deltas.
+const maxChatTransportSize = 32_000_000;
 const idleMs = 90_000;
 
 async function unsupportedTools(response: Response, hasTools: boolean) {
@@ -19,7 +22,7 @@ async function unsupportedTools(response: Response, hasTools: boolean) {
 type Connection = { fetch: typeof fetch; signal: AbortSignal; progress: () => void };
 
 export async function* modelConnection<T>(signal: AbortSignal | undefined, fetcher: typeof fetch, hasTools: boolean,
-  run: (connection: Connection) => AsyncIterable<T>): AsyncIterable<T> {
+  run: (connection: Connection) => AsyncIterable<T>, protocol?: 'chat-completions'): AsyncIterable<T> {
   const idle = new AbortController();
   const combined = signal ? AbortSignal.any([signal, idle.signal]) : idle.signal;
   let timer = setTimeout(() => idle.abort(), idleMs);
@@ -51,7 +54,9 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
     const bounded = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         bytes += chunk.byteLength;
-        if (bytes > maxStreamSize) throw new AppError('MODEL_PROTOCOL', '模型回复超过大小限制。', 502);
+        if (bytes > (protocol === 'chat-completions' ? maxChatTransportSize : maxStreamSize)) {
+          throw new AppError('MODEL_PROTOCOL', '模型消息流超过传输大小限制。', 502);
+        }
         controller.enqueue(chunk);
       },
     }), { signal: requestSignal });

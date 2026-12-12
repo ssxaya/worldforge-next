@@ -8,7 +8,7 @@ import type { ResponseStreamEvent } from 'openai/resources/responses/responses';
 import { AppError } from '../core/errors.ts';
 import { streamingModel } from './agent-runtime.ts';
 import type { ModelConfig } from './creation-model.ts';
-import { incompleteModelStream, modelConnection, readFrames } from './model-stream.ts';
+import { incompleteModelStream, maxStreamSize, modelConnection, readFrames } from './model-stream.ts';
 
 function hasResponseProgress(frame: ResponseStreamEvent) {
   switch (frame.type) {
@@ -35,9 +35,12 @@ function hasResponseProgress(frame: ResponseStreamEvent) {
 // these fields before the Agents SDK selects choice 0 and assembles tool calls.
 async function* chatChunks(response: Response, controller: AbortController) {
   let finish: string | undefined, tools = false, done = false;
+  let deltaBytes = 0;
   for await (const chunk of readFrames<ChatCompletionChunk>(response, controller, () => { done = true; })) {
     if ('error' in chunk && chunk.error) throw new AppError('MODEL_PROVIDER', '模型服务报告执行失败。', 502);
     for (const [i, choice] of (chunk.choices ?? []).entries()) {
+      if (choice.delta) deltaBytes += Buffer.byteLength(JSON.stringify(choice.delta));
+      if (deltaBytes > maxStreamSize) throw new AppError('MODEL_PROTOCOL', '模型回复超过大小限制。', 502);
       choice.index ??= i;
       if (choice.index !== 0) continue;
       const delta = choice.delta;
@@ -140,5 +143,5 @@ export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch):
       yield event;
     }
     if (!completed) incompleteModelStream();
-  }));
+  }, responses ? undefined : 'chat-completions'));
 }
