@@ -1,3 +1,4 @@
+import { agentLogRequest, agentLogSchema } from '../../contracts/agent-log.ts';
 import { z } from 'zod';
 import { API_VERSION, API } from '../../contracts/api.ts';
 import { collaborationSchema, agentActionSchema } from './collaboration-schema.ts';
@@ -47,6 +48,7 @@ export const openApiDocument = {
     '/api/demo/tasks/{id}/resume': { post: { ...endpoint('显式继续原演示任务', z.object({ taskId: z.string() }), undefined, 202), parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] } },
     [API.collaboration]: { get: endpoint('读取默认/会话设置、保护和真实准备任务', collaborationSchema) },
     [API.agentActions]: { post: endpoint('用户调整设置、内容保护与任务授权；准备任务进入服务端统一执行', collaborationSchema, agentActionSchema) },
+    [API.agentLog]: { post: endpoint('导出本机协作任务与运行日志，完整模式包含创作内容', agentLogSchema, agentLogRequest) },
     [API.modelSettings]: { get: endpoint('读取配置的模型服务商、地址、名称和状态', modelSettingsSchema), put: endpoint('选择官方模型或自定义 OpenAI 兼容接口，并更新写入专用的密钥', modelSettingsSchema, modelSettingsInput) },
     [API.modelProbe]: { post: endpoint('发送不含项目资料的测试消息', z.object({ connected: z.literal(true) }), z.strictObject({})) },
     [API.agentEvents]: { get: { summary: 'SSE协作完整快照；事件collaboration，重连核对当前状态，不承诺历史重放', responses: { 200: { description: '当前协作状态', content: { 'text/event-stream': { schema: { type: 'string' } } } }, ...errors } } },

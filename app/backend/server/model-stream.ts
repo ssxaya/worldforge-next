@@ -1,3 +1,4 @@
+import { currentRun, logEvent } from './agent-log.ts';
 import { _iterSSEMessages } from 'openai/core/streaming';
 import { AppError } from '../core/errors.ts';
 
@@ -31,6 +32,9 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
     timer = setTimeout(() => idle.abort(), idleMs);
   }
   let connected = false;
+  const started = Date.now();
+  const runLog = currentRun();
+  const bytesBefore = runLog?.bytesReceived ?? 0;
   // The client wraps fetch errors. Keep the sanitized provider error for the task.
   let failure: AppError | undefined;
   const guardedFetch: typeof fetch = async (url, init) => {
@@ -38,6 +42,8 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
     requestSignal.throwIfAborted();
     const response = await fetcher(url, { ...init, signal: requestSignal, redirect: 'error' });
     connected = true;
+    if (runLog) runLog.httpStatus = response.status;
+    logEvent('http', { status: response.status });
     if (!response.ok) {
       const unsupported = await unsupportedTools(response, hasTools);
       if (!response.body?.locked) await response.body?.cancel();
@@ -54,6 +60,7 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
     const bounded = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         bytes += chunk.byteLength;
+        if (runLog) runLog.bytesReceived += chunk.byteLength;
         if (bytes > (protocol === 'chat-completions' ? maxChatTransportSize : maxStreamSize)) {
           throw new AppError('MODEL_PROTOCOL', '模型消息流超过传输大小限制。', 502);
         }
@@ -77,6 +84,9 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
   } finally {
     clearTimeout(timer);
     idle.abort();
+    if (runLog) logEvent('stream_end', {
+      bytesReceived: runLog.bytesReceived - bytesBefore, elapsedMs: Math.max(0, Date.now() - started),
+    });
   }
 }
 

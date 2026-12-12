@@ -1,3 +1,4 @@
+import { downloadFile } from '../download.ts';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { command, encodeBytes, encodeText, moveResources, resourceChange, resourceText, textResourceKind } from '../../../client/wiki.ts';
 import type { Resource, WorkspaceCommand, WorkspaceState } from '../../../contracts/workspace.ts';
@@ -109,10 +110,7 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
   function download() {
     if (!bytes.data || !file) return;
     const original = Uint8Array.from(atob(bytes.data.content), character => character.charCodeAt(0));
-    const href = URL.createObjectURL(new Blob([original], { type: bytes.data.mime }));
-    const link = document.createElement('a');
-    link.href = href; link.download = file.path.split('/').at(-1) ?? '原件';
-    link.click(); setTimeout(() => URL.revokeObjectURL(href), 1000);
+    downloadFile(new Blob([original], { type: bytes.data.mime }), file.path.split('/').at(-1) ?? '原件');
   }
   async function apply(kind: 'move' | 'copy' | 'replace') {
     if (busy || !file || !listing.data) return;

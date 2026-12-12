@@ -1,3 +1,4 @@
+import type { AgentLogExport } from '../contracts/agent-log.ts';
 import type { AgentAction, CollaborationView } from '../contracts/collaboration.ts';
 import { API } from '../contracts/api.ts';
 import type { Health, TaskAccepted } from '../contracts/api.ts';
@@ -28,6 +29,7 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
   return {
     collaboration: () => request<CollaborationView>(API.collaboration),
     agentAction: (action: AgentAction) => request<CollaborationView>(API.agentActions, 'POST', action),
+    exportAgentLog: (mode: AgentLogExport['mode']) => request<AgentLogExport>(API.agentLog, 'POST', { mode }),
     modelSettings: () => request<ModelSettings>(API.modelSettings),
     saveModelSettings: (settings: ModelSettingsInput) => request<ModelSettings>(API.modelSettings, 'PUT', settings),
     probeModel: () => request<{ connected: true }>(API.modelProbe, 'POST', {}),

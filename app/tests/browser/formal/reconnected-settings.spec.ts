@@ -24,6 +24,11 @@ test('the accepted settings and task surfaces use real permission and protection
   await page.reload();
   await page.getByRole('button', { name: '取消保护' }).click();
   await expect.poll(async () => (await read()).protections.find(item => item.target.id === entry)?.enabled).toBe(false);
+  await page.getByRole('navigation', { name: '设置' }).getByRole('link', { name: '模型连接' }).click();
+  const log = page.getByRole('region', { name: 'Agent 测试日志' });
+  const download = page.waitForEvent('download');
+  await log.getByRole('button', { name: '下载完整开发日志' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^worldforge-agent-full-.*[.]json$/);
   await page.getByRole('link', { name: '任务', exact: true }).click();
   await expect(page.getByRole('heading', { name: '任务', exact: true })).toBeVisible();
 });

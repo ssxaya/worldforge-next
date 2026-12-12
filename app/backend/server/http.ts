@@ -1,3 +1,4 @@
+import { agentLogRequest } from '../../contracts/agent-log.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -71,13 +72,17 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       if (url.pathname === '/api/health' && req.method === 'GET') { json(res, 200, { status: 'ok', stage: 'S1.3', model: 'demo', apiVersion: API_VERSION }); return; }
       if (url.pathname === '/api/agent/state' && req.method === 'GET') { json(res, 200, collaboration.read()); return; }
       if (url.pathname === '/api/agent/actions' && req.method === 'POST') { json(res, 200, collaboration.action(await body(req, 2_000_000))); return; }
+      if (url.pathname === API.agentLog && req.method === 'POST') {
+        const { mode } = agentLogRequest.parse(await body(req, 1024));
+        json(res, 200, collaboration.log.export(mode, collaboration.tasks())); return;
+      }
       if (url.pathname === API.modelSettings && req.method === 'GET') { json(res, 200, collaboration.model.read()); return; }
       if (url.pathname === API.modelSettings && req.method === 'PUT') { json(res, 200, collaboration.model.update(modelSettingsInput.parse(await body(req, 16_000)))); return; }
       if (url.pathname === API.modelProbe && req.method === 'POST') {
         z.strictObject({}).parse(await body(req, 1024));
         const controller = new AbortController();
         res.once('close', () => controller.abort());
-        json(res, 200, await collaboration.model.probe(controller.signal)); return;
+        json(res, 200, await collaboration.log.scope(undefined, collaboration.model.read(), () => collaboration.model.probe(controller.signal))); return;
       }
       if (url.pathname === '/api/agent/events' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

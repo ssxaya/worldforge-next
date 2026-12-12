@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createApplication } from '../backend/server/http.ts';
 import { createWorldForgeClient, ApiClientError } from '../client/index.ts';
+import { agentLogSchema } from '../contracts/agent-log.ts';
 import { API_VERSION } from '../contracts/api.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,6 +32,27 @@ test('independent API supports a framework-free client without serving a fronten
     assert.equal((await client.workspace()).state.worlds.length, 2);
     assert.deepEqual(await client.execute(sample.command), sample.receipt);
     assert.equal((await client.workspace()).history.length, 1);
+  } finally { await running.close(); }
+});
+
+test('agent logs require an explicit mode and allowed origin, and export does not mutate collaboration', async () => {
+  const running = await start();
+  try {
+    const client = createWorldForgeClient(running.url);
+    const before = await client.collaboration();
+    const post = (body: object, origin = running.url) => fetch(running.url + '/api/agent/log', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await post({})).status, 400);
+    assert.equal((await post({ mode: 'full' }, 'https://untrusted.example')).status, 403);
+    const response = await post({ mode: 'full' });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const log = agentLogSchema.parse(await response.json());
+    assert.equal(log.mode, 'full');
+    assert.deepEqual(log.runs, []);
+    assert.deepEqual(log.tasks, []);
+    assert.equal((await client.exportAgentLog('summary')).mode, 'summary');
+    assert.deepEqual(await client.collaboration(), before);
   } finally { await running.close(); }
 });
 

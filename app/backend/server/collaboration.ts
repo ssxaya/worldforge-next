@@ -1,3 +1,4 @@
+import { AgentLog } from './agent-log.ts';
 import { assistant, user } from '@openai/agents-core';
 import { EventEmitter } from 'node:events';
 import { ZodError } from 'zod';
@@ -21,6 +22,7 @@ import { assertCreationBaseline } from './creation-baseline.ts';
 const terminal = new Set(['completed', 'cancelled', 'conflict', 'failed']);
 function fail(code: string, message: string, status = 409): never { throw new AppError(code, message, status); }
 export class Collaboration {
+  readonly log = new AgentLog();
   readonly events = new EventEmitter();
   private active = new Map<string, Promise<void>>();
   private modelCalls = new Map<string, AbortController>();
@@ -418,7 +420,7 @@ export class Collaboration {
       const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
       const full = task.policy ? task.fullWorldGrant : worldId ? session.fullWorldGrants?.includes(worldId) : undefined;
       this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, fullWorldGrant: full, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
-      const run = Promise.resolve().then(() => this.run(task.id)).finally(() => { this.active.delete(session.id); if (!this.closing) void this.pump(); });
+      const run = Promise.resolve().then(() => this.log.scope(task.id, this.model.read(), () => this.run(task.id))).finally(() => { this.active.delete(session.id); if (!this.closing) void this.pump(); });
       this.active.set(session.id, run);
     }
   }

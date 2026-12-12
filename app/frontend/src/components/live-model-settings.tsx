@@ -1,3 +1,5 @@
+import { Download } from 'lucide-react';
+import { downloadFile } from '../download.ts';
 import { forwardRef, useId, useState } from 'react';
 import { modelProviders, type ModelProvider, type ModelSettings } from '../../../contracts/creation-chat.ts';
 import { api } from '../api.ts';
@@ -16,8 +18,42 @@ export const ModelSettingsPanel = forwardRef<DirtyHandle, { active: boolean; cha
     <ReadStatus {...settings} />
     {settings.data?.configurationWarning && <p role="alert">{settings.data.configurationWarning}</p>}
     {settings.data && <ModelForm key={settings.data.revision} ref={ref} settings={settings.data} saved={() => { settings.retry(); changed(); }} />}
+    <AgentLogDownload />
   </section>;
 });
+
+function AgentLogDownload() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  async function download(mode: 'full' | 'summary') {
+    if (busy) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const log = await api.exportAgentLog(mode);
+      const stamp = log.exportedAt.replace(/[:.]/g, '-');
+      downloadFile(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }),
+        'worldforge-agent-' + mode + '-' + stamp + '.json');
+      const limited = log.droppedRuns > 0 || log.runs.some(run => run.truncated);
+      setNotice('已请求下载，包含 ' + log.tasks.length + ' 条任务和 ' + log.runs.length + ' 次运行。' +
+        (limited ? '日志达到容量上限，部分记录已省略。' : ''));
+    } catch (cause) { setError(errorText(cause)); }
+    finally { setBusy(false); }
+  }
+  return <section className="settings-section" aria-label="Agent 测试日志">
+    <h3 className="pt-4 font-medium">Agent 测试日志</h3>
+    <p className="settings-help">覆盖本机所有世界，最多保留最近 100 条任务和 200 次运行。运行详情会在服务重启后清空。</p>
+    <p className="settings-help">完整日志含提示词、引用原文、回复和工具调用，分享前请检查内容。精简日志仅含状态和统计信息。</p>
+    <div className="settings-actions">
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void download('full')}>
+        <Download aria-hidden="true" />下载完整开发日志
+      </Button>
+      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void download('summary')}>下载精简日志</Button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+    {(busy || notice) && <p role="status">{busy ? '正在整理日志…' : notice}</p>}
+  </section>;
+}
 
 const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): void }>(function ModelForm({ settings, saved }, ref) {
   const formId = useId();

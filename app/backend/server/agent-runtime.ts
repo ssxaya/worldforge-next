@@ -1,3 +1,4 @@
+import { currentRun, logEvent, recordAgentRun } from './agent-log.ts';
 import { Agent, Runner, Usage, type AgentInputItem, type AgentOptions, type Model, type ModelRequest, type protocol } from '@openai/agents-core';
 import { AppError } from '../core/errors.ts';
 
@@ -61,31 +62,48 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
   return streamingModel(async function* (request) {
     request.signal?.throwIfAborted();
     beforeRequest?.();
+    const run = currentRun();
+    if (run) {
+      run.requests++;
+      logEvent('request', { instructions: request.systemInstructions,
+        input: typeof request.input === 'string' ? request.input : request.input.filter(item => item.type !== 'reasoning'),
+        tools: request.tools.map(tool => tool.type === 'function' ? { name: tool.name, parameters: tool.parameters } : { type: tool.type }) });
+    }
     let text = '', name = '', args = '';
-    for await (const event of model.getStreamedResponse(request)) {
-      request.signal?.throwIfAborted();
-      if (event.type === 'output_text_delta') {
-        text += event.delta;
-        if (text.length > maxOutput) throw new OutputLimitError();
-        preview?.(text);
-      }
-      // Preview only the beginning of a suggestion. The SDK assembles and executes the call.
-      if (preview && event.type === 'model' && event.providerData?.rawModelEventSource === 'openai-chat-completions') {
-        const frame = event.event as import('openai/resources/chat').ChatCompletionChunk;
-        const call = frame.choices?.[0]?.delta?.tool_calls?.[0]?.function;
-        if (call && args.length < 1024) {
-          name += call.name ?? '';
-          args += (call.arguments ?? '').slice(0, 1024);
-          preview(text, { name, args });
+    try {
+      for await (const event of model.getStreamedResponse(request)) {
+        request.signal?.throwIfAborted();
+        if (event.type === 'output_text_delta') {
+          text += event.delta;
+          if (text.length > maxOutput) throw new OutputLimitError();
+          preview?.(text);
         }
-      }
-      if (event.type === 'response_done') {
-        checkOutput(request, event.response.output, maxCalls, maxOutput);
-        for (const item of event.response.output) {
-          if (item.type === 'function_call') preview?.(text, { name: item.name, args: item.arguments });
+        // Preview only the beginning of a suggestion. The SDK assembles and executes the call.
+        if (preview && event.type === 'model' && event.providerData?.rawModelEventSource === 'openai-chat-completions') {
+          const frame = event.event as import('openai/resources/chat').ChatCompletionChunk;
+          const call = frame.choices?.[0]?.delta?.tool_calls?.[0]?.function;
+          if (call && args.length < 1024) {
+            name += call.name ?? '';
+            args += (call.arguments ?? '').slice(0, 1024);
+            preview(text, { name, args });
+          }
         }
+        if (event.type === 'response_done') {
+          if (run) {
+            const output = event.response.output.filter(item => item.type !== 'reasoning');
+            run.toolCalls += output.filter(item => item.type === 'function_call').length;
+            logEvent('response', { output, usage: event.response.usage });
+          }
+          checkOutput(request, event.response.output, maxCalls, maxOutput);
+          for (const item of event.response.output) {
+            if (item.type === 'function_call') preview?.(text, { name: item.name, args: item.arguments });
+          }
+        }
+        yield event;
       }
-      yield event;
+    } catch (error) {
+      if (run && (text || args)) logEvent('partial', { text, tool: name, argumentPreview: args });
+      throw error;
     }
   });
 }
@@ -93,6 +111,11 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
 export type TaskAgent = Pick<AgentOptions, 'name' | 'instructions' | 'tools' | 'toolUseBehavior'> & Limits & { model: Model };
 
 export async function runAgent(options: TaskAgent, input: string | AgentInputItem[], maxTurns: number,
+  signal?: AbortSignal, onText?: (text: string) => void) {
+  return recordAgentRun(options.name, signal, () => executeAgent(options, input, maxTurns, signal, onText));
+}
+
+async function executeAgent(options: TaskAgent, input: string | AgentInputItem[], maxTurns: number,
   signal?: AbortSignal, onText?: (text: string) => void) {
   const { name, instructions, model, tools, toolUseBehavior } = options;
   const agent = new Agent({ name, instructions, tools, toolUseBehavior, model: guardedModel(model, options) });
@@ -104,6 +127,7 @@ export async function runAgent(options: TaskAgent, input: string | AgentInputIte
     const receive = (async () => {
       try {
         for await (const event of result) {
+          if (event.type === 'run_item_stream_event' && event.name === 'tool_output') logEvent('tool_result', event.item.rawItem);
           if (event.type === 'raw_model_stream_event' && event.data.type === 'output_text_delta') onText?.(event.data.delta);
         }
       } catch (error) { lifetime.abort(); throw error; }
