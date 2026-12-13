@@ -248,8 +248,10 @@
 .assistant-task-state [role="alert"] { color: var(--destructive); }
 .assistant-task-state button { justify-self: start; }
 .assistant-task-progress { display: flex; align-items: baseline; gap: .35em; min-width: 0; white-space: nowrap; }
-.assistant-task-step { overflow: hidden; text-overflow: ellipsis; }
-.assistant-task-preview { display: flex; justify-content: end; min-width: 0; overflow: hidden; }
+.assistant-task-progress:has(.assistant-task-preview) { flex-wrap: wrap; }
+.assistant-task-step { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.assistant-task-preview + .assistant-task-step { flex-basis: 100%; color: var(--muted-foreground); }
+.assistant-task-preview { flex: 1 1 0; display: flex; justify-content: end; min-width: 0; overflow: hidden; }
 .assistant-task-preview > span { flex: none; }
 
 @media (prefers-reduced-motion: no-preference) {

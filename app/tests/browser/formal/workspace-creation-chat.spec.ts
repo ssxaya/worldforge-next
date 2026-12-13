@@ -190,6 +190,8 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     beginPartial.resolve();
     const preview = progress.locator('.assistant-task-preview');
     await expect(preview).toContainText('正在生成部分回复');
+    await expect(progress.locator('.assistant-task-step')).toBeVisible();
+    await expect(progress.locator('.assistant-task-step')).toContainText('正在生成世界结构');
     await expect(dock.locator('.assistant-message')).toHaveCount(0);
     await expect(dock).not.toContainText('内部推理');
     expect(await preview.evaluate(row => row.scrollHeight === row.clientHeight && getComputedStyle(row).whiteSpace === 'nowrap')).toBe(true);

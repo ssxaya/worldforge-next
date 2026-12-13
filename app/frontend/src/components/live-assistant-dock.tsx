@@ -143,10 +143,9 @@ export function LiveAssistantDock({
               {running ? <p className="assistant-task-progress" role="status">
                 <span>正在分析<span className="assistant-task-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
                 <span aria-hidden="true">·</span>
-                {latest.conversation && latest.partialReply ? <>
-                  <span className="sr-only">{latest.step}</span>
-                  <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>
-                </> : <span className="assistant-task-step">{latest.step}</span>}
+                {latest.conversation && latest.partialReply &&
+                  <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>}
+                <span className="assistant-task-step">{latest.step}</span>
               </p> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && <p role="alert">{latest.error}</p>}
               {canResume && budget !== undefined && <label>本次继续最多调用 <input aria-label="继续调用上限" className="w-20" type="number" min={3} max={10000} value={budget || ''}

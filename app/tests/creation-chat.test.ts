@@ -104,9 +104,11 @@ test('foundation corrects missing output, cites the manuscript and connects an e
     const sourceId = crypto.randomUUID();
     f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: sourceId, worldId: f.worldId, path: '守则.md', mime: 'text/markdown', content: encodeText('值夜团守北门。') }]));
     const task = f.prepare('suggest', [{ worldId: f.worldId, resourceId: sourceId, version: 1 }]);
+    let indexed = false;
     const basis = { kind: 'source', sourceIndex: 0, excerpt: '值夜团守北门。' } as const;
     let round = 0;
     f.model.adapter = () => nativeModel({ async *stream(request) {
+      indexed = !!request.tools?.some(t=>t.name==='search_files');
       if (++round === 1) yield { type: 'text', text: '你想建什么世界？' };
       else if (round === 2) yield { type: 'tool', id: 'read', name: 'read_world', arguments: '{}' };
       else {
@@ -123,6 +125,7 @@ test('foundation corrects missing output, cites the manuscript and connects an e
     f.service.action({ ...task, request: { ...task.request, phase: 'foundation' } });
     const proposal = await f.wait(task.id, t => t.status === 'completed');
     assert.equal(round, 3);
+    assert.equal(indexed,true,'legacy quotes must be searchable');
     assert.equal(f.repo.read().objects.length, 2);
     const { blueprint, structure } = proposal.conversation!.reply!;
     assert.deepEqual(structure?.entries[0]?.basis, { ...basis, start: 0, end: basis.excerpt.length });
@@ -613,7 +616,9 @@ test('foundation keeps valid candidates across a malformed batch, restart and cr
     const header = { message:'已整理', blueprint:'列岛', assessment:{ established:['列岛'], deferred:[] } };
     let round = 0;
     const requests: ModelRequest[] = [];
+    const steps:string[] = [];
     f.model.adapter = () => nativeModel({ async *stream(request) {
+      steps.push(f.service.task(task.id).step);
       requests.push(request);
       if (!request.messages.some(m => m.role === 'tool')) {
         yield {type:'tool', id:'r', name:'read_world', arguments:'{}'};
@@ -633,6 +638,8 @@ test('foundation keeps valid candidates across a malformed batch, restart and cr
     const params = requests[0]!.tools!.find(t=>t.name==='suggest_blueprint')!.parameters;
     assert.match(JSON.stringify(params),/"maxItems":12/);
     const feedback = requests.at(-1)!.messages.at(-1)!.content;
+    assert.match(steps[1]!,/生成世界结构/);
+    assert.match(steps[2]!,/自动纠正.*31 个条目/);
     assert.match(feedback,/entries.*32.*12/);
     assert.match(feedback,/relations.*30.*16/);
     assert.match(feedback,/entries\[4\].fields.*8.*6/);

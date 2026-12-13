@@ -92,6 +92,13 @@ export class SpaceReading {
     return { ...label(file), text: !file.start && file.end === file.size ? file.summary :
       this.index.read(file,file.start,Math.min(file.start+480,file.end)) };
   }
+  // Old compose clients sent plain text references without an import mode.
+  // Keep their resumable manuscript notes, sourcing the exact selection from the same index.
+  legacySelections() {
+    if (this.request.materials || this.files.length > 12 || this.files.some(f=>f.format!=='text') ||
+        this.files.reduce((size,f)=>size+f.end-f.start,0)>1_000_000) return;
+    return this.files.map(f=>this.excerpt(f,f.start,f.end));
+  }
   overview<T>(base: T) {
     const folders = new Map<string,number>();
     for (const f of this.files) {
@@ -143,6 +150,7 @@ export class SpaceReading {
       tool({ name:'search_files',description:'Search authorized paragraphs by subject or keywords.',
         parameters:z.object({query:keyword}),execute:async ({query}) => {
           this.check();
+          this.progress('正在检索已授权资料');
           const hits = this.hits(query,false);
           if (this.vector) hits.push(...await this.vector.nearest(this.files,query));
           this.check();
@@ -152,7 +160,7 @@ export class SpaceReading {
         parameters:z.object({query:keyword}),execute:({query}) => { this.check(); return this.render(this.hits(query,true),query); }}),
       tool({ name:'read_file',description:'Read a passage by absolute UTF-16 offset in one authorized file.',
         parameters:z.object({sourceIndex:number,start:number,length:z.int().min(1).max(6000)}),
-        execute:({sourceIndex,start,length}) => { this.check(); return this.excerpt(this.file(sourceIndex),start,start+length); }}),
+        execute:({sourceIndex,start,length}) => { this.check(); this.progress('正在读取资料片段'); return this.excerpt(this.file(sourceIndex),start,start+length); }}),
       tool({ name:'read_context',description:'Read surrounding text at a source coordinate.',
         parameters:z.object({sourceIndex:number,offset:number}),execute:({sourceIndex,offset}) => {
           this.check(); return this.excerpt(this.file(sourceIndex),offset-1600,offset+1600);

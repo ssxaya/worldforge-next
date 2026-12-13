@@ -389,7 +389,7 @@ export class Collaboration {
   private async compose(task: AgentTask) {
     const request = task.conversation!;
     const adapter = this.model.adapter(request.modelIdentity);
-    const indexed = Boolean(request.materials || request.quotes.length > 12 || request.quotes.some(q => {
+    const indexed = Boolean(request.materials || request.phase && request.quotes.length || request.quotes.some(q => {
       const saved = this.workspace.queries.resourceVersion(q.worldId,q.resourceId,q.version);
       return saved.chunked || saved.mime.includes('wordprocessingml') || saved.mime === 'application/pdf';
     }));
@@ -445,15 +445,18 @@ export class Collaboration {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();
         context = creationContext(this.workspace.queries, task, request,indexed);
-        if (reading) { reading.check(); return reading.overview(context.content); }
-        if (!request.phase) return context.content;
-        return prepareReading(context.content, adapter, controller.signal, request.prompt, {
+        reading?.check();
+        const overview = reading?.overview(context.content) ?? context.content;
+        if (!request.phase) return overview;
+        const legacy = reading?.legacySelections();
+        if (reading && !legacy) return overview;
+        return prepareReading(legacy ? {...overview,quotes:legacy} : context.content, adapter, controller.signal, request.prompt, {
           load: index => this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(task.id, index) as ReadingCheckpoint | undefined,
           save: (index, checkpoint, step) => this.db.transaction(() => {
             this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(task.id, index, checkpoint.offset, checkpoint.notes);
             this.putTask(task.id, { step });
           })(),
-        }, () => { checkAccess(); checkBaseline(); });
+        }, reading?.check ?? (() => { checkAccess(); checkBaseline(); }), reading?.charge);
       }, previous, controller.signal, () => context.content, reading?.check ?? (batches ? ()=>{checkAccess(); checkBaseline();} : checkAccess), showPreview, reading, batches), basedOnRevision: context.revision,
         ...(reading?.result ? { batchCount:reading.result.count, coverage:reading.result.total, candidateCount:reading.result.candidates } : {}) };
       if (reading) reading.check(); else checkAccess();
