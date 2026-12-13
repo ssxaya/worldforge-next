@@ -242,7 +242,66 @@ export function AssistantFrame({ floating, toggleFloating, close, children, sess
     setDragging(false)
   }
 
-  return (
+  const [size, setSize] = useState<{ width: number; height: number }>()
+  function measure() {
+    const el = panel.current!
+    return { x: el.offsetLeft, y: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight }
+  }
+  const resize = useRef<{ pointer: number; x: number; y: number; box: ReturnType<typeof measure> } | null>(null)
+  function fit(edge: string, box: ReturnType<typeof measure>, dx: number, dy: number) {
+    const grid = panel.current?.parentElement
+    if (!grid) return
+    if (edge === "divider") {
+      const main = grid.querySelector(".workspace-main")
+      const max = box.width + (main?.clientWidth ?? 0) - 272
+      grid.style.setProperty("--dock-size", `${Math.min(max, Math.max(292, box.width - dx)) + 8}px`)
+      return
+    }
+    const right = box.x + box.width
+    const bottom = box.y + box.height
+    const x = edge.includes("w") ? Math.max(8, Math.min(right - 310, box.x + dx)) : box.x
+    const y = edge.includes("n") ? Math.max(8, Math.min(bottom - 350, box.y + dy)) : box.y
+    const endX = edge.includes("e") ? Math.min(grid.clientWidth - 8, Math.max(x + 310, right + dx)) : right
+    const endY = edge.includes("s") ? Math.min(grid.clientHeight - 8, Math.max(y + 350, bottom + dy)) : bottom
+    setPosition({ x, y })
+    setSize({ width: endX - x, height: endY - y })
+  }
+
+  function handle(edge: string) {
+    const divider = edge === "divider"
+    const vertical = divider || edge === "w" || edge === "e"
+    const label = divider ? "调整编辑区与对话区宽度" : vertical ? "调整浮窗宽度" : "调整浮窗高度"
+    return <div key={edge} className={divider ? "assistant-divider" : "assistant-resize"} data-edge={edge}
+      role={edge.length === 2 ? undefined : "separator"} tabIndex={divider || edge === "w" || edge === "s" ? 0 : undefined}
+      aria-orientation={edge.length === 2 ? undefined : vertical ? "vertical" : "horizontal"}
+      aria-label={edge.length === 2 ? undefined : label} aria-controls="assistant-dock"
+      title="拖动调整大小，双击还原"
+      onDoubleClick={() => {
+        if (divider) panel.current?.parentElement?.style.removeProperty("--dock-size")
+        else { setPosition(undefined); setSize(undefined) }
+      }}
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0) return
+        event.preventDefault()
+        resize.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, box: measure() }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={event => {
+        const start = resize.current
+        if (start?.pointer === event.pointerId && event.currentTarget.hasPointerCapture(event.pointerId))
+          fit(edge, start.box, event.clientX - start.x, event.clientY - start.y)
+      }}
+      onLostPointerCapture={() => { resize.current = null }}
+      onKeyDown={event => {
+        const step = vertical ? { ArrowLeft: -16, ArrowRight: 16 }[event.key] : { ArrowUp: -16, ArrowDown: 16 }[event.key]
+        if (!step) return
+        event.preventDefault()
+        fit(edge, measure(), vertical ? step : 0, vertical ? 0 : step)
+      }} />
+  }
+
+  return <>
+    {!floating && handle("divider")}
     <aside
       ref={panel}
       className="assistant-dock"
@@ -254,6 +313,8 @@ export function AssistantFrame({ floating, toggleFloating, close, children, sess
           ? ({
               "--floating-left": `${position.x}px`,
               "--floating-top": `${position.y}px`,
+              "--panel-width": size && `${size.width}px`,
+              "--panel-height": size && `${size.height}px`,
             } as CSSProperties)
           : undefined
       }
@@ -339,8 +400,8 @@ export function AssistantFrame({ floating, toggleFloating, close, children, sess
           <PanelRightClose />
         </Button>
       </header>
-      <Separator />
       {children}
+      {floating && ["n", "s", "w", "e", "nw", "ne", "sw", "se"].map(handle)}
     </aside>
-  )
+  </>
 }

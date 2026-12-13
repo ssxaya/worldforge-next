@@ -9,6 +9,12 @@ import "./styles/assistant.css"
 import "./styles/ideation.css"
 import App from "./App.tsx"
 
+// A click may move focus programmatically. Keep the ring for keyboard navigation.
+document.addEventListener("pointerdown", () => document.documentElement.setAttribute("data-pointer", ""), true)
+document.addEventListener("keydown", event => {
+  if (!["Alt", "Control", "Meta", "Shift"].includes(event.key)) document.documentElement.removeAttribute("data-pointer")
+}, true)
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

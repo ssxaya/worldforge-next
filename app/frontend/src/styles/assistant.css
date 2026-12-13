@@ -42,8 +42,8 @@
   border-radius: 3px;
 }
 .assistant-dock[data-floating] {
-  --floating-width: min(392px, calc(100% - 24px));
-  --floating-height: min(620px, 78%);
+  --floating-width: min(var(--panel-width, 392px), calc(100% - 16px));
+  --floating-height: min(var(--panel-height, min(620px, 78%)), calc(100% - 16px));
   position: absolute;
   z-index: 20;
   grid-area: auto;
@@ -64,6 +64,31 @@
   border-radius: 12px;
   box-shadow: 0 10px 32px #0008;
 }
+.assistant-divider, .assistant-resize {
+  z-index: 3;
+  user-select: none;
+  touch-action: none;
+  outline-offset: -2px;
+}
+.assistant-divider {
+  grid-area: 1 / 4;
+  width: 8px;
+  margin: 14px 0 14px -8px;
+  cursor: col-resize;
+}
+.assistant-divider:is(:hover, :active, :focus-visible) {
+  background: linear-gradient(var(--ring), var(--ring)) center / 2px 100% no-repeat;
+}
+@media (max-width: 840px) { .assistant-divider { display: none; } }
+.assistant-resize { position: absolute; width: 14px; height: 14px; }
+.assistant-resize[data-edge*="n"] { top: 0; }
+.assistant-resize[data-edge*="s"] { bottom: 0; }
+.assistant-resize[data-edge*="w"] { left: 0; }
+.assistant-resize[data-edge*="e"] { right: 0; }
+.assistant-resize:is([data-edge="w"],[data-edge="e"]) { inset-block: 14px; width: 5px; height: auto; cursor: ew-resize; }
+.assistant-resize:is([data-edge="n"],[data-edge="s"]) { inset-inline: 14px; height: 5px; width: auto; cursor: ns-resize; }
+.assistant-resize:is([data-edge="nw"],[data-edge="se"]) { cursor: nwse-resize; }
+.assistant-resize:is([data-edge="sw"],[data-edge="ne"]) { cursor: nesw-resize; }
 .assistant-scroll {
   flex: 1;
   min-height: 0;
@@ -321,7 +346,7 @@
 .draft-references .source-link { text-align: left; margin: 0; color: var(--body-copy); }
 .draft-references[open] { max-height: min(24dvh, 164px); overflow-y: auto; }
 .draft-references .quote-list { max-height: none; overflow: visible; }
-.conversation-panel + .assistant-footer { max-height: 78%; overflow-y: auto; }
+.conversation-panel + .assistant-footer { max-height: calc(100% - var(--toolbar-height) - 48px); overflow-y: auto; scrollbar-width: thin; }
 .conversation-panel + .assistant-footer .assistant-model-trigger { flex: 1 1 0; }
 .quote-list {
   display: grid;

@@ -1,0 +1,50 @@
+import { test, expect, type Locator } from '@playwright/test';
+import { pageFor, seedWorld } from './workbench-fixtures.ts';
+
+test('dock and floating edges resize without losing keyboard focus cues', async ({ page, request }) => {
+  const world = await seedWorld(request, '北岸');
+  await page.setViewportSize({ width: 1527, height: 852 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(pageFor(world, 'wiki', 'overview'));
+  const toggle = page.getByRole('button', { name: /[展开收起]+世界功能/ });
+  await toggle.click();
+  await expect(toggle).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveCSS('outline-style', 'solid');
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  const dock = page.locator('#assistant-dock');
+  const main = page.locator('.workspace-main');
+  const box = async (target = dock) => (await target.boundingBox())!;
+  async function drag(target: Locator, dx: number, dy: number) {
+    const { x, y, width, height } = await box(target);
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + dx, y + height / 2 + dy, { steps: 5 });
+    await page.mouse.up();
+  }
+  await expect(dock).toBeVisible();
+  await expect(dock.locator('header + [data-slot=separator]')).toHaveCount(0);
+  const divider = page.locator('.assistant-divider');
+  const before = await box(), editor = await box(main);
+  await drag(divider, -90, 0);
+  expect((await box()).width).toBeCloseTo(before.width + 90, 0);
+  expect((await box(main)).width).toBeCloseTo(editor.width - 90, 0);
+  await divider.press('ArrowRight');
+  expect((await box()).width).toBeCloseTo(before.width + 74, 0);
+  await divider.dblclick();
+  expect((await box()).width).toBe(before.width);
+  await dock.getByRole('button', { name: '浮动 AI 面板' }).click();
+  const original = await box();
+  await drag(dock.locator('[data-edge=nw]'), -80, -24);
+  expect((await box()).width).toBeCloseTo(original.width + 80, 0);
+  expect((await box()).height).toBeCloseTo(original.height + 24, 0);
+  await drag(dock.locator('[data-edge=se]'), -40, -120);
+  expect((await box()).height).toBeCloseTo(original.height - 96, 0);
+  await page.setViewportSize({ width: 380, height: 440 });
+  const small = await box();
+  expect(small.x + small.width).toBeLessThanOrEqual(380);
+  expect(small.y + small.height).toBeLessThanOrEqual(440);
+  await expect(dock.getByLabel('向 AI 提问')).toBeInViewport();
+});

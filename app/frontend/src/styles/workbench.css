@@ -55,6 +55,11 @@ a:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+:root[data-pointer] :is(button, a, summary, [role="tab"], [role="button"], [role="separator"], [role="combobox"], [role="checkbox"], [role="menuitem"]):focus {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
 ::selection {
   color: var(--foreground);
   background: #494949;
@@ -89,7 +94,7 @@ a:focus-visible {
   --tree-column: 208px;
 }
 .workbench-grid[data-assistant="docked"] {
-  --assistant-column: 344px;
+  --assistant-column: clamp(300px, var(--dock-size, var(--dock-default, 344px)), calc(100% - var(--navigation-width) - var(--tree-column) - 282px));
 }
 .workspace-main {
   grid-column: 3;
@@ -226,7 +231,7 @@ a:focus-visible {
   background: transparent;
   border-color: transparent;
 }
-[data-formal] .open-tab:has(> [role="tab"]:focus-visible) {
+[data-formal] .open-tab:has(> [role="tab"]:focus-visible):not([data-pointer] *) {
   outline: 1px solid var(--ring);
   outline-offset: -2px;
 }
@@ -266,7 +271,7 @@ a:focus-visible {
 }
 @media (min-width: 841px) and (max-width: 1140px) {
   .workbench-grid[data-assistant="docked"] {
-    --assistant-column: 302px;
+    --dock-default: 302px;
     --tree-column: 0px;
   }
   .workbench-grid[data-assistant="docked"] .context-panel {
