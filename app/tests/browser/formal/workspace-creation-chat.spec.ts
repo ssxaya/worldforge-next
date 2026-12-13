@@ -23,6 +23,11 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
   const finishSuggestion = latch();
   let streamRetry = true;
   const provider = createServer(async (req, res) => {
+    if (req.method === 'GET') {
+      res.writeHead(req.url === '/v1/models' ? 200 : 404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'fixture-model' }, { id: 'other' }] }));
+      return;
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
     const input = JSON.parse(Buffer.concat(chunks).toString()) as ModelRequest;
@@ -95,6 +100,8 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await providers.getByRole('option', { name: 'Anthropic / Claude' }).click();
     await expect(settings.getByLabel('官方接口地址')).toHaveValue('https://api.anthropic.com/v1');
     await expect(settings.getByLabel('官方接口地址')).not.toBeEditable();
+    await page.route('**/api/agent/model/catalog', route => route.request().postDataJSON().provider === 'custom'
+      ? route.continue() : route.fulfill({ json: { models: [], fetchedAt: Date.now(), stale: false } }));
     await settings.getByLabel('模型密钥').fill('never-forward-this-key');
     await providerList.click();
     await providers.getByRole('option', { name: '自定义 OpenAI 兼容' }).click();
@@ -102,8 +109,15 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await expect(settings.getByLabel('模型密钥')).toHaveValue('');
     await settings.getByLabel('兼容接口地址').fill('http://127.0.0.1:' + address.port + '/v1/chat/completions');
-    await settings.getByLabel('模型名称').fill('fixture-model');
     await settings.getByLabel('模型密钥').fill('fixture-not-a-real-secret');
+    await settings.getByLabel('模型密钥').press('Tab');
+    await settings.getByText('查找并选择型号').press('Enter');
+    await settings.getByLabel('搜索型号').fill('fixture');
+    await settings.getByRole('button', { name: /fixture-model/ }).press('Enter');
+    await expect(settings.getByLabel('模型名称')).toHaveValue('fixture-model');
+    await settings.getByText('高级设置', { exact: true }).press('Enter');
+    await expect(settings.getByRole('combobox', { name: '新任务推理强度' })).toHaveText('自动');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await settings.getByRole('button', { name: '保存连接设置' }).click();
     await settings.getByRole('button', { name: '测试连接' }).click();
     await expect(settings.getByText('连接测试通过。')).toBeVisible();

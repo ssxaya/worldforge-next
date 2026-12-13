@@ -1,3 +1,7 @@
+.settings-page .model-catalog { display: grid; min-width: 0; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.model-catalog summary { cursor: pointer; padding-block: 8px; }
+.model-catalog-options { display: grid; max-height: 14rem; overflow: auto; margin-block: 6px; }
+.model-catalog-options button { justify-content: start; text-align: start; white-space: normal; height: auto; min-height: 34px; }
 .live-tab[hidden], .article-toolbar-slot:empty { display: none; }
 .entry-edit-actions { display: flex; gap: 4px; }
 .live-tab .live-box {

@@ -1,6 +1,8 @@
 import { Download } from 'lucide-react';
 import { downloadFile } from '../download.ts';
-import { forwardRef, useId, useState } from 'react';
+import { ModelCatalogPicker } from './model-catalog.tsx';
+import { SettingsSelect } from './settings-select.tsx';
+import { forwardRef, useId, useMemo, useState } from 'react';
 import { modelProviders, type ModelProvider, type ModelSettings } from '../../../contracts/creation-chat.ts';
 import { api } from '../api.ts';
 import { useDirtyGuard, type DirtyHandle } from '../hooks/useDirtyGuard.ts';
@@ -17,7 +19,7 @@ export const ModelSettingsPanel = forwardRef<DirtyHandle, { active: boolean; cha
   return <section aria-label="模型连接表单">
     <ReadStatus {...settings} />
     {settings.data?.configurationWarning && <p role="alert">{settings.data.configurationWarning}</p>}
-    {settings.data && <ModelForm key={settings.data.revision} ref={ref} settings={settings.data} saved={() => { settings.retry(); changed(); }} />}
+    {settings.data && <ModelForm active={active} key={settings.data.revision} ref={ref} settings={settings.data} saved={() => { settings.retry(); changed(); }} />}
     <AgentLogDownload />
   </section>;
 });
@@ -55,25 +57,32 @@ function AgentLogDownload() {
   </section>;
 }
 
-const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): void }>(function ModelForm({ settings, saved }, ref) {
+const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; active: boolean; saved(): void }>(function ModelForm({ settings, saved, active }, ref) {
   const formId = useId();
   const [provider, setProvider] = useState(settings.provider);
   const [customUrl, setCustomUrl] = useState(settings.provider === 'custom' ? settings.baseUrl : '');
   const [model, setModel] = useState(settings.model);
   const [apiKey, setApiKey] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [effortMode, setEffortMode] = useState(settings.effortMode ?? 'auto');
   const [keyless, setKeyless] = useState(settings.configured && settings.provider === 'custom' && !settings.usesApiKey);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const baseUrl = provider === 'custom' ? customUrl : modelProviders[provider].baseUrl;
   const canReuseKey = settings.usesApiKey && provider === settings.provider && baseUrl.trim().replace(/\/+$/, '') === settings.baseUrl;
-  const dirty = provider !== settings.provider || baseUrl !== settings.baseUrl || model !== settings.model || Boolean(apiKey)
+  const same = settings.configured && provider === settings.provider && baseUrl.trim().replace(/\/+$/, '') === settings.baseUrl &&
+    !apiKey && keyless === !settings.usesApiKey;
+  const connection = useMemo(() => ({ provider, baseUrl, expectedRevision: settings.revision,
+    ...(keyless ? { noApiKey: true } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
+    [provider, baseUrl, settings.revision, keyless, apiKey]);
+  const dirty = effortMode !== (settings.effortMode ?? 'auto') || provider !== settings.provider || baseUrl !== settings.baseUrl || model !== settings.model || Boolean(apiKey)
     || keyless !== (settings.configured && !settings.usesApiKey);
   useDirtyGuard(ref, () => dirty || busy);
   return <form onSubmit={async event => {
     event.preventDefault(); setBusy(true); setNotice(''); setError('');
     try {
-      const updated = await api.saveModelSettings({ provider, ...(provider === 'custom' ? { baseUrl } : {}), model, ...(keyless ? { noApiKey: true } : apiKey.trim() ? { apiKey } : {}), expectedRevision: settings.revision });
+      const updated = await api.saveModelSettings({ ...connection, model, effortMode });
       if (settings.configured) rememberConfiguredModel(settings);
       rememberConfiguredModel(updated);
       setApiKey(''); saved();
@@ -85,6 +94,7 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): vo
       <Select value={provider} disabled={busy} onValueChange={value => {
         const selected = value as ModelProvider;
         setProvider(selected);
+        setEditing(false);
         setModel(selected === settings.provider ? settings.model : '');
         setApiKey('');
         setKeyless(selected === 'custom' && settings.provider === 'custom' && settings.configured && !settings.usesApiKey);
@@ -98,7 +108,7 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): vo
       <Input className="settings-control" id={formId + '-url'} required type="url" maxLength={500} placeholder="https://…/v1"
         value={baseUrl} readOnly={provider !== 'custom'} disabled={busy}
         aria-describedby={provider === 'custom' ? formId + '-url-help' : undefined}
-        onChange={event => { setCustomUrl(event.target.value); setApiKey(''); }} />
+        onBlur={() => setEditing(false)} onChange={event => { setEditing(true); setCustomUrl(event.target.value); setApiKey(''); }} />
     </div>
     {provider === 'custom' && <p id={formId + '-url-help'} className="settings-help">可填 Base URL 或完整的 /chat/completions 地址。本机服务可使用回环 HTTP。</p>}
     <div className="preference-row">
@@ -114,9 +124,19 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; saved(): vo
       <Label htmlFor={formId + '-key'}>模型密钥</Label>
       <Input className="settings-control" id={formId + '-key'} type="password" required={!canReuseKey} autoComplete="new-password" maxLength={4000}
         placeholder={canReuseKey ? '••••••••  已保存' : undefined} value={apiKey} disabled={busy}
-        onChange={event => setApiKey(event.target.value)} />
+        onBlur={() => setEditing(false)} onChange={event => { setEditing(true); setApiKey(event.target.value); }} />
     </div>}
     {canReuseKey && !keyless && <p className="settings-help" role="status">密钥已保存。输入新的密钥可替换。</p>}
+    {active && !editing && baseUrl.trim() && (keyless || canReuseKey || apiKey.trim()) &&
+      <ModelCatalogPicker key={provider + baseUrl + String(keyless)} input={connection} saved={same ? settings : undefined}
+        model={model} disabled={busy} choose={setModel} />}
+    <details className="settings-details">
+      <summary>高级设置</summary>
+      <SettingsSelect label="新任务推理强度" value={effortMode} disabled={busy} options={[
+        { value: 'auto', label: '自动' }, { value: 'default', label: '使用服务默认' },
+      ]} onChange={value => setEffortMode(value === 'default' ? 'default' : 'auto')} />
+      <p className="settings-help">自动按任务和已知能力选择。未确认支持时使用服务默认。强度可能影响费用和等待时间。</p>
+    </details>
     <div className="settings-actions">
       <Button size="sm" type="submit" disabled={busy || !dirty}>保存连接设置</Button>
       <Button size="sm" variant="outline" type="button" disabled={busy || dirty || !settings.configured} onClick={async () => {

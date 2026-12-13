@@ -1,6 +1,6 @@
 import type { ModelSettings } from "../../contracts/creation-chat"
 
-const key = ({ provider, baseUrl }: ModelSettings) => `worldforge.models:${provider}:${baseUrl}`
+const key = ({ provider, baseUrl, historyId }: ModelSettings) => `worldforge.models:${provider}:${baseUrl}:${historyId ?? "legacy"}`
 
 export function configuredModels(settings: ModelSettings): string[] {
   try {
