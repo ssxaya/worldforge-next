@@ -102,6 +102,7 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await page.getByRole('button', { name: 'AI', exact: true }).click();
     await expect(dock.locator('.user-message')).toHaveCount(1);
     await dock.getByRole('button', { name: '引用文件' }).click();
+  await page.getByRole('dialog', { name: '添加' }).getByRole('button', { name: '空间' }).click();
     const picker = page.getByRole('dialog', { name: '从空间引用' });
     await picker.getByLabel('筛选空间文件').fill('史料/');
     await expect(picker).toContainText('阶段构思');

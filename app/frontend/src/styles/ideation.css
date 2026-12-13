@@ -308,24 +308,27 @@
 .assistant-task-state [role="alert"] { color: var(--destructive); }
 .assistant-task-state button { justify-self: start; }
 .assistant-task-progress { display: flex; align-items: baseline; gap: .35em; min-width: 0; white-space: nowrap; }
-.assistant-task-progress:has(.assistant-task-preview) { flex-wrap: wrap; }
-.assistant-task-step { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.assistant-task-preview + .assistant-task-step { flex-basis: 100%; color: var(--muted-foreground); }
-.assistant-task-preview { flex: 1 1 0; display: flex; justify-content: end; min-width: 0; overflow: hidden; }
+.assistant-task-preview { flex: 1 1 0; display: flex; justify-content: end; min-width: 0; overflow: hidden; color: var(--muted-foreground); }
 .assistant-task-preview > span { flex: none; }
-
 @media (prefers-reduced-motion: no-preference) {
-  .assistant-task-dots > span { animation: assistant-wait-dot 1.2s infinite both; }
-  .assistant-task-dots > span:nth-child(2) { animation-delay: .16s; }
-  .assistant-task-dots > span:nth-child(3) { animation-delay: .32s; }
+  .assistant-task-dots > span { animation: assistant-wait-dot 1.6s infinite both; }
+  .assistant-task-dots > span:nth-child(2) { animation-delay: .11s; }
+  .assistant-task-dots > span:nth-child(3) { animation-delay: .22s; }
+  .assistant-task-dots > span:nth-child(4) { animation-delay: .33s; }
+  .assistant-task-dots > span:nth-child(5) { animation-delay: .44s; }
+  .assistant-task-dots > span:nth-child(6) { animation-delay: .55s; }
+  .assistant-task-dots > span:nth-child(7) { animation-delay: .66s; }
 }
-
 @keyframes assistant-wait-dot {
-  0%, 65%, 100% { opacity: .3; }
+  0%, 65%, 100% { opacity: .62; }
   30% { opacity: 1; }
 }
 .question-card, .permission-card { margin-bottom: 8px; }
-.question-card { max-height: min(43dvh, 380px); overflow: auto; }
+.question-card[data-slot="card"] { gap: 8px; padding-block: 10px; max-height: min(57dvh, 510px); overflow: auto; scrollbar-width: thin; }
+.question-card .question-content { gap: 6px; }
+.question-card .question-content p { font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
+.question-card .question-content textarea { field-sizing: content; min-height: 34px; max-height: 76px; resize: none; }
+.question-card .question-options button { line-height: 1.45; padding: 5px 6px; font-size: 13px; }
 .question-head { display: flex; align-items: start; justify-content: space-between; }
 .question-head h3 { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .question-pager { display: flex; flex: none; align-items: center; gap: 3px; justify-content: flex-end; }

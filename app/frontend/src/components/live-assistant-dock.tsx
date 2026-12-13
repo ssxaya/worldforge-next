@@ -12,8 +12,12 @@ import {
   ArrowUp,
   ArrowDown,
   FileText,
-  Paperclip,
-  Upload,
+  Plus,
+  FolderOpen,
+  FolderPlus,
+  ChevronRight,
+  ChevronLeft,
+  Library,
   Square,
   X,
 } from "lucide-react"
@@ -85,22 +89,54 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
   add(quote: Quote): void; remove(quote: Quote): void; openSpace(): void;
 }) {
   const [open, setOpen] = useState(false);
+  const [section, setSection] = useState<'add' | 'local' | 'space'>('add');
+  const [offset, setOffset] = useState(8);
+  const trigger = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const { page, search, pagination, visible } = useSpacePage(files, 12);
   const selected = new Map(quotes.map(q => [q.resourceId, q]));
   const full = quotes.length >= limit;
-  return <Popover open={open} onOpenChange={setOpen}>
+  function attach(input: HTMLInputElement) {
+    const chosen = Array.from(input.files ?? []);
+    input.value = '';
+    if (!chosen.length || locked || full) return;
+    setOpen(false);
+    attachFiles(limit, chosen);
+  }
+  useLayoutEffect(() => {
+    if (open) menu.current?.querySelector<HTMLElement>('input[type=search],button:not(:disabled):not(.chat-back)')?.focus();
+  }, [open, section]);
+  return <Popover open={open} onOpenChange={value => {
+    if (value) {
+      const anchor = trigger.current;
+      const composer = anchor?.closest('.composer');
+      if (composer && anchor) setOffset(anchor.getBoundingClientRect().top - composer.getBoundingClientRect().top + 8);
+      setSection('add');
+    }
+    setOpen(value);
+  }}>
     <input hidden type="file" multiple ref={picker} aria-label="从电脑选择并引用" accept=".txt,.md,.markdown,.pdf,.docx"
-      disabled={locked || full} onChange={event => {
-        const chosen = Array.from(event.currentTarget.files ?? []);
-        event.currentTarget.value = '';
-        if (!chosen.length || locked || full) return;
-        setOpen(false);
-        attachFiles(limit, chosen);
-      }} />
-    <PopoverTrigger asChild><Button className="assistant-attach" variant="ghost" size="icon-sm" aria-label="引用文件"
-      disabled={locked} title="从电脑或当前空间引用文件"><Paperclip /></Button></PopoverTrigger>
-    <PopoverContent aria-label="从空间引用" className="material-picker chat-picker" align="start" collisionPadding={10}>
+      disabled={locked || full} onChange={event => attach(event.currentTarget)} />
+    <input hidden type="file" multiple aria-label="选择文件夹并引用" ref={node => { folder.current = node; if (node) node.webkitdirectory = true; }}
+      disabled={locked || full} onChange={event => attach(event.currentTarget)} />
+    <PopoverTrigger asChild><Button className="assistant-attach" ref={trigger} variant="ghost" size="icon-sm" aria-label="引用文件"
+      disabled={locked} title="添加文件、文件夹或空间资料"><Plus /></Button></PopoverTrigger>
+    <PopoverContent ref={menu} aria-label={section === 'space' ? '从空间引用' : '添加'} sideOffset={offset}
+      className={section === 'space' ? 'material-picker chat-picker' : 'chat-add'} align="start" alignOffset={-6} collisionPadding={10}>
+      {section === 'add' ? <>
+        <small>添加</small>
+        <Button variant="ghost" onClick={() => setSection('local')}><FolderOpen />文件和文件夹<ChevronRight /></Button>
+        <Button variant="ghost" onClick={() => setSection('space')}><Library />空间<ChevronRight /></Button>
+      </> : <>
+        <Button className="chat-back" size="xs" variant="ghost" onClick={() => setSection('add')}><ChevronLeft />添加</Button>
+        {section === 'local' ? <>
+          <Button variant="ghost" disabled={locked || full} onClick={() => picker.current?.click()}><FileText />从电脑添加文件</Button>
+          <Button variant="ghost" disabled={locked || full} onClick={() => folder.current?.click()}><FolderPlus />添加文件夹</Button>
+          <small>保存到「{worldName}」的空间 · 资料/导入/</small>
+          {full && <p role="status">已达到上限，请先移除部分引用。</p>}
+        </> : <>
       <strong>{limit === 12 ? '普通问答' : '阶段构思'} · 已引用 {quotes.length} / {limit} 份资料</strong>
       {files.length ? <>
         {search}
@@ -120,14 +156,9 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
         {pagination}
       </> : <p>当前空间没有可引用的资料</p>}
       {full && <p role="status">已达到上限，请先移除部分引用。</p>}
-      <div className="chat-import">
-        <Button type="button" size="sm" variant="secondary" disabled={locked || full} onClick={() => picker.current?.click()}>
-          <Upload />从电脑添加文件
-        </Button>
-        <p>自动保存到「{worldName}」的空间 <span className="whitespace-nowrap">资料/导入/</span> 并引用。同名文件有变化时保留旧版。</p>
-        <p>TXT、Markdown、DOCX、文字 PDF · 每份最多 100 MB</p>
-      </div>
       {!files.length && <Button variant="outline" size="sm" onClick={openSpace}>前往空间查看资料</Button>}
+        </>}
+      </>}
     </PopoverContent>
   </Popover>;
 }
@@ -279,11 +310,12 @@ export function LiveAssistantDock({
             {draft.busy && <p role="status">{worldAgent ? '正在发送…' : '正在启动构思…'}</p>}
             {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
               {running ? <p className="assistant-task-progress" role="status">
-                <span>正在分析<span className="assistant-task-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>
-                <span aria-hidden="true">·</span>
-                {latest.conversation && latest.partialReply &&
-                  <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>}
-                <span className="assistant-task-step">{latest.step}</span>
+                <span className="assistant-task-dots" role="img" aria-label="正在分析">{Array.from('正在分析...').map((letter, i) =>
+                  <span aria-hidden="true" key={i}>{letter}</span>)}</span>
+                {latest.conversation && latest.partialReply && <>
+                  <span aria-hidden="true">·</span>
+                  <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>
+                </>}
               </p> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && latest.error !== latest.step && <p role="alert">{latest.error}</p>}
               {canResume && budget !== undefined && <label>本次继续最多调用 <input aria-label="继续调用上限" className="w-20" type="number" min={3} max={10000} value={budget || ''}

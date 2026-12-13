@@ -29,6 +29,7 @@ test('ordinary chat keeps text and references through composition, unmount and a
   const dock = page.locator('.assistant-dock');
   const input = dock.getByLabel('向 AI 提问');
   await dock.getByRole('button', { name: '引用文件' }).click();
+  await page.getByRole('dialog', { name: '添加' }).getByRole('button', { name: '空间' }).click();
   await page.getByRole('checkbox', { name: /渔港.txt/ }).check();
   await page.keyboard.press('Escape');
   await input.fill('潮塔');

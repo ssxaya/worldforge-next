@@ -15,6 +15,7 @@ test('file picker scopes paths, paginates and blocks a thirteenth ordinary sourc
   const dock = page.locator('.assistant-dock');
   const attach = dock.getByRole('button', { name: '引用文件' });
   await attach.tap();
+  await page.getByRole('button', { name: '空间', exact: true }).tap();
   const picker = page.getByRole('dialog', { name: '从空间引用' });
   const filter = picker.getByLabel('筛选空间文件');
   await expect(filter).toBeFocused();
@@ -38,6 +39,7 @@ test('file picker scopes paths, paginates and blocks a thirteenth ordinary sourc
   await dock.getByRole('button', { name: /移除.*引用/ }).first().tap();
   await expect(dock).toContainText('本轮引用 11');
   await attach.tap();
+  await page.getByRole('button', { name: '空间', exact: true }).tap();
   await expect(picker.getByRole('checkbox').first()).toBeEnabled();
   await page.keyboard.press('Escape');
   expect((await state(request)).resources.filter(r => r.worldId === world && r.space)).toHaveLength(25);

@@ -151,7 +151,7 @@ test('formal graph references launch a check shared by assistant, space and task
     await expect(page).toHaveURL(/\/space\/.+\/v1-/);
     const accepted = page.getByRole('button', { name: '同意并开始检查' });
     await accepted.dblclick();
-    const seen = page.locator('.assistant-task-state').filter({ hasText: '正在比较已获准的原文' });
+    const seen = page.locator('.assistant-task-state').filter({ hasText: '正在分析' });
     await expect(seen).toBeVisible();
     const id = await seen.getAttribute('data-task-id');
     expect(id).toBeTruthy();

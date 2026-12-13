@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { pageFor, seedWorld, state } from './workbench-fixtures.ts';
 
 const textFile = (body: string, name = '航线.txt') => ({
@@ -6,6 +7,7 @@ const textFile = (body: string, name = '航线.txt') => ({
 });
 async function choose(page: Page, files: ReturnType<typeof textFile>[]) {
   await page.getByRole('button', { name: '引用文件' }).click();
+  await page.getByRole('button', { name: '文件和文件夹' }).click();
   const pending = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '从电脑添加文件' }).click();
   await (await pending).setFiles(files);
@@ -23,7 +25,7 @@ test('chat saves originals automatically, reuses bytes and retains previous vers
   const input = dock.getByLabel('向 AI 提问');
   await input.fill('先保留问题');
   await choose(page, []);
-  const picker = page.getByRole('dialog', { name: '从空间引用' });
+  const picker = page.getByRole('dialog', { name: '添加', exact: true });
   await expect(picker).toContainText('东方群岛');
   await expect(picker).toContainText('资料/导入/');
   expect(await picker.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
@@ -54,6 +56,21 @@ test('chat saves originals automatically, reuses bytes and retains previous vers
   await expect(dock.getByRole('alert')).toContainText('最多引用 12 份');
   expect(await saved()).toHaveLength(2);
   expect(sent).toHaveLength(0);
+});
+
+test('adding a folder keeps the relative path in space and chat', async ({ page, request }, info) => {
+  const world = await seedWorld(request, '旧稿群岛');
+  await page.goto(pageFor(world, 'space', 'files'));
+  await page.getByRole('button', { name: 'AI', exact: true }).click();
+  await mkdir(info.outputPath('旧稿', '北岛'), { recursive: true });
+  await writeFile(info.outputPath('旧稿', '北岛', '港口.md'), '从北港出发。');
+  await page.getByRole('button', { name: '引用文件' }).click();
+  await page.getByRole('button', { name: '文件和文件夹' }).click();
+  const pending = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '添加文件夹', exact: true }).click();
+  await (await pending).setFiles(info.outputPath('旧稿'));
+  await expect(page.getByRole('list', { name: '已引用的资料' })).toContainText('资料/导入/旧稿/北岛/港口.md · v1');
+  expect((await state(request)).resources.some(r => r.worldId === world && r.path === '资料/导入/旧稿/北岛/港口.md')).toBe(true);
 });
 
 test('lost chat save receipt retries the same operation and adds only the verified version', async ({ page, request }) => {
