@@ -2,7 +2,7 @@ import {expect,test} from '@playwright/test';
 import {newWorld} from '../../../client/wiki.ts';
 import {state,commit,pageFor,tab} from './workbench-fixtures.ts';
 
-test('review saved batches requests local review without budget',async ({page,request})=>{
+test('review saved batches requests local review without budget',async ({page,request},info)=>{
   const world=newWorld(await state(request),'中断稿','');
   await commit(request,world.command);
   const id=crypto.randomUUID(), sessionId=crypto.randomUUID();
@@ -19,7 +19,12 @@ test('review saved batches requests local review without budget',async ({page,re
   await page.goto(pageFor(world.worldId,'create','draft'));
   await page.getByRole('button',{name:'AI',exact:true}).click();
   await expect(page.getByRole('button',{name:'继续原任务'})).toBeVisible();
+  const card = page.locator('.assistant-task-state');
+  await expect(card).toBeVisible();
+  await card.screenshot({ path: info.outputPath('recovery.png'), animations: 'disabled' });
   await page.getByLabel('继续调用上限').fill('0');
+  await expect(card.getByRole('button',{name:'继续原任务'})).toBeDisabled();
+  await expect(card.getByRole('alert')).toContainText('3 到 10000');
   const sent=page.waitForRequest('**/api/agent/actions');
   await page.getByRole('button',{name:'结束生成并审阅已有候选'}).press('Enter');
   expect((await sent).postDataJSON()).toEqual({type:'task.resume',id,expectedVersion:7,reviewOnly:true});

@@ -163,8 +163,11 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
       { name: '港湾守卫.txt', mimeType: 'text/plain', buffer: Buffer.from('灰港的守卫叫阿岚。') },
     ]);
     await expect(materials.getByRole('list', { name: '待保存的材料' })).toContainText('港湾守卫.txt');
+    await expect(materials.locator('[data-slot=dialog-footer]')).toHaveCSS('border-top-width', '0px');
+    await page.screenshot({ path: testInfo.outputPath('materials.png'), animations: 'disabled' });
     await nextStep.click();
     const launch = page.getByRole('dialog', { name: '开始构思' });
+    await expect(launch.locator('[data-slot=dialog-footer]')).toHaveCSS('border-top-width', '0px');
     await expect(launch).toHaveAccessibleDescription('提问与获准权限，通过交流初始化、创建并完善你的世界观');
     await expect(launch.getByRole('button')).toHaveText(['取消', '仅生成建议', '按授权应用建议', '全部授权']);
     await expect(launch.getByRole('button', { name: '按授权应用建议' })).toBeFocused();

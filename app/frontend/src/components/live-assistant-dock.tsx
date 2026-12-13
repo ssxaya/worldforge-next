@@ -13,7 +13,10 @@ import {
   ArrowDown,
   FileText,
   Plus,
-  FolderOpen,
+  Paperclip,
+  CirclePause,
+  Play,
+  FileCheck2,
   FolderPlus,
   ChevronRight,
   ChevronLeft,
@@ -32,6 +35,7 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
 import type { Resource } from '../../../contracts/workspace.ts';
+import { Input } from "./ui/input"
 import { useComposerAnchor } from "../hooks/use-composer-anchor"
 import { ModelQuickSettings } from "./model-quick-settings"
 import { QuestionCard } from "./question-card"
@@ -91,7 +95,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
 }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<'add' | 'local' | 'space'>('add');
-  const { trigger, measure, placement } = useComposerAnchor();
+  const { trigger, measure, placement } = useComposerAnchor(true);
   const picker = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -109,10 +113,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
     if (open) menu.current?.querySelector<HTMLElement>('input[type=search],button:not(:disabled):not(.chat-back)')?.focus();
   }, [open, section]);
   return <Popover open={open} onOpenChange={value => {
-    if (value) {
-      measure();
-      setSection('add');
-    }
+    if (value) { measure(); setSection('add'); }
     setOpen(value);
   }}>
     <input hidden type="file" multiple ref={picker} aria-label="从电脑选择并引用" accept=".txt,.md,.markdown,.pdf,.docx"
@@ -125,7 +126,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
       className={section === 'space' ? 'material-picker chat-picker' : 'chat-add'} align="start" collisionPadding={10}>
       {section === 'add' ? <>
         <small>添加</small>
-        <Button variant="ghost" onClick={() => setSection('local')}><FolderOpen />文件和文件夹<ChevronRight /></Button>
+        <Button variant="ghost" onClick={() => setSection('local')}><Paperclip />文件和文件夹<ChevronRight /></Button>
         <Button variant="ghost" onClick={() => setSection('space')}><Library />空间<ChevronRight /></Button>
       </> : <>
         <Button className="chat-back" size="xs" variant="ghost" onClick={() => setSection('add')}><ChevronLeft />添加</Button>
@@ -227,6 +228,7 @@ export function LiveAssistantDock({
   const locked = inputLocked || Boolean(draft.upload);
   const [resumeLimit, setResumeLimit] = useState<{id:string;value:number}>();
   const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : latest?.conversation?.materials?.budget;
+  const invalidBudget = budget !== undefined && (budget < 3 || budget > 10000 || !Number.isInteger(budget));
   const [controlBusy, setControlBusy] = useState(false)
   const [controlError, setControlError] = useState("")
   async function control(type: "task.pause" | "task.resume" | "task.cancel", reviewOnly = false) {
@@ -306,7 +308,7 @@ export function LiveAssistantDock({
               followUp={locked ? undefined : followUp} tasks={tasks} currentTask={latest?.id} worldId={worldId} files={files} entries={entries} navigate={openRoute}
               modelRevision={model.data?.configured ? model.data.revision : undefined} /></Suspense>}
             {draft.busy && <p role="status">{worldAgent ? '正在发送…' : '正在启动构思…'}</p>}
-            {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
+            {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-recovery={canResume || undefined} data-task-id={latest.id}>
               {running ? <p className="assistant-task-progress" role="status">
                 <span className="assistant-task-dots" role="img" aria-label="正在分析">{Array.from('正在分析...').map((letter, i) =>
                   <span aria-hidden="true" key={i}>{letter}</span>)}</span>
@@ -314,16 +316,33 @@ export function LiveAssistantDock({
                   <span aria-hidden="true">·</span>
                   <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>
                 </>}
-              </p> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
+              </p> : canResume ? <>
+                <div className="recovery-heading">
+                  <strong role="status"><CirclePause aria-hidden />{statuses[latest.status]}</strong>
+                  {latest.status === "paused" && <Button size="xs" variant="ghost" disabled={controlBusy}
+                    onClick={() => void control("task.cancel")}>结束本轮</Button>}
+                </div>
+                {latest.step && latest.step !== statuses[latest.status] && latest.step !== '用户已暂停，已保存成果保留' &&
+                  <p className="recovery-detail">{latest.step}</p>}
+              </> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && latest.error !== latest.step && <p role="alert">{latest.error}</p>}
-              {canResume && budget !== undefined && <label>本次继续最多调用 <input aria-label="继续调用上限" className="w-20" type="number" min={3} max={10000} value={budget || ''}
-                onChange={e => setResumeLimit({id:latest.id,value:Number(e.target.value)})} /> 次</label>}
-              {canResume && <Button size="sm" variant="outline" disabled={controlBusy || budget !== undefined && (budget < 3 || budget > 10000 || !Number.isInteger(budget))} onClick={() => void control("task.resume")}>{latest.effort?.rejected ? '按服务默认重试此步' : '继续原任务'}</Button>}
-              {canResume && latest.hasSavedProposal && <div>
-                <Button size="sm" variant="outline" disabled={controlBusy} onClick={() => void control("task.resume",true)}>结束生成并审阅已有候选</Button>
-                <p>仅在本机核对，不调用模型，不自动写入。</p>
-              </div>}
-              {latest.status === "paused" && <Button size="sm" variant="ghost" disabled={controlBusy} onClick={() => void control("task.cancel")}>结束本轮</Button>}
+              {canResume && <>
+                {budget !== undefined && <label className="recovery-limit">本次调用上限
+                  <span><Input aria-label="继续调用上限" type="number" min={3} max={10000} value={budget || ''}
+                    aria-invalid={invalidBudget} disabled={controlBusy}
+                    onChange={e => setResumeLimit({id:latest.id,value:Number(e.target.value)})} />次</span>
+                </label>}
+                {invalidBudget && <small role="alert">请输入 3 到 10000 之间的整数</small>}
+                <Button size="sm" disabled={controlBusy || invalidBudget} onClick={() => void control("task.resume")}>
+                  <Play />{latest.effort?.rejected ? '按服务默认重试此步' : '继续原任务'}
+                </Button>
+                {latest.hasSavedProposal && <>
+                  <Button size="sm" variant="outline" disabled={controlBusy} onClick={() => void control("task.resume",true)}>
+                    <FileCheck2 />结束生成并审阅已有候选
+                  </Button>
+                  <small>仅在本机审阅，不调用模型或自动写入。</small>
+                </>}
+              </>}
             </div>}
           </>}
       </ConversationScroll>
@@ -406,11 +425,11 @@ export function LiveAssistantDock({
           <div className="composer-actions">
             {worldId && <QuotePicker key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
               worldName={worldName} attachFiles={attachFiles} add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
+            {worldAgent && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
+              onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
               changed={model.retry} locked={locked || Boolean(active)}
               openSettings={() => openRoute(pathFor(worldId, 'settings', 'model'))} />
-            {worldAgent && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
-              onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             {running ? <Button className="send-message" size="icon-sm" aria-label="停止执行" title="暂停本轮，可继续原任务"
               disabled={controlBusy} onClick={() => void control("task.pause")}><Square /></Button> : <Button
               ref={sendButton}

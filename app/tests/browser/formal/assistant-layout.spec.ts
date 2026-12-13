@@ -1,7 +1,7 @@
 import { test, expect, type Locator } from '@playwright/test';
 import { pageFor, seedWorld } from './workbench-fixtures.ts';
 
-test('dock and floating edges resize without losing keyboard focus cues', async ({ page, request }) => {
+test('dock and floating edges resize without losing keyboard focus cues', async ({ page, request }, info) => {
   const world = await seedWorld(request, '北岸');
   await page.setViewportSize({ width: 1527, height: 852 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -31,6 +31,18 @@ test('dock and floating edges resize without losing keyboard focus cues', async 
   await drag(divider, -90, 0);
   expect((await box()).width).toBeCloseTo(before.width + 90, 0);
   expect((await box(main)).width).toBeCloseTo(editor.width - 90, 0);
+  const trigger = await box(dock.locator('.assistant-model-trigger'));
+  const send = await box(dock.locator('.send-message'));
+  expect(send.x - trigger.x - trigger.width).toBeCloseTo(5, 0);
+  await dock.getByRole('button', { name: '引用文件' }).click();
+  const add = page.getByRole('dialog', { name: '添加', exact: true });
+  await add.getByRole('button', { name: '文件和文件夹' }).hover();
+  const menu = await box(add), composer = await box(dock.locator('.composer'));
+  expect(Math.abs(menu.width - composer.width)).toBeLessThan(2);
+  expect(Math.abs(menu.x - composer.x)).toBeLessThan(2);
+  expect(composer.y - menu.y - menu.height).toBeCloseTo(4, 0);
+  await dock.screenshot({ path: info.outputPath('menu.png') });
+  await page.keyboard.press('Escape');
   await divider.press('ArrowRight');
   expect((await box()).width).toBeCloseTo(before.width + 74, 0);
   await divider.dblclick();
