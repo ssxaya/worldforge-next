@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { AgentTask } from '../../contracts/collaboration.ts';
 import type { DemoTask } from '../../contracts/demo.ts';
 import { demoCompletion, demoPreview, repairLegacyDemoPrefix, type DemoPhase } from './demo-progress.ts';
-import { WORKSPACE_DB_VERSION, WorkspaceReads } from './workspace-reads.ts';
+import { WorkspaceReads } from './workspace-reads.ts';
 import { creationBaseline } from './creation-baseline.ts';
 
 const identity = `thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL DEFAULT '', checkpoint_id TEXT NOT NULL`;
@@ -70,7 +70,7 @@ function demoPhase(db: Database.Database, task: Pick<DemoTask, 'id' | 'prompt' |
 
 /** Runs inside the same transaction as the workspace schema upgrade. */
 export function migrateTaskStorage(db: Database.Database) {
-  if (db.pragma('user_version', { simple: true }) === WORKSPACE_DB_VERSION) return;
+  if (Number(db.pragma('user_version', { simple: true })) >= 4) return;
   const legacy = verifyLegacyTables(db);
   if (tableExists(db, 'demo_tasks')) {
     db.exec("ALTER TABLE demo_tasks ADD COLUMN phase TEXT NOT NULL DEFAULT 'preview' CHECK(phase IN ('preview','approval','finish','done'))");
@@ -120,5 +120,5 @@ export function migrateTaskStorage(db: Database.Database) {
     if (changed && tableExists(db, 'agent_meta')) db.exec('UPDATE agent_meta SET eventId=eventId+1 WHERE id=1');
   }
   if (legacy) db.exec('DROP TABLE writes; DROP TABLE checkpoints');
-  db.pragma('user_version = ' + WORKSPACE_DB_VERSION);
+  db.pragma('user_version = 4');
 }

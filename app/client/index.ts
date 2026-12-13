@@ -1,3 +1,4 @@
+import type { MaterialRead, PartRequest } from '../contracts/space-materials.ts';
 import type { AgentLogExport } from '../contracts/agent-log.ts';
 import type { AgentAction, CollaborationView } from '../contracts/collaboration.ts';
 import { API } from '../contracts/api.ts';
@@ -29,6 +30,9 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
   return {
     collaboration: () => request<CollaborationView>(API.collaboration),
     agentAction: (action: AgentAction) => request<CollaborationView>(API.agentActions, 'POST', action),
+    spaceUpload: (part: PartRequest) => request<{ offset: number; complete: boolean }>(API.spaceUpload, 'POST', part),
+    spaceBatch: (taskId: string, part: number) => request<import('../contracts/space-materials.ts').MaterialBatch>(API.spaceBatch,'POST',{taskId,part}),
+    spaceRead: (input: MaterialRead) => request<{ offset: number; total: number; content: string }>(API.spaceRead, 'POST', input),
     exportAgentLog: (mode: AgentLogExport['mode']) => request<AgentLogExport>(API.agentLog, 'POST', { mode }),
     modelSettings: () => request<ModelSettings>(API.modelSettings),
     saveModelSettings: (settings: ModelSettingsInput) => request<ModelSettings>(API.modelSettings, 'PUT', settings),

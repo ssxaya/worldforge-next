@@ -1,3 +1,4 @@
+import type { SpaceIndex } from './space-index.ts';
 import { z } from 'zod';
 import { API } from '../../contracts/api.ts';
 import type { WorkspaceReads } from './workspace-reads.ts';
@@ -5,7 +6,7 @@ import type { WorkspaceReads } from './workspace-reads.ts';
 const id = z.string().uuid();
 const version = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
-export function readWorkspaceRoute(url: URL, reads: WorkspaceReads) {
+export async function readWorkspaceRoute(url: URL, reads: WorkspaceReads, index: SpaceIndex) {
   if (url.pathname === API.worlds) return reads.worlds();
   const match = /^\/api\/core\/worlds\/([^/]+)\/(directory|files|entries|search)(?:\/([^/]+))?(?:\/(history|versions))?(?:\/([^/]+))?$/.exec(url.pathname);
   if (!match) return;
@@ -16,7 +17,19 @@ export function readWorkspaceRoute(url: URL, reads: WorkspaceReads) {
     const field = url.searchParams.get('field');
     const input = url.searchParams.get('q');
     const query = z.string().min(1).max(250).parse(field === null ? input?.trim() : input);
-    return reads.search(worldId, query, field === null ? undefined : id.parse(field));
+    if (field !== null) return reads.search(worldId, query, id.parse(field));
+    const result = reads.search(worldId,query);
+    if (result.matches.length < 60) {
+      const found = new Set(result.matches.map(item => item.id));
+      for (const file of reads.files(worldId).files) {
+        if (found.has(file.id) || !file.bytes && !/\.(docx|pdf)$/i.test(file.path)) continue;
+        const hit = await index.find({worldId,resourceId:file.id,version:file.version},query);
+        if (hit && reads.ownedResource(worldId,file.id)?.version === file.version)
+          result.matches.push({kind:'file',id:file.id,title:file.path,source:'空间原文',excerpt:hit});
+        if (result.matches.length >= 60) break;
+      }
+    }
+    return result;
   }
   if (section === 'entries' && target) {
     const entryId = id.parse(target);

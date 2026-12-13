@@ -6,12 +6,12 @@ import { worldAgentRequestSchema, worldCheckEditSchema, worldCheckRequestSchema 
 export const targetSchema = z.object({ kind: z.enum(['object', 'field', 'resource', 'definition']), id: z.union([z.string().uuid(), z.enum(['sys.id', 'sys.kind', 'sys.created', 'sys.updated', 'sys.version'])]), objectId: z.string().uuid().optional() }).strict().refine(t => !t.objectId || t.kind === 'field', 'objectId仅用于某个条目内的字段。');
 export const policyInput = z.object({ configured: z.literal(true), initiative: z.enum(['respond', 'suggest', 'advance']), contribution: z.enum(['organize', 'expand', 'create']), permissions: z.object({ read: z.enum(['allow', 'ask', 'deny']), create: z.enum(['allow', 'ask', 'deny']), modify: z.enum(['allow', 'ask', 'deny']), delete: z.enum(['allow', 'ask', 'deny']), save: z.enum(['allow', 'ask', 'deny']), apply: z.enum(['allow', 'ask', 'deny']) }).strict() }).strict();
 const control = (type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel') => z.object({ type: z.literal(type), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict().describe(type === 'task.resume' ? '继续暂停、中断或可重试失败的原任务，保留原计划/操作编号/授权；冲突和无效方案不能重试。' : type === 'task.cancel' ? '取消未完成任务，包括失败和冲突；不回滚已提交成果。' : '用户控制指定任务，版本必须匹配。');
-const offset = z.number().int().nonnegative().max(1_000_000);
+const offset = z.number().int().nonnegative().max(100_000_000);
 const candidateKey = z.string().min(1).max(40).regex(/^[\w-]+$/);
 const basis = z.object({
   kind: z.enum(['idea', 'blueprint', 'source', 'candidate']),
   excerpt: z.string().trim().min(1).max(320).optional(),
-  sourceIndex: z.number().int().min(0).max(11).optional(),
+  sourceIndex: z.number().int().min(0).max(9999).optional(),
   start: offset.optional(), end: offset.optional(),
 }).strict();
 export const creationStructureSchema = z.object({
@@ -24,7 +24,7 @@ export const creationStructureSchema = z.object({
   openQuestions: z.array(z.string().trim().min(1).max(300)).max(12).optional(),
 }).strict();
 export const creationAdoptionSchema = z.object({
-  proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: creationStructureSchema.optional(),
+  batch: z.int().nonnegative().optional(), proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: creationStructureSchema.optional(),
 }).strict();
 export const sourceQuoteSchema = z.object({
   worldId: z.string().uuid(), resourceId: z.string().uuid(), version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -35,7 +35,8 @@ export const creationRequestSchema = z.object({
   phase: z.enum(['foundation', 'refine']).optional(),
   workbench: z.literal(true).optional(), entryIds: z.array(z.uuid()).max(12).optional(),
   worldId: z.string().uuid(), prompt: z.string().trim().min(1).max(4000),
-  quotes: z.array(sourceQuoteSchema).max(12), mode: z.enum(['suggest', 'apply']),
+  materials: z.strictObject({ mode: z.enum(['quick', 'complete']), budget: z.int().min(3).max(10000), embeddings: z.string().min(1).max(500).optional() }).optional(),
+  quotes: z.array(sourceQuoteSchema).max(10000), mode: z.enum(['suggest', 'apply']),
   expectedModelRevision: z.number().int().nonnegative(),
 }).strict();
 export const agentActionSchema = z.discriminatedUnion('type', [
@@ -52,7 +53,7 @@ export const agentActionSchema = z.discriminatedUnion('type', [
   creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),
   z.object({ type: z.literal('task.allow-operation'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative(), operation: z.enum(operations) }).strict(),
   z.object({ type: z.literal('task.reject'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict(),
-  control('task.approve'), control('task.pause'), control('task.resume'), control('task.cancel'),
+  control('task.approve'), control('task.pause'), control('task.resume').extend({ budget:z.int().min(3).max(10000).optional() }), control('task.cancel'),
 ]);
 export function initialPolicy(): Policy { return { configured: false, initiative: 'respond', contribution: 'organize', permissions: Object.fromEntries(operations.map(o => [o, 'ask'])) as Policy['permissions'], version: 0 }; }
 export const targetKey = (target: Target) => canonical(target);
@@ -90,9 +91,10 @@ export function hasActiveProtection(item: Requirement, protections: Protection[]
 }
 export function missingPermissions(task: AgentTask, all: Requirement[], protections: Protection[], sessionAllows: (item: Requirement) => boolean = () => false, readState?: WorkspaceState): Requirement[] {
   const result: Requirement[] = [];
+  const grants = new Set(task.grants);
   for (const r of all) {
     const decision = task.policy?.configured ? task.policy.permissions[r.operation] : 'ask';
-    if (decision !== 'allow' && !sessionAllows(r) && !task.grants.includes(r.key)) result.push({ ...r, reason: decision === 'deny' ? '原任务权限禁止此操作，需用户明确给予本任务额外授权。' : '此操作需要用户授权。' });
+    if (decision !== 'allow' && !sessionAllows(r) && !grants.has(r.key)) result.push({ ...r, reason: decision === 'deny' ? '原任务权限禁止此操作，需用户明确给予本任务额外授权。' : '此操作需要用户授权。' });
     const target = r.target;
     const object = r.operation === 'read' && readState && target?.kind === 'object' ? readState.objects.find(item => item.id === target.id) : undefined;
     if ((r.operation !== 'read' || readState) && target) for (const p of protections.filter(p => p.enabled && (
@@ -100,7 +102,7 @@ export function missingPermissions(task: AgentTask, all: Requirement[], protecti
       (!p.target.objectId || p.target.objectId === object.id) && Object.hasOwn(object.fields, p.target.id)
     ))) {
       const key = `${r.key}:protection:${p.key}:${p.version}`;
-      if (!task.grants.includes(key)) result.push({ ...r, key, protection: p.key, reason: '内容受保护，需要本任务的明确授权。' });
+      if (!grants.has(key)) result.push({ ...r, key, protection: p.key, reason: '内容受保护，需要本任务的明确授权。' });
     }
   }
   return result;

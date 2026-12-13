@@ -13,6 +13,7 @@ export interface CreationRequest {
   worldId: string;
   prompt: string;
   quotes: SourceQuote[];
+  materials?: import('./space-materials.ts').MaterialMode;
   mode: 'suggest' | 'apply';
   expectedModelRevision: number;
 }
@@ -23,6 +24,9 @@ export interface CreationReply {
   structure?: CreationStructure;
   questions?: CreationQuestion[];
   assessment?: { established: string[]; deferred: string[] };
+  batchCount?: number;
+  coverage?: number;
+  candidateCount?: number;
   basedOnRevision?: number;
 }
 
@@ -62,6 +66,7 @@ export interface ModelSettings {
   model: string;
   configured: boolean;
   usesApiKey: boolean;
+  vectorService?: string;
   revision: number;
   configurationWarning?: string;
 }

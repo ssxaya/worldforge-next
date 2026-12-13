@@ -29,9 +29,9 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('object.create'), id, worldId: id, kind: z.enum(objectKinds), fields }).strict(),
     z.object({ type: z.literal('object.update'), id, set: fields.optional(), unset: z.array(fieldId).optional() }).strict(),
     z.object({ type: z.literal('object.delete'), id }).strict(),
-    z.object({ type: z.literal('resource.put'), id, worldId: id, path: z.string().max(500), mime: z.string().min(1).max(100), content: z.string().max(1_400_000), space: z.boolean().optional() }).strict(),
+    z.object({ type: z.literal('resource.put'), id, worldId: id, path: z.string().max(500), mime: z.string().min(1).max(100), content: z.string().max(1_400_000), blobHash: z.string().regex(/^[a-f0-9]{64}$/).optional(), space: z.boolean().optional() }).strict(),
     z.object({ type: z.literal('resource.delete'), id }).strict(),
-  ])).min(1).max(1000),
+  ])).min(1).max(11000),
 }).strict() satisfies z.ZodType<WorkspaceCommand>;
 export const canonical = canonicalValue;
 export function kindOf(object: ContentObject): ObjectKind { return object.fields['sys.kind']?.[0] as ObjectKind; }
@@ -68,10 +68,14 @@ export function validateState(state: WorkspaceState): ReferenceIndex[] {
     }
   }
   for (const w of state.worlds) if (w.rootId !== w.id || !objects.has(w.rootId) || kindOf(objects.get(w.rootId)!) !== 'world') fail(`worlds.${w.id}`, '世界必须有匹配的根对象。');
+  const versions = new Set(state.resourceVersions.map(v => v.id + ':' + v.version));
+  const paths = new Set<string>();
   for (const r of state.resources) {
     if (!worlds.has(r.worldId)) fail(`resources.${r.id}`, '资源的所属世界不存在。');
-    if (!state.resourceVersions.some(v => v.id === r.id && v.version === r.version)) fail(`resources.${r.id}`, '资源内容版本缺失。');
-    if (state.resources.some(other => other.id !== r.id && other.worldId === r.worldId && other.path === r.path)) fail(`resources.${r.id}`, '同一世界中的逻辑路径重复。');
+    if (!versions.has(r.id + ':' + r.version)) fail(`resources.${r.id}`, '资源内容版本缺失。');
+    const key = r.worldId + ':' + r.path;
+    if (paths.has(key)) fail(`resources.${r.id}`, '同一世界中的逻辑路径重复。');
+    paths.add(key);
   }
   indexes.push(...validateObjects(state, state.objects, definitions, worlds));
   return indexes;

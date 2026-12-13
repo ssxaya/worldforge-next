@@ -24,7 +24,7 @@ export async function runWorldCheck(request: WorldCheckRequest, reader: WorldEvi
     try {
       reader.current(source);
       if (!authorize(source)) continue;
-      const excerpt = reader.read(source, source.range?.start ?? 0, source.range ? source.range.end - source.range.start : 6000);
+      const excerpt = await reader.read(source, source.range?.start ?? 0, source.range ? source.range.end - source.range.start : 6000);
       if (excerpt) excerpts.push(excerpt);
       else findings.push({ rule: 'insufficient-evidence', message: '这份资料没有可比较的文本。', source });
     } catch (error) {
@@ -63,7 +63,9 @@ export function prepareCheckEdit(workspace: WorkspaceRepository, item: WorldEvid
   if (!resource || resource.version !== item.version) throw new AppError('VERSION_CONFLICT', '资料已修改，请重新检查后再提交。', 409);
   const saved = workspace.queries.resourceVersion(item.worldId, item.resourceId, item.version);
   if (!resource.space || !textResourceKind(resource.path, saved.mime)) throw new AppError('MODEL_INVALID', '可在检查页采纳对空间文本资料的修改。请在 Wiki 编辑条目正文。', 422);
-  const text = resourceText({ ...state, resourceVersions: [saved] }, item.resourceId, item.version);
+  if (saved.chunked && saved.chunked > 1_000_000) throw new AppError('MODEL_INVALID','大型原件请在空间上传修订版，保留当前版本。',422);
+  const original = saved.chunked ? { ...saved, chunked:undefined, content:workspace.blobs.bytes(item.worldId,saved.hash).toString('base64') } : saved;
+  const text = resourceText({ ...state, resourceVersions: [original] }, item.resourceId, item.version);
   if (text.slice(item.start, item.end) !== item.excerpt) throw new AppError('VERSION_CONFLICT', '引文已变更，请重新检查。', 409);
   if (replacement === item.excerpt) throw new AppError('MODEL_INVALID', '替换文字与原文相同。', 422);
   return { operationId, baseRevision: state.revision, worldId: item.worldId,

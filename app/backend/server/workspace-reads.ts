@@ -6,7 +6,7 @@ import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, Historica
 import { resourceMembership } from './resource-space.ts';
 import { isRelationDefinition } from '../../contracts/relations.ts';
 
-export const WORKSPACE_DB_VERSION = 4;
+export const WORKSPACE_DB_VERSION = 5;
 const DIRECTORY_DB_VERSION = 3;
 
 function notFound(message: string): never {
@@ -154,7 +154,9 @@ export class WorkspaceReads {
     return this.db.transaction(() => {
       this.world(worldId);
       const files = this.rows<Resource>("SELECT data FROM core_resources WHERE worldId=? AND COALESCE(json_extract(data,'$.space'),1) != 0 ORDER BY id", worldId);
-      return { revision: this.revision(), files };
+      const versions = this.db.prepare("SELECT r.id,v.hash,b.size FROM core_resources r JOIN core_version_info v ON r.id=v.id AND v.version=json_extract(r.data,'$.version') LEFT JOIN space_blobs b ON b.world=r.worldId AND b.hash=v.hash AND b.attached=1 WHERE r.worldId=?").all(worldId) as {id:string;hash:string;size:number|null}[];
+      const info = new Map(versions.map(v => [v.id,v]));
+      return { revision: this.revision(), files:files.map(f => ({...f,hash:info.get(f.id)?.hash,bytes:info.get(f.id)?.size ?? undefined})) };
     })();
   }
 

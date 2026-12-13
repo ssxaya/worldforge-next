@@ -18,7 +18,7 @@ export interface ContentObject { id: string; worldId: string; fields: Record<str
 export interface Resource { id: string; worldId: string; path: string; version: number; space?: boolean }
 /** Stored as values of a JSON field marked relation-fields on an ordinary entry. */
 export interface RelationField { fieldId: string; defaults?: unknown[] }
-export interface ResourceVersion { id: string; version: number; mime: string; content: string; hash: string }
+export interface ResourceVersion { id: string; version: number; mime: string; content: string; hash: string; chunked?: number }
 export interface WorkspaceState { revision: number; worlds: World[]; definitions: Definition[]; objects: ContentObject[]; resources: Resource[]; resourceVersions: ResourceVersion[] }
 export type Change =
   | { type: 'world.create'; id: string }
@@ -28,7 +28,7 @@ export type Change =
   | { type: 'object.create'; id: string; worldId: string; kind: ObjectKind; fields: Record<string, unknown[]> }
   | { type: 'object.update'; id: string; set?: Record<string, unknown[]>; unset?: string[] }
   | { type: 'object.delete'; id: string }
-  | { type: 'resource.put'; id: string; worldId: string; path: string; mime: string; content: string; space?: boolean }
+  | { type: 'resource.put'; id: string; worldId: string; path: string; mime: string; content: string; space?: boolean; blobHash?: string }
   | { type: 'resource.delete'; id: string };
 export interface WorkspaceCommand { operationId: string; baseRevision: number; worldId?: string; changes: Change[] }
 export interface Receipt { operationId: string; revision: number }

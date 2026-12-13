@@ -529,3 +529,75 @@ test('credential storage reloads the private key but settings only expose public
   assert.throws(() => reopened.update({ baseUrl: 'https://example.invalid/v1', model: 'x', expectedRevision: 1 }), /填写模型密钥/);
   assert.throws(() => reopened.update({ baseUrl: 'http://example.invalid/v1', model: 'x', apiKey: 'test', expectedRevision: 1 }), /HTTPS/);
 });
+
+test('complete space extraction uses SDK tools, respects selection and resumes batches before independent adoption',async () => {
+  const f = fixture('ask');
+  try {
+    const { worldId,repo,model } = f;
+    const changes = ['潮港是首都','潮港有灯塔'].map((line,i) => ({
+      id:crypto.randomUUID(), type:'resource.put' as const, worldId, mime:'text/plain', path:'资料/'+i+'.txt',
+      content:encodeText('秘密'+line+'保密'),
+    }));
+    repo.execute(command(repo.read(),worldId,changes));
+    const quotes = changes.map(({id}) => ({ worldId,resourceId:id,version:1,start:2,end:7 }));
+    const submitted = f.prepare('suggest',quotes);
+    const action = {...submitted,request:{...submitted.request,phase:'foundation',materials:{mode:'complete',budget:3}}};
+    let extracted = 0;
+    const tools = [
+      ['read_world',{}],['list_files',{filter:'',offset:0}],['search_files',{query:'潮港'}],['read_file',{sourceIndex:0,start:0,length:20}],
+      ['read_context',{sourceIndex:0,offset:3}],['get_summary',{sourceIndex:0}],['find_references',{query:'首都'}],
+    ] as const;
+    model.adapter = () => nativeModel({async *stream(request: ModelRequest):AsyncIterable<ModelEvent> {
+      model.requests.push(request);
+      assert.doesNotMatch(JSON.stringify(request),/秘密|保密/);
+      const entry = {key:'harbor',title:'潮港',concept:'地点',basis:{kind:'source',sourceIndex:0,excerpt:'潮港'}};
+      if (!request.tools?.length) {
+        extracted++;
+        const fields = [{name:'地位',value:extracted === 1 ? '首都' : '旧都'}];
+        yield {type:'text',text:JSON.stringify({notes:'材料',structure:{entries:[{...entry,fields}],relations:[]}})};
+        yield {type:'done',reason:'stop'};
+        return;
+      }
+      const step = request.messages.filter(m => m.role === 'tool').length;
+      if (step === 3) assert.match(request.messages.at(-1)!.content,/潮港/);
+      const [name,args] = tools[step] ?? ['suggest_blueprint',{ message:'整理完成',blueprint:'总览',
+        structure:{entries:[entry],relations:[]},assessment:{established:['港口'],deferred:[]} }];
+      assert(request.tools.some(tool => tool.name === name));
+      yield { type:'tool',name,id:'call'+step,arguments:JSON.stringify(args) };
+      yield { type:'done',reason:'tool_calls' };
+    }});
+    f.service.action(action);
+    const waiting = await f.wait(action.id,t => t.status === 'waiting');
+    assert.equal(model.requests.length,0);
+    f.control('task.approve',waiting);
+    const paused = await f.wait(action.id,t => t.status === 'paused');
+    assert.equal(model.requests.length,3);
+    assert.equal(extracted,2);
+    assert.match(paused.step,/调用/);
+    assert.equal(f.service.batch(action.id,0).structure.entries[0]!.basis!.start,2);
+    await f.restart();
+    f.service.action({type:'task.resume',id:action.id,expectedVersion:paused.version,budget:12});
+    const done = await f.wait(action.id,t => t.status === 'completed');
+    assert.equal(extracted,2);
+    assert.equal(done.conversation?.reply?.batchCount,2);
+    assert.equal(done.conversation?.reply?.coverage,10);
+    assert.equal(done.conversation?.reply?.structure?.entries[0]?.basis?.start,2);
+    assert.equal(repo.read().objects.length,1);
+    const adopt = async (batch:number,structure:CreationStructure) => {
+      const item = {type:'task.adopt',id:crypto.randomUUID(),proposalId:action.id,batch,structure};
+      f.service.action(item);
+      const task = await f.wait(item.id,t => t.status === 'waiting');
+      f.control('task.approve',task);
+      await f.wait(item.id,t => t.status === 'completed');
+      f.service.action(item);
+      assert.throws(()=>f.service.action({...item,id:crypto.randomUUID()}),/已采纳/);
+    };
+    await adopt(0,f.service.batch(action.id,0).structure);
+    const other = f.service.batch(action.id,1).structure;
+    assert.match(other.openQuestions![0]!,/分歧/);
+    assert.throws(()=>f.service.action({type:'task.adopt',id:crypto.randomUUID(),proposalId:action.id,batch:1,structure:other}),/核对/);
+    other.entries[0]!.fields = [{name:'建筑',value:'灯塔'}];
+    await adopt(1,other);
+    assert.equal(repo.read().objects.length,2);
+  } finally { await f.close(); }
+});

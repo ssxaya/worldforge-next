@@ -28,7 +28,7 @@ export interface AgentTask {
   worldAgent?: WorldAgentWork;
   partialReply?: string;
   checkEdit?: WorldCheckEdit;
-  adoption?: { proposalId: string; blueprint?: string; structure?: CreationStructure };
+  adoption?: { batch?: number; proposalId: string; blueprint?: string; structure?: CreationStructure };
 }
 export interface CollaborationView { eventId: number; defaults: Policy; sessions: Session[]; protections: Protection[]; tasks: AgentTask[]; worldAgentEnabled?: boolean }
 export type AgentAction =
@@ -42,7 +42,7 @@ export type AgentAction =
   | { type: 'task.world-check'; id: string; sessionId: string; request: WorldCheckRequest }
   | { type: 'task.check-decision'; id: string; expectedVersion: number; decision: 'keep' | 'dismiss' }
   | { type: 'task.check-apply'; id: string; edit: WorldCheckEdit }
-  | { type: 'task.adopt'; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
+  | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
   | { type: 'task.reject'; id: string; expectedVersion: number }
-  | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number };
+  | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number };

@@ -77,7 +77,7 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
         for (const candidate of reader.sources()) {
           if (++scanned % 16 === 0) await setImmediate();
           signal.throwIfAborted();
-          const hit = reader.search(candidate, query, ranges.get(keyOf(candidate)));
+          const hit = await reader.search(candidate, query, ranges.get(keyOf(candidate)));
           if (hit) {
             if (access.search(candidate)) found.push(record(hit));
             else needsApproval = true;
@@ -90,7 +90,7 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
     }), tool({
       name: 'read_version', description: '按已授权的资源 ID、版本和字符范围读取原文。',
       parameters: readParameters, errorFunction: unavailable,
-      execute({ resourceId, version, start, length }) {
+      async execute({ resourceId, version, start, length }) {
         checkCall();
         const source = { resourceId, version };
         const range = ranges.get(keyOf(source));
@@ -100,7 +100,7 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
         const cached = replay(key)?.[0];
         if (cached) return JSON.stringify({ status: 'ok', evidence: cached });
         try {
-          const result = reader.read(source, start, range ? Math.min(length, range.end - start) : length);
+          const result = await reader.read(source, start, range ? Math.min(length, range.end - start) : length);
           if (!result) return denied;
           record(result);
           saveLookup(key, [result]);

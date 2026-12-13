@@ -28,6 +28,7 @@ export function textResourceKind(path: string, mime: string) {
 export function resourceText(state: WorkspaceState, id: string, version: number) {
   const saved = state.resourceVersions.find(r => r.id === id && r.version === version);
   if (!saved) throw new Error('找不到指定资料版本。');
+  if (saved.chunked) throw new Error('分块原件请在空间中按页读取。');
   const bytes = Uint8Array.from(atob(saved.content), c => c.charCodeAt(0));
   try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { return new TextDecoder('gb18030', { fatal: true }).decode(bytes); }
@@ -65,8 +66,8 @@ export function ensureField(state: WorkspaceState, worldId: string, changes: Cha
 }
 const ensure = ensureField;
 export interface SourceFile { name: string; mime: string; content: string }
-export function newWorld(state: WorkspaceState, name: string, idea: string, source?: SourceFile, progress: 'draft' | 'created' = 'draft') {
-  const worldId = crypto.randomUUID(), changes: Change[] = [{ type: 'world.create', id: worldId }];
+export function newWorld(state: WorkspaceState, name: string, idea: string, source?: SourceFile, progress: 'draft' | 'created' = 'draft', worldId: string = crypto.randomUUID()) {
+  const changes: Change[] = [{ type: 'world.create', id: worldId }];
   const resource = crypto.randomUUID();
   changes.push({ type: 'resource.put', id: resource, worldId, path: `wiki/${worldId}.md`, mime: 'text/markdown', content: encodeText(idea), space: false });
   const title = ensure(state, worldId, changes, 'title', '名称', 'text', {}, name.trim() ? [name.trim()] : [], worldId, 'world');
@@ -243,7 +244,7 @@ export function searchObjects(state: WorkspaceState, worldId: string, query: str
 export function moveResources(state: WorkspaceState, worldId: string, source: string, destination: string, copy = false, spaceOnly = false) {
   const changes = state.resources.filter(r => r.worldId === worldId && (!spaceOnly || r.space !== false) && (r.path === source || r.path.startsWith(source + '/'))).map((r): Change => {
     const saved = state.resourceVersions.find(v => v.id === r.id && v.version === r.version)!;
-    return { type: 'resource.put', id: copy ? crypto.randomUUID() : r.id, worldId, path: destination + r.path.slice(source.length), mime: saved.mime, content: saved.content, space: r.space };
+    return { type: 'resource.put', id: copy ? crypto.randomUUID() : r.id, worldId, path: destination + r.path.slice(source.length), mime: saved.mime, content: saved.content, space: r.space, ...(saved.chunked ? { blobHash: saved.hash } : {}) };
   });
   if (!changes.length) throw new Error('找不到要操作的文件或目录。');
   return command(state, worldId, changes);

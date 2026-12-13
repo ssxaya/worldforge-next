@@ -93,10 +93,12 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     for (const source of work.reviewedSources ?? []) reader.current(source);
     const objects = objectContext();
     for (const source of work.request.sources) sourceAllowed(source);
-    const restored = (work.restoredEvidence ?? []).flatMap(source => {
-      if (!source.range || !sourceAllowed(source)) return [];
-      return reader.read(source, source.range.start, source.range.end - source.range.start) ?? [];
-    });
+    const restored: WorldEvidence[] = [];
+    for (const source of work.restoredEvidence ?? []) {
+      if (!source.range || !sourceAllowed(source)) continue;
+      const item = await reader.read(source, source.range.start, source.range.end - source.range.start);
+      if (item) restored.push(item);
+    }
     if (waitForPermission()) return;
     update({ step: '正在向配置的模型请求回复' });
     const prompt = objects.length || work.request.sources.length || restored.length || previousTurns.length

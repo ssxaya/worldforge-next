@@ -1,3 +1,4 @@
+import { batchRequest, materialRead, partRequest } from '../../contracts/space-materials.ts';
 import { agentLogRequest } from '../../contracts/agent-log.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -72,6 +73,17 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       if (url.pathname === '/api/health' && req.method === 'GET') { json(res, 200, { status: 'ok', stage: 'S1.3', model: 'demo', apiVersion: API_VERSION }); return; }
       if (url.pathname === '/api/agent/state' && req.method === 'GET') { json(res, 200, collaboration.read()); return; }
       if (url.pathname === '/api/agent/actions' && req.method === 'POST') { json(res, 200, collaboration.action(await body(req, 2_000_000))); return; }
+      if (url.pathname === API.spaceUpload && req.method === 'POST') {
+        const part = partRequest.parse(await body(req, 750_000));
+        json(res, 200, workspace.blobs.upload(part)); return;
+      }
+      if (url.pathname === API.spaceBatch && req.method === 'POST') {
+        const { taskId, part } = batchRequest.parse(await body(req,1024));
+        json(res,200,collaboration.batch(taskId,part)); return;
+      }
+      if (url.pathname === API.spaceRead && req.method === 'POST') {
+        json(res, 200, await workspace.index.page(materialRead.parse(await body(req, 1024)))); return;
+      }
       if (url.pathname === API.agentLog && req.method === 'POST') {
         const { mode } = agentLogRequest.parse(await body(req, 1024));
         json(res, 200, collaboration.log.export(mode, collaboration.tasks())); return;
@@ -95,11 +107,11 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
         json(res, 200, store.db.transaction(() => ({ state: workspace.read(), history: workspace.history(), references: workspace.references() }))()); return;
       }
       if (req.method === 'GET') {
-        const result = readWorkspaceRoute(url, workspace.queries);
+        const result = await readWorkspaceRoute(url, workspace.queries,workspace.index);
         if (result !== undefined) { json(res, 200, result); return; }
       }
       if (url.pathname === '/api/core/commands' && req.method === 'POST') {
-        json(res, 200, workspace.execute(await body(req, 2_000_000))); return;
+        json(res, 200, workspace.execute(await body(req, 20_000_000))); return;
       }
       if (url.pathname === '/api/core/example' && req.method === 'POST') {
         const example = makeExample(workspace.queries.revision());

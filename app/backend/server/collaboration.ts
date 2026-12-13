@@ -1,3 +1,5 @@
+import { SpaceReading } from './space-reading.ts';
+import { readBatch } from './space-batches.ts';
 import { AgentLog } from './agent-log.ts';
 import { assistant, user } from '@openai/agents-core';
 import { EventEmitter } from 'node:events';
@@ -45,8 +47,16 @@ export class Collaboration {
   private rows<T>(table: string): T[] { return (this.db.prepare(`SELECT data FROM ${table} ORDER BY rowid`).all() as { data: string }[]).map(r => JSON.parse(r.data)); }
   private save(table: string, id: string, value: unknown) { this.db.prepare(`INSERT INTO ${table} VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(id, JSON.stringify(value)); }
   private changed() { this.db.prepare('UPDATE agent_meta SET eventId=eventId+1 WHERE id=1').run(); this.events.emit('change'); }
+  batch(id: string, part: number) {
+    const task = this.task(id);
+    if (task.conversation?.materials?.mode !== 'complete' || task.adoption || task.status === 'cancelled') fail('NOT_FOUND','没有此批资料。',404);
+    const batch = readBatch(this.db,id,part);
+    if (!batch) fail('NOT_FOUND','没有此批资料。',404);
+    return batch;
+  }
   tasks() { return this.rows<AgentTask>('agent_tasks'); }
-  task(id: string) { const task = this.tasks().find(t => t.id === id); if (!task) fail('NOT_FOUND', '未找到这个任务。', 404); return task; }
+  task(id: string) { const data = this.db.prepare('SELECT data FROM agent_tasks WHERE id=?').pluck().get(id) as string | undefined;
+    const task = data && JSON.parse(data) as AgentTask; if (!task) fail('NOT_FOUND', '未找到这个任务。', 404); return task; }
   private session(id: string) { const session = this.rows<Session>('agent_sessions').find(s => s.id === id); if (!session) fail('NOT_FOUND', '未找到这个会话。', 404); return session; }
   private putTask(id: string, patch: Partial<AgentTask>) {
     const task = this.task(id);
@@ -124,6 +134,9 @@ export class Collaboration {
           if (action.request.workbench && !this.worldAgentEnabled) fail('WORLD_AGENT_DISABLED', '全局助手试点入口暂不可用。', 503);
           if (action.request.workbench && (action.request.mode !== 'suggest' || action.request.phase || action.authorizeWorld) ||
             action.request.entryIds?.length && !action.request.workbench) fail('MODEL_INVALID', '工作台提议须先给用户审阅，引用条目只用于工作台提议。', 422);
+          if (action.request.materials?.mode === 'complete' && (action.request.mode !== 'suggest' || action.request.phase !== 'foundation' || !action.request.quotes.length))
+            fail('MODEL_INVALID','完整整理必须选择资料，并由用户逐批审阅。',422);
+          if (!action.request.phase && (action.request.materials || action.request.quotes.length > 12)) fail('MODEL_INVALID','批量整理请从构思入口发起。',422);
           const plan = creationTargets(this.workspace.queries, action.request);
           if (action.authorizeWorld && action.request.mode !== 'apply') fail('MODEL_INVALID', '全部授权只用于按授权应用的构思任务。', 422);
           if (action.authorizeWorld && !session.fullWorldGrants?.includes(action.request.worldId)) {
@@ -181,14 +194,57 @@ export class Collaboration {
               (!conversation.reply.blueprint && !conversation.reply.structure)) {
             fail('TASK_STATE', '只能采纳已完成且尚未应用的蓝图建议。');
           }
-          const reply = { ...conversation.reply, blueprint: adoption.blueprint, structure: adoption.structure };
+          const state = this.workspace.read(false);
+          let reads = proposal.reads;
+          let quotes = conversation.quotes;
+          const reply = { ...conversation.reply, blueprint: adoption.blueprint, structure: structuredClone(adoption.structure) };
+          if (adoption.batch !== undefined && (!reply.batchCount || adoption.batch >= reply.batchCount || adoption.blueprint))
+            fail('MODEL_INVALID','这批建议只可采纳条目和关系。',422);
+          if (reply.batchCount) {
+            const related = this.tasks().filter(t => t.adoption?.proposalId === proposal.id && !['cancelled','failed','conflict'].includes(t.status));
+            if (related.some(t => t.adoption?.batch === adoption.batch || !t.receipt)) fail('TASK_STATE','此批已采纳，或前一批正在等待写入。');
+            const revisions = new Set(related.map(t => t.receipt?.revision));
+            if (reply.basedOnRevision === undefined || state.revision - reply.basedOnRevision !== revisions.size ||
+              [...revisions].some(r => !r || r <= reply.basedOnRevision! || r > state.revision)) fail('VERSION_CONFLICT','草案已有其他修改，请重新核对。');
+            reply.basedOnRevision = state.revision;
+            delete reply.batchCount; delete reply.coverage; delete reply.candidateCount;
+            const created = new Set(related.flatMap(t => t.command?.changes.flatMap(c => c.type === 'object.create' && c.kind === 'entry' ? [c.id] : []) ?? []));
+            const merged = new Map(state.objects.filter(o => created.has(o.id)).map(o => [titleOf(state,o),o]));
+            reads = [...reads];
+            for (const entry of reply.structure?.entries ?? []) {
+              const prior = merged.get(entry.title);
+              if (!prior || entry.existingId) continue;
+              const supplied = [...entry.fields ?? [], ...entry.concept ? [{name:'概念类型',value:entry.concept}] : []];
+              const conflict = supplied.find(f => state.definitions.some(d => d.name === f.name && d.id in prior.fields && canonical(prior.fields[d.id]) !== canonical([f.value])));
+              if (entry.body || conflict) fail('MODEL_INVALID','「' + entry.title + '」与已采纳同名条目的' + (entry.body ? '正文' : conflict!.name) + '需核对。请另取名称，或移除分歧内容后合并。',422);
+              entry.existingId = prior.id;
+              delete entry.body;
+              delete entry.concept;
+              entry.fields = entry.fields?.filter(f => !state.definitions.some(d => d.name === f.name && d.id in prior.fields));
+              reads.push({ kind:'object', id:prior.id });
+            }
+            if (adoption.batch !== undefined) {
+              const batch = this.batch(proposal.id,adoption.batch);
+              const quote = conversation.quotes[batch.sourceIndex]!;
+              quotes = [quote];
+              reads = reads.filter(r => r.kind !== 'resource' || r.id === quote.resourceId);
+              for (const item of [...reply.structure?.entries ?? [], ...reply.structure?.relations ?? []]) {
+                if (!item.basis) continue;
+                if (![...batch.structure.entries,...batch.structure.relations].some(source => canonical(source.basis) === canonical(item.basis)))
+                  fail('MODEL_INVALID','依据与该批原文不符。',422);
+                item.basis.sourceIndex = 0;
+              }
+              reply.message = batch.notes;
+              delete reply.questions;
+            }
+          }
           if (conversation.workbench && reply.blueprint) fail('MODEL_INVALID', '工作台提议只采纳条目、字段或关系。', 422);
-          const command = creationCommand(this.workspace.read(false), conversation.worldId, id, reply, proposal.reads);
+          const command = creationCommand(state, conversation.worldId, id, reply, reads);
           if (!command) fail('MODEL_OUTPUT', '请选择要保存的蓝图或条目。', 422);
           const now = new Date().toISOString();
           this.save('agent_tasks', id, {
-            id, sessionId: proposal.sessionId, title: '应用蓝图与条目建议', intent: 'change', reads: proposal.reads,
-            conversation: { ...conversation, mode: 'apply', reply }, adoption, command,
+            id, sessionId: proposal.sessionId, title: '应用蓝图与条目建议', intent: 'change', reads,
+            conversation: { ...conversation, quotes, mode: 'apply', reply }, adoption, command,
             status: 'queued', step: '建议已确认，等待核对写入授权', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
           } satisfies AgentTask);
           break;
@@ -233,6 +289,8 @@ export class Collaboration {
           }
           if (action.type === 'task.resume') {
             if (!['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
+            if (task.conversation?.materials) this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,0,?)').run(task.id,action.budget ?? task.conversation.materials.budget);
+            else this.db.prepare('DELETE FROM space_budget WHERE task=?').run(task.id);
             this.putTask(task.id, { status: 'queued', step: '用户已请求继续原任务', error: undefined, retryable: undefined });
           }
           if (action.type === 'task.approve') {
@@ -297,15 +355,17 @@ export class Collaboration {
     const recheckOwners = worldId ? task.reads.flatMap(target =>
       target.kind === 'resource' ? this.workspace.queries.resourceReferenceOwners(worldId, target.id).map(id => ({ kind: 'object' as const, id })) : []) : [];
     const all = requirements({ ...task, reads: [...task.reads, ...recheckOwners] }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
+    const resources = new Map([...before.resources,...after.resources].map(r => [r.id,r]));
+    const localResources = new Set([...before.resources,...after.resources].filter(r => r.worldId === worldId).map(r => r.id));
     const inConversationWorld = (target?: Target) => {
       if (!worldId) return false;
       if (!target) return true;
       const { id, kind, objectId } = target;
       if (kind === 'object' || objectId) return [...after.objects, ...before.objects].some(row => row.id === (objectId ?? id) && row.worldId === worldId);
-      if (kind === 'resource') return [...after.resources, ...before.resources].some(row => row.id === id && row.worldId === worldId);
+      if (kind === 'resource') return localResources.has(id);
       return [...after.definitions, ...before.definitions].some(row => row.id === id && row.scope === worldId);
     };
-    const missing = missingPermissions(task, all, this.read().protections, item => inConversationWorld(item.target) && Boolean(
+    const missing = missingPermissions(task, all, this.rows<Protection>('agent_protections'), item => inConversationWorld(item.target) && Boolean(
       task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
     ), task.conversation || task.checkEdit ? before : undefined);
     const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
@@ -316,7 +376,7 @@ export class Collaboration {
       const { id, kind } = target;
       const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
       const label = kind === 'object' ? object && titleOf(after, object)
-        : kind === 'resource' ? (after.resources.find(row => row.id === id) ?? before.resources.find(row => row.id === id))?.path
+        : kind === 'resource' ? resources.get(id)?.path
           : (after.definitions.find(row => row.id === id) ?? before.definitions.find(row => row.id === id))?.name;
       return { ...item, label, sessionEligible };
     });
@@ -327,7 +387,11 @@ export class Collaboration {
   private async compose(task: AgentTask) {
     const request = task.conversation!;
     const adapter = this.model.adapter(request.modelIdentity);
-    let context = creationContext(this.workspace.queries, task, request);
+    const indexed = Boolean(request.materials || request.quotes.length > 12 || request.quotes.some(q => {
+      const saved = this.workspace.queries.resourceVersion(q.worldId,q.resourceId,q.version);
+      return saved.chunked || saved.mime.includes('wordprocessingml') || saved.mime === 'application/pdf';
+    }));
+    let context = creationContext(this.workspace.queries, task, request, indexed);
     const currentQuotes = new Set(request.quotes.map(quote => canonical(quote)));
     const readKeys = new Set(task.reads.map(targetKey));
     const previous = this.tasks().filter(job => job.id !== task.id && !job.adoption && job.sessionId === task.sessionId && job.status === 'completed' &&
@@ -371,10 +435,14 @@ export class Collaboration {
           }, 120);
         }
       };
+      const reading = indexed ? new SpaceReading(this.db,this.workspace,task.id,request,controller.signal,
+        () => { checkAccess(); checkBaseline(); },step => this.putTask(task.id,{ step })) : undefined;
+      await reading?.prepare(adapter);
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();
-        context = creationContext(this.workspace.queries, task, request);
+        context = creationContext(this.workspace.queries, task, request,indexed);
+        if (reading) { reading.check(); return reading.overview(context.content); }
         if (!request.phase) return context.content;
         return prepareReading(context.content, adapter, controller.signal, request.prompt, {
           load: index => this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(task.id, index) as ReadingCheckpoint | undefined,
@@ -383,8 +451,9 @@ export class Collaboration {
             this.putTask(task.id, { step });
           })(),
         }, () => { checkAccess(); checkBaseline(); });
-      }, previous, controller.signal, () => context.content, checkAccess, showPreview), basedOnRevision: context.revision };
-      checkAccess();
+      }, previous, controller.signal, () => context.content, reading?.check ?? checkAccess, showPreview, reading), basedOnRevision: context.revision,
+        ...(reading?.result ? { batchCount:reading.result.count, coverage:reading.result.total, candidateCount:reading.result.candidates } : {}) };
+      if (reading) reading.check(); else checkAccess();
       let command: AgentTask['command'];
       try {
         this.workspace.queries.assertEditableWorld(request.worldId);
@@ -475,8 +544,12 @@ export class Collaboration {
       if (task.status !== 'running') return;
       const committed = this.workspace.history().find(h => h.operationId === task.command?.operationId && h.actor === 'agent' && h.taskId === id);
       if (committed) { this.putTask(id, { status: 'interrupted', step: '保存结果待核对，点击继续原任务', error: '正式修改可能已经生效，继续时只核对原操作。' }); return; }
+      if (e instanceof AppError && e.code === 'MATERIAL_BUDGET') {
+        this.putTask(id,{ status:'paused',step:e.message, error:e.message });
+        return;
+      }
       const conflict = e instanceof AppError && e.code === 'VERSION_CONFLICT';
-      const retryable = !(e instanceof ZodError) && !(e instanceof AppError && e.status < 500);
+      const retryable = task.conversation?.materials?.mode === 'complete' && e instanceof AppError && ['MODEL_OUTPUT','MODEL_OUTPUT_LIMIT'].includes(e.code) || !(e instanceof ZodError) && !(e instanceof AppError && e.status < 500);
       this.putTask(id, { status: this.closing ? 'interrupted' : conflict ? 'conflict' : 'failed', retryable: !conflict && retryable,
         step: this.closing ? '进度已保存，点击继续' : conflict || !retryable ? '尚未应用，请核对资料并重新准备方案' : '执行遇到故障，排除原因后可继续原任务', error: e instanceof Error ? e.message : '执行失败' });
     }

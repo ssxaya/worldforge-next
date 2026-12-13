@@ -1,8 +1,9 @@
-export const API_VERSION = '1.14.0';
+export const API_VERSION = '1.15.0';
 export const API = {
   health: '/api/health', snapshot: '/api/snapshot', events: '/api/events', document: '/api/demo/document',
   messages: '/api/demo/messages', workspace: '/api/core/snapshot', commands: '/api/core/commands', example: '/api/core/example',
   openapi: '/api/openapi.json', collaboration: '/api/agent/state', agentActions: '/api/agent/actions', agentEvents: '/api/agent/events',
+  spaceUpload: '/api/space/upload', spaceRead: '/api/space/read', spaceBatch: '/api/space/batch',
   agentLog: '/api/agent/log', modelSettings: '/api/agent/model', modelProbe: '/api/agent/model/test',
   worlds: '/api/core/worlds',
   worldDirectory: '/api/core/worlds/{worldId}/directory',

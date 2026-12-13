@@ -12,12 +12,13 @@ import { GeminiAdapter } from './gemini-adapter.ts';
 export interface ModelConfig { provider?: ModelProvider; baseUrl: string; apiKey: string; model: string }
 
 export const modelProviderSchema = z.enum(Object.keys(modelProviders) as [ModelProvider, ...ModelProvider[]]);
+import { vectorService } from './space-vector.ts';
 export const modelSettingsInput = z.object({
   provider: modelProviderSchema.optional(), baseUrl: z.string().trim().min(1).max(500).optional(), model: z.string().trim().min(1).max(200),
   apiKey: z.string().trim().min(1).max(4000).optional(), noApiKey: z.boolean().optional(), expectedRevision: z.number().int().nonnegative(),
 }).strict();
 export const modelSettingsSchema = z.object({
-  provider: modelProviderSchema, baseUrl: z.string(), model: z.string(), configured: z.boolean(), usesApiKey: z.boolean(), revision: z.number().int().nonnegative(), configurationWarning: z.string().optional(),
+  provider: modelProviderSchema, baseUrl: z.string(), model: z.string(), configured: z.boolean(), usesApiKey: z.boolean(), vectorService: z.string().optional(), revision: z.number().int().nonnegative(), configurationWarning: z.string().optional(),
 });
 
 export function checkedModelUrl(input: string) {
@@ -61,7 +62,7 @@ export class CreationModel {
   read(): ModelSettings {
     return {
       provider: this.config?.provider ?? 'custom', baseUrl: this.config?.baseUrl ?? '', model: this.config?.model ?? '',
-      configured: Boolean(this.config), usesApiKey: Boolean(this.config?.apiKey), revision: this.revision,
+      ...(vectorService() ? { vectorService: vectorService()!.label } : {}), configured: Boolean(this.config), usesApiKey: Boolean(this.config?.apiKey), revision: this.revision,
       ...(this.credentialError ? { configurationWarning: this.credentialError.message } : {}),
     };
   }

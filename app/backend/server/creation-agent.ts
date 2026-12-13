@@ -1,4 +1,5 @@
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool, type AgentInputItem } from '@openai/agents-core';
+import type { SpaceReading } from './space-reading.ts';
 import { z } from 'zod';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { AppError } from '../core/errors.ts';
@@ -13,7 +14,7 @@ function leadingSuggestionMessage(args: string) {
 
 export async function askCreationAgent<Context>(adapter: Model, system: string, input: AgentInputItem[],
   signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context) => void,
-  phased: boolean, checkAccess: () => void, preview?: (text: string) => void) {
+  phased: boolean, checkAccess: () => void, preview?: (text: string) => void, reading?: SpaceReading) {
   let context: Context | undefined, validated: CreationReply | undefined, interrupted: unknown;
   let correction = false;
   function verify() {
@@ -36,14 +37,14 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
   const agent: TaskAgent = {
     name: 'WorldForge Creation', instructions: system,
     model: adapter, maxOutput: 85_000, maxCalls: 1,
-    beforeRequest: () => { verify(); preview?.(''); },
+    beforeRequest: () => { if (reading) reading.charge(); else verify(); preview?.(''); },
     preview: preview && ((text, tool) => {
       const message = tool?.name === 'suggest_blueprint' ? leadingSuggestionMessage(tool.args) : undefined;
       if (message || text) preview(message || text);
     }),
     toolUseBehavior: () => validated
       ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
-    tools: [tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
+    tools: [...reading?.tools() ?? [], tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
       parameters: z.object({}).strict(), errorFunction: (_run, error) => feedback(error),
       async execute() {
         verify();
@@ -65,7 +66,7 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     })],
   };
   try {
-    let result = await runAgent(agent, input, 5, signal);
+    let result = await runAgent(agent, input, reading ? 20 : 5, signal);
     if (phased && !validated && !correction) {
       correction = true;
       result = await runAgent(agent, [...result.history, { role: 'user', content: '请用 suggest_blueprint 返回这一轮的草案成果。' }], 3, signal);

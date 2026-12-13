@@ -1,3 +1,5 @@
+import { creationStructureSchema } from '../core/authorization.ts';
+import { batchRequest, partRequest, partResponse, materialRead, materialPage } from '../../contracts/space-materials.ts';
 import { agentLogRequest, agentLogSchema } from '../../contracts/agent-log.ts';
 import { z } from 'zod';
 import { API_VERSION, API } from '../../contracts/api.ts';
@@ -12,7 +14,7 @@ const snapshot = z.object({ eventId: z.number().int(), document, messages: z.arr
 const receipt = z.object({ operationId: z.string().uuid(), revision: z.number().int() });
 const difference = z.object({ collection: z.enum(['worlds', 'definitions', 'objects', 'resources']), id: z.string(), before: z.unknown(), after: z.unknown() });
 const workspace = z.object({
-  state: z.object({ revision: z.number().int(), worlds: z.array(z.object({ id: z.string(), rootId: z.string(), deleted: z.literal(true).optional() })), definitions: z.array(definitionSchema.extend({ version: z.number().int() })), objects: z.array(z.object({ id: z.string(), worldId: z.string(), fields: z.record(z.string(), z.array(z.unknown())) })), resources: z.array(z.object({ id: z.string(), worldId: z.string(), path: z.string(), version: z.number().int(), space: z.boolean().optional() })), resourceVersions: z.array(z.object({ id: z.string(), version: z.number().int(), mime: z.string(), content: z.string(), hash: z.string() })) }),
+  state: z.object({ revision: z.number().int(), worlds: z.array(z.object({ id: z.string(), rootId: z.string(), deleted: z.literal(true).optional() })), definitions: z.array(definitionSchema.extend({ version: z.number().int() })), objects: z.array(z.object({ id: z.string(), worldId: z.string(), fields: z.record(z.string(), z.array(z.unknown())) })), resources: z.array(z.object({ id: z.string(), worldId: z.string(), path: z.string(), version: z.number().int(), space: z.boolean().optional() })), resourceVersions: z.array(z.object({ id: z.string(), version: z.number().int(), mime: z.string(), content: z.string(), hash: z.string(), chunked: z.number().int().positive().optional() })) }),
   history: z.array(receipt.extend({ baseRevision: z.number().int(), actor: z.enum(['user', 'agent']), taskId: z.string().uuid().optional(), createdAt: z.string(), changes: z.array(difference) })), references: z.array(z.object({ ownerId: z.string(), fieldId: z.string(), targetId: z.string(), kind: z.enum(['object', 'resource', 'definition']) })),
 });
 const schema = (value: z.ZodType) => z.toJSONSchema(value, { target: 'draft-2020-12' });
@@ -48,6 +50,11 @@ export const openApiDocument = {
     '/api/demo/tasks/{id}/resume': { post: { ...endpoint('显式继续原演示任务', z.object({ taskId: z.string() }), undefined, 202), parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] } },
     [API.collaboration]: { get: endpoint('读取默认/会话设置、保护和真实准备任务', collaborationSchema) },
     [API.agentActions]: { post: endpoint('用户调整设置、内容保护与任务授权；准备任务进入服务端统一执行', collaborationSchema, agentActionSchema) },
+    [API.spaceUpload]: { post: endpoint('上传或查询空间原件分块', partResponse, partRequest) },
+    [API.spaceBatch]: { post: endpoint('按批读取完整整理的候选和依据', z.object({
+      sourceIndex:z.int(),start:z.int(),end:z.int(),path:z.string(),notes:z.string(),structure:creationStructureSchema,
+    }),batchRequest) },
+    [API.spaceRead]: { post: endpoint('分页读取指定空间版本的原件或解析文本', materialPage, materialRead) },
     [API.agentLog]: { post: endpoint('导出本机协作任务与运行日志，完整模式包含创作内容', agentLogSchema, agentLogRequest) },
     [API.modelSettings]: { get: endpoint('读取配置的模型服务商、地址、名称和状态', modelSettingsSchema), put: endpoint('选择官方模型或自定义 OpenAI 兼容接口，并更新写入专用的密钥', modelSettingsSchema, modelSettingsInput) },
     [API.modelProbe]: { post: endpoint('发送不含项目资料的测试消息', z.object({ connected: z.literal(true) }), z.strictObject({})) },
@@ -55,7 +62,7 @@ export const openApiDocument = {
     [API.workspace]: { get: endpoint('一致读取定义、对象、资源、历史与引用', workspace) },
     [API.worlds]: { get: endpoint('读取可用世界及可恢复的已删除世界', z.object({ revision, worlds: z.array(worldSummary), deletedWorlds: z.array(worldSummary).optional() })) },
     [API.worldDirectory]: { get: scopedRead(API.worldDirectory, '按世界读取条目标题、身份和所有目录位置', z.object({ revision, entries: z.array(directoryEntry) })) },
-    [API.worldFiles]: { get: scopedRead(API.worldFiles, '按世界读取空间文件元数据', z.object({ revision, files: z.array(resource) })) },
+    [API.worldFiles]: { get: scopedRead(API.worldFiles, '按世界读取空间文件元数据', z.object({ revision, files: z.array(resource.extend({ bytes:z.int().optional(),hash:z.string().optional() })) })) },
     [API.worldEntry]: { get: scopedRead(API.worldEntry, '读取单条目完整字段、适用定义和资源元数据', z.object({
       revision, object: workspace.shape.state.shape.objects.element, definitions: z.array(definition), resources: z.array(resource),
       linked: z.array(directoryEntry), versions: z.array(versionInfo),

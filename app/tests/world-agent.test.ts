@@ -197,7 +197,7 @@ test('resolved checks share one durable result and confirmed edits reconcile aft
     const written = await waitFor(service, editId, 'completed');
     assert.equal(written.receipt?.operationId, editId);
     assert.equal(repo.history().filter(item => item.operationId === editId).length, 1);
-    assert.equal(f.reader.read({ resourceId: second, version: 2 }, 0, 100)?.excerpt, replace);
+    assert.equal((await f.reader.read({ resourceId: second, version: 2 }, 0, 100))?.excerpt, replace);
     assert.equal(service.task(id).status, 'completed');
     assert.throws(() => service.action({ ...edit, id: crypto.randomUUID() }), /资料已修改/);
   } finally { await service.stop(); await f.close(); }

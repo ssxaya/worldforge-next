@@ -12,7 +12,7 @@ export interface DirectoryEntry {
   locations: string[];
 }
 export interface WorldDirectory { revision: number; entries: DirectoryEntry[] }
-export interface WorldFiles { revision: number; files: Resource[] }
+export interface WorldFiles { revision: number; files: (Resource & { bytes?: number; hash?: string })[] }
 export type VersionInfo = Omit<ResourceVersion, 'content'>;
 export interface EntryDetail {
   revision: number;

@@ -20,7 +20,7 @@ export const modelReplySchema = z.object({
     options: z.array(z.string().trim().min(1).max(160)).max(4),
   }).strict()).max(6).optional(),
 }).strict();
-export const creationReplySchema = modelReplySchema.extend({ basedOnRevision: z.number().int().nonnegative().optional() });
+export const creationReplySchema = modelReplySchema.extend({ batchCount:z.int().optional(), coverage:z.int().optional(), candidateCount:z.int().optional(), basedOnRevision: z.number().int().nonnegative().optional() });
 const conversation = creationRequestSchema.extend({
   modelIdentity: z.string(), reply: creationReplySchema.optional(),
 });

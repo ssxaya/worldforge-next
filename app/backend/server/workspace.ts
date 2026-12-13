@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { AppError } from '../core/errors.ts';
 import { synchronizeRelations } from '../core/relations.ts';
 import { resourceMembership } from './resource-space.ts';
+import { SpaceIndex } from './space-index.ts';
+import { installSpace, SpaceBlobs } from './space-blobs.ts';
 import { WorkspaceReads } from './workspace-reads.ts';
 import { migrateTaskStorage } from './task-storage-migration.ts';
 import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type HistoryRecord, type Receipt, type ReferenceIndex, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
@@ -27,8 +29,12 @@ function isOrdinaryUpdate(command: WorkspaceCommand, before: WorkspaceState) {
 export class WorkspaceRepository {
   private prepared = new WeakSet<PreparedCommand>();
   readonly queries: WorkspaceReads;
+  readonly blobs: SpaceBlobs;
+  readonly index: SpaceIndex;
   constructor(private db: Database.Database, private notify: () => void = () => {}, private fault?: (stage: CommitStage) => void) {
     this.queries = new WorkspaceReads(db);
+    this.blobs = new SpaceBlobs(db);
+    this.index = new SpaceIndex(db, this);
     db.transaction(() => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS core_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
@@ -48,6 +54,7 @@ export class WorkspaceRepository {
       for (const table of ['definitions', 'objects', 'resources']) db.prepare(`INSERT OR IGNORE INTO core_identities SELECT id, '${table}' FROM core_${table}`).run();
       this.queries.migrate(() => this.history());
       migrateTaskStorage(db);
+      installSpace(db);
     })();
   }
 
@@ -77,6 +84,8 @@ export class WorkspaceRepository {
 
   prepare(input: unknown, identity?: { actor: 'agent'; taskId: string }): PreparedCommand | Receipt {
     const command = commandSchema.parse(input);
+    const attachments = command.changes.filter(row => row.type === 'resource.put' && row.blobHash).length;
+    if (attachments > 10000 || command.changes.length - attachments > 1000) invalid('单次最多导入一万份空间资料和一千项普通修改。');
     const fingerprint = hash(canonical(command));
     const prior = this.prior(command, fingerprint, identity);
     if (prior) return prior;
@@ -93,6 +102,8 @@ export class WorkspaceRepository {
     const now = new Date().toISOString();
     const touch = new Set<string>();
     const versions: ResourceVersion[] = [];
+    const byResource = new Map(state.resources.map(row => [row.id, row]));
+    const historical = new Set(state.resourceVersions.map(row => row.id));
     const used = new Set<string>();
     const upsert = <T extends { id: string }>(list: T[], item: T) => { const index = list.findIndex(o => o.id === item.id); if (index < 0) list.push(item); else list[index] = item; };
     const remove = <T extends { id: string }>(list: T[], id: string) => { const index = list.findIndex(o => o.id === id); if (index < 0) invalid('要删除的内容不存在。'); list.splice(index, 1); };
@@ -157,15 +168,21 @@ export class WorkspaceRepository {
           remove(state.objects, change.id); break;
         }
         case 'resource.put': {
-          const previous = state.resources.find(r => r.id === change.id);
+          const previous = byResource.get(change.id);
           if (previous && previous.worldId !== change.worldId) invalid('资源不能直接改属其他世界。');
           if (!change.path || change.path.includes('\\') || change.path.includes('\0') || change.path.split('/').some(part => !part || part === '.' || part === '..' || part.includes(':'))) invalid('资源需要世界内的相对逻辑路径。');
+          if (change.blobHash && (change.worldId !== command.worldId || identity || change.content || change.space !== true || previous?.space === false)) {
+            invalid('分块原件只允许用户在空间中保存。');
+          }
           const bytes = Buffer.from(change.content, 'base64');
           if (bytes.toString('base64') !== change.content || bytes.length > 1_000_000) invalid('资源内容不是有效Base64，或超过本阶段1MB上限。');
-          if (!previous && state.resourceVersions.some(v => v.id === change.id)) invalid('历史资源身份不可重新使用。');
+          if (!previous && historical.has(change.id)) invalid('历史资源身份不可重新使用。');
           const version = (previous?.version ?? 0) + 1;
-          upsert(state.resources, { id: change.id, worldId: change.worldId, path: change.path, version, space: change.space ?? previous?.space ?? true });
-          const saved = { id: change.id, version, mime: change.mime, content: change.content, hash: createHash('sha256').update(bytes).digest('hex') };
+          const next = { id: change.id, worldId: change.worldId, path: change.path, version, space: change.space ?? previous?.space ?? true };
+          if (previous) Object.assign(previous, next);
+          else state.resources.push(next);
+          const saved = { id: change.id, version, mime: change.mime, content: change.content, hash: change.blobHash ?? createHash('sha256').update(bytes).digest('hex'),
+            ...(change.blobHash ? { chunked: this.blobs.size(change.worldId, change.blobHash) } : {}) };
           versions.push(saved);
           state.resourceVersions.push(saved); break;
         }
@@ -220,7 +237,10 @@ export class WorkspaceRepository {
         if (change.after === null) this.db.prepare(`DELETE FROM ${table[change.collection]} WHERE id=?`).run(change.id);
         else this.db.prepare(`INSERT INTO ${table[change.collection]} (id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(change.id, JSON.stringify(change.after));
       }
-      for (const version of versions) this.queries.saveVersion(version);
+      for (const version of versions) {
+        if (version.chunked) this.blobs.attach(command.worldId!, version.hash);
+        this.queries.saveVersion(version);
+      }
       this.queries.syncDirectory(state.objects, state.definitions, changes);
       this.fault?.('afterRows');
       if (referenceOwners) {
