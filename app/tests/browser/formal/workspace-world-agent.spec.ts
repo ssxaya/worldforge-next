@@ -25,9 +25,15 @@ test('formal graph references launch a check shared by assistant, space and task
         citations: [old, newer].map(quote => ({ index: excerpts.findIndex((item: { excerpt: string }) => item.excerpt.includes(quote)), quote })) }) };
     } else {
       const tools = input.messages.filter((item: { role: string }) => item.role === 'tool');
-      calls = tools.length < 2;
-      delta = tools.length === 0 ? search('search', 'search_world', { query: '魔法协会' }) : tools.length === 1
-        ? search('propose', 'propose_check', { question: '核对协会的管理权' }) : { content: '旧稿只写资助，新稿写管理。' };
+      const followUp = input.messages.some((m: {role: string; content: string}) => m.role === 'user' && m.content.includes('只查新稿'));
+      if (followUp) {
+        calls = tools.length === 0;
+        delta = calls ? search('search', 'search_world', { query: '负责管理' }) : { content: '新稿明确写了管理。' };
+      } else {
+        calls = tools.length < 2;
+        delta = tools.length === 0 ? search('search', 'search_world', { query: '魔法协会' }) : tools.length === 1
+          ? search('propose', 'propose_check', { question: '核对协会的管理权' }) : { content: '旧稿只写资助，新稿写管理。' };
+      }
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.end(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: calls ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`);
@@ -71,6 +77,16 @@ test('formal graph references launch a check shared by assistant, space and task
     await page.screenshot({ path: testInfo.outputPath('evidence.png') });
     expect(await evidence.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.getByLabel('向 AI 提问').fill('只查新稿的管理职责');
+    await page.getByRole('button', { name: '发送给 AI' }).click();
+    const results = page.locator('.chat-result');
+    await expect(results.nth(1)).toContainText('新稿明确写了管理。');
+    await expect(results.first().getByRole('list', { name: '原文证据' })).toContainText(old);
+    await expect(results.nth(1).getByRole('list', { name: '原文证据' })).toContainText(newer);
+    await expect(results.nth(1)).not.toContainText(old);
+    await expect(results.nth(1).getByRole('button', { name: '同意并开始检查' })).toHaveCount(0);
+    await results.nth(1).getByRole('link', { name: /新稿.md/ }).click();
+    await expect(page).toHaveURL(/\/space\/.+\/v1-/);
     const accepted = page.getByRole('button', { name: '同意并开始检查' });
     await accepted.dblclick();
     const seen = page.locator('.assistant-task-state').filter({ hasText: '正在比较已获准的原文' });

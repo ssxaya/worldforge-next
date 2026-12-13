@@ -27,8 +27,7 @@ import type { Resource } from '../../../contracts/workspace.ts';
 import { ModelQuickSettings } from "./model-quick-settings"
 import { QuestionCard } from "./question-card"
 import { TaskPermission } from "./task-permission"
-import { CheckFindings, CheckProposal, EvidenceList } from "./live-world-checks"
-import { CreationProposal } from "./creation-proposal"
+import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select"
 export type { Quote };
@@ -49,6 +48,7 @@ export function LiveAssistantDock({
   removeQuote,
   openFile,
   files,
+  entries,
   quoteFile,
 }: {
   floating: boolean
@@ -63,6 +63,7 @@ export function LiveAssistantDock({
   navigate: (route: string) => void
   removeQuote: (quote: Quote) => void
   openFile: (quote: Quote) => void
+  entries: DirectoryEntry[]
   files: Resource[]
   quoteFile: (quote: Quote) => void
 }) {
@@ -126,18 +127,9 @@ export function LiveAssistantDock({
           <CollaborationStatus />
           {!worldId && <p>打开已保存的世界或草案后，可以开始共创。</p>}
           {worldId && <>
-            {tasks.length > 0 && <Suspense fallback={<p role="status">正在打开对话…</p>}><ChatTranscript tasks={tasks} /></Suspense>}
-            {tasks.map(task => task.worldAgent?.executor === 'agents-sdk-v1' && task.worldAgent.reply ? <div key={task.id}>
-              <EvidenceList evidence={task.worldAgent.reply.evidence} navigate={openRoute} />
-              <CheckProposal task={task} modelRevision={model.data?.configured ? model.data.revision : undefined} navigate={openRoute} />
-            </div> : task.worldAgent?.executor === 'typescript-check-v1' && task.status === 'completed' ? <section key={task.id} className="assistant-task-state" data-task-id={task.id}>
-              <p>检查已完成</p><CheckFindings task={task} compact />
-              <a className="source-link" href={pathFor(worldId, 'space', 'checks')} onClick={event => {
-                if (event.ctrlKey || event.metaKey || event.shiftKey) return;
-                event.preventDefault(); openRoute(event.currentTarget.hash);
-              }}>在检查页查看</a>
-            </section> : null)}
-            {tasks.filter(task => task.conversation?.workbench && !task.adoption).map(task => <CreationProposal key={task.id} task={task} editable />)}
+            {tasks.length > 0 && <Suspense fallback={<p role="status">正在打开对话…</p>}><ChatTranscript key={worldId + ':' + sessionId}
+              tasks={tasks} currentTask={latest?.id} worldId={worldId} files={files} entries={entries} navigate={openRoute}
+              modelRevision={model.data?.configured ? model.data.revision : undefined} /></Suspense>}
             {draft.busy && <p role="status">{worldAgent ? '正在发送…' : '正在启动构思…'}</p>}
             {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
               {running ? <p className="assistant-task-progress" role="status">
@@ -147,7 +139,7 @@ export function LiveAssistantDock({
                   <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>}
                 <span className="assistant-task-step">{latest.step}</span>
               </p> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
-              {latest.error && <p role="alert">{latest.error}</p>}
+              {latest.error && latest.error !== latest.step && <p role="alert">{latest.error}</p>}
               {canResume && budget !== undefined && <label>本次继续最多调用 <input aria-label="继续调用上限" className="w-20" type="number" min={3} max={10000} value={budget || ''}
                 onChange={e => setResumeLimit({id:latest.id,value:Number(e.target.value)})} /> 次</label>}
               {canResume && <Button size="sm" variant="outline" disabled={controlBusy || budget !== undefined && (budget < 3 || budget > 10000 || !Number.isInteger(budget))} onClick={() => void control("task.resume")}>继续原任务</Button>}

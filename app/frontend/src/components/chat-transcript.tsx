@@ -1,32 +1,172 @@
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
+import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
+import type { Resource } from '../../../contracts/workspace.ts';
+import { pathFor } from '../world.ts';
+import { statuses } from './live-collaboration.tsx';
+import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
+import { CreationProposal } from './creation-proposal.tsx';
+import { Button } from './ui/button.tsx';
 
 const convert = (message: ThreadMessageLike) => message;
 const readOnly = () => Promise.resolve();
+type Navigation = { worldId: string; navigate(route: string): void };
+type TranscriptProps = Navigation & {
+  tasks: AgentTask[];
+  files: Resource[];
+  entries: DirectoryEntry[];
+  modelRevision?: number;
+  currentTask?: string;
+};
 
-function ChatMessage({ assistant = false }: { assistant?: boolean }) {
-  return <MessagePrimitive.Root className={assistant ? 'chat-message assistant-message' : 'chat-message user-message'}>
-    <strong>{assistant ? 'AI' : '你'}</strong><div className="live-notes"><MessagePrimitive.Parts /></div>
-  </MessagePrimitive.Root>;
+// Input is already restricted to one world and session. Only adoption tasks
+// inherit the original dialogue. A check remains an independent event.
+function transcript(tasks: AgentTask[]) {
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const attempts = new Map<string, AgentTask[]>();
+  const messages: ThreadMessageLike[] = [];
+  const owners = new Map<string, AgentTask>();
+  for (const task of tasks) {
+    const parent = task.adoption && byId.get(task.adoption.proposalId);
+    if (parent?.conversation && !parent.adoption) {
+      const group = attempts.get(parent.id) ?? [];
+      group.push(task);
+      attempts.set(parent.id, group);
+      continue;
+    }
+    const query = task.worldAgent?.executor === 'agents-sdk-v1' ? task.worldAgent : undefined;
+    const conversation = task.adoption ? undefined : task.conversation;
+    const prompt = query?.request.prompt ?? conversation?.prompt;
+    const reply = query ? query.reply?.message ?? task.partialReply : conversation?.reply?.message;
+    if (prompt) {
+      messages.push({ id: task.id, role: 'user', content: prompt });
+      owners.set(task.id, task);
+    }
+    // Keep a stable slot for the result even before the first text arrives.
+    const id = task.id + '-reply';
+    messages.push({ id, role: 'assistant', content: reply ?? '' });
+    owners.set(id, task);
+  }
+  return { messages, attempts, owners };
 }
 
-function ChatReply() { return <ChatMessage assistant />; }
+function LocalLink({ href, navigate, children }: Pick<Navigation, 'navigate'> & { href: string; children: ReactNode }) {
+  return <a className="source-link" href={href} onClick={event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(event.currentTarget.hash);
+  }}>{children}</a>;
+}
 
-export default function ChatTranscript({ tasks }: { tasks: AgentTask[] }) {
-  const messages: ThreadMessageLike[] = tasks.flatMap(task => {
-    const query = task.worldAgent?.executor === 'agents-sdk-v1' ? task.worldAgent : undefined;
-    const conversation = query ? { prompt: query.request.prompt, reply: query.reply } : task.conversation;
-    if (!conversation) return [];
-    const reply = conversation.reply?.message ?? (query ? task.partialReply : undefined);
-    return [
-      { id: task.id, role: 'user' as const, content: conversation.prompt },
-      ...(reply ? [{ id: task.id + '-reply', role: 'assistant' as const, content: reply }] : []),
-    ];
-  });
+function TurnSources({ task, paths, titles, worldId, navigate }: Navigation & {
+  task: AgentTask; paths: Map<string, string>; titles: Map<string, string>;
+}) {
+  const [limit, setLimit] = useState(12);
+  const query = task.worldAgent?.executor === 'agents-sdk-v1' ? task.worldAgent.request : undefined;
+  const objects = query?.objects ?? task.conversation?.entryIds?.map(id => ({ id, version: undefined })) ?? [];
+  const sources = query?.sources ?? task.conversation?.quotes ?? [];
+  if (!objects.length && !sources.length) return null;
+  return <details className="chat-references">
+    <summary>本轮引用 · {[objects.length && objects.length + ' 个条目', sources.length && sources.length + ' 份资料'].filter(Boolean).join(' · ')}</summary>
+    <ul>{objects.map(({ id, version }, i) => <li key={id}>
+      <LocalLink href={pathFor(worldId, 'wiki', id)} navigate={navigate}>
+        {titles.get(id) ?? '条目 ' + (i + 1)}{version !== undefined && ' · v' + version}
+      </LocalLink>
+    </li>)}
+    {sources.slice(0, limit).map((source, i) => {
+      const range = 'worldId' in source
+        ? source.start !== undefined && source.end !== undefined ? { start: source.start, end: source.end } : undefined
+        : source.range;
+      return <li key={i}><LocalLink href={pathFor(worldId, 'space', source.resourceId, source.version, range)} navigate={navigate}>
+        {paths.get(source.resourceId) ?? '资料 ' + (i + 1)} · v{source.version}{range && ' · 选段 ' + (range.start + 1) + '–' + range.end}
+      </LocalLink></li>;
+    })}</ul>
+    {limit < sources.length && <Button variant="ghost" size="sm" onClick={() => setLimit(limit + 50)}>再显示 50 份</Button>}
+  </details>;
+}
+
+function writeName(task: AgentTask) {
+  const batch = task.adoption?.batch;
+  return batch === undefined ? '整体建议' : '第 ' + (batch + 1) + ' 批';
+}
+
+function writeStatus(task: AgentTask) {
+  return task.receipt ? '已写入 · 版本 ' + task.receipt.revision : task.status === 'completed' ? '已完成，未见写入回执' : statuses[task.status];
+}
+
+function ProposalStatus({ task, attempts, worldId, navigate }: Navigation & { task: AgentTask; attempts: AgentTask[] }) {
+  const reply = task.conversation?.reply;
+  const count = reply?.batchCount;
+  const written = new Set<number>();
+  const waiting = new Set<number>();
+  for (const item of attempts) {
+    const part = item.adoption?.batch;
+    if (part === undefined) continue;
+    if (item.receipt) written.add(part);
+    if (item.status === 'waiting') waiting.add(part);
+  }
+  for (const part of written) waiting.delete(part);
+  const overall = attempts.filter(item => item.adoption?.batch === undefined);
+  const adopted = overall.find(item => item.receipt) ?? overall.at(-1);
+  const suggestion = task.conversation?.mode === 'suggest' && reply?.basedOnRevision !== undefined &&
+    (reply.blueprint || reply.structure?.entries.length);
+  return <div className="chat-results">
+    {task.receipt && <p>{writeStatus(task)}</p>}
+    {!!count && <p>{count} 批 · {written.size} 批已写入{waiting.size > 0 && ' · ' + waiting.size + ' 批待授权'}</p>}
+    {(adopted || suggestion) && <p>整体建议 · {adopted ? writeStatus(adopted) : '待采纳'}</p>}
+    {suggestion && !adopted && !task.conversation?.workbench && <LocalLink href={pathFor(worldId, 'create', 'draft')} navigate={navigate}>在草案查看建议</LocalLink>}
+    {(attempts.length > 0 || !!count) && <details>
+      <summary>查看本轮详情</summary>
+      {reply?.coverage !== undefined && <p>已读 {reply.coverage} 字符</p>}
+      {reply?.candidateCount !== undefined && <p>{reply.candidateCount} 个候选条目（含同名）</p>}
+      <ul>{attempts.map(item => <li key={item.id}>
+        <LocalLink href={pathFor(worldId, 'tasks', item.id)} navigate={navigate}>{writeName(item)} · {writeStatus(item)}</LocalLink>
+      </li>)}</ul>
+    </details>}
+  </div>;
+}
+
+export default function ChatTranscript({ tasks, files, entries, worldId, modelRevision, navigate, currentTask }: TranscriptProps) {
+  const { messages, owners, attempts } = useMemo(() => transcript(tasks), [tasks]);
+  const paths = useMemo(() => new Map(files.filter(f => f.worldId === worldId).map(f => [f.id, f.path])), [files, worldId]);
+  const titles = useMemo(() => new Map(entries.filter(e => e.worldId === worldId).map(e => [e.id, e.title])), [entries, worldId]);
   const runtime = useExternalStoreRuntime({ messages, convertMessage: convert, onNew: readOnly });
+  const navigation = { worldId, navigate };
   return <AssistantRuntimeProvider runtime={runtime}>
-    <ThreadPrimitive.Root><ThreadPrimitive.Viewport>
-      <ThreadPrimitive.Messages components={{ UserMessage: ChatMessage, AssistantMessage: ChatReply }} />
-    </ThreadPrimitive.Viewport></ThreadPrimitive.Root>
+    <ThreadPrimitive.Root className="chat-transcript">
+      <ThreadPrimitive.Messages>{({ message }) => {
+        const task = owners.get(message.id);
+        if (!task) return null;
+        if (message.role === 'user') return <MessagePrimitive.Root className="chat-message user-message" data-prompt-for={task.id}>
+          <strong>你</strong><div className="live-notes"><MessagePrimitive.Parts /></div>
+          <TurnSources task={task} paths={paths} titles={titles} {...navigation} />
+        </MessagePrimitive.Root>;
+        const agent = task.worldAgent;
+        const query = agent?.executor === 'agents-sdk-v1' ? agent : undefined;
+        const reply = task.adoption ? undefined : query?.reply?.message ?? task.conversation?.reply?.message ?? (query && task.partialReply);
+        const completedCheck = agent?.executor === 'typescript-check-v1' && task.status === 'completed';
+        return <section className="chat-result" data-result-for={task.id}>
+          {reply && <MessagePrimitive.Root className="chat-message assistant-message">
+            <strong>AI</strong><div className="live-notes"><MessagePrimitive.Parts /></div>
+          </MessagePrimitive.Root>}
+          {query?.reply && <>
+            <EvidenceList evidence={query.reply.evidence} navigate={navigate} />
+            <CheckProposal task={task} modelRevision={modelRevision} navigate={navigate} />
+          </>}
+          {completedCheck && <section className="assistant-task-state" data-task-id={task.id}>
+            <p>检查已完成</p><CheckFindings task={task} compact />
+            <LocalLink href={pathFor(worldId, 'space', 'checks')} navigate={navigate}>在检查页查看</LocalLink>
+          </section>}
+          {!task.adoption && task.conversation?.workbench && <CreationProposal task={task} editable />}
+          {task.adoption ? <p>{writeName(task)} · {writeStatus(task)}</p> :
+            <ProposalStatus task={task} attempts={attempts.get(task.id) ?? []} {...navigation} />}
+          <div className="chat-result-actions">
+            {task.id !== currentTask && !task.adoption && task.status !== 'completed' && <span>{statuses[task.status]}</span>}
+            <LocalLink href={pathFor(worldId, 'tasks', task.id)} navigate={navigate}>在任务页查看</LocalLink>
+          </div>
+        </section>;
+      }}</ThreadPrimitive.Messages>
+    </ThreadPrimitive.Root>
   </AssistantRuntimeProvider>;
 }

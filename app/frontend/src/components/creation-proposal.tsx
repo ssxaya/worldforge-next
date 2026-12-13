@@ -41,7 +41,10 @@ function ProposedStructure({ structure, quotes }: { structure: CreationStructure
 
 function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: number; onAdopt?(): void }) {
   const reply = task.conversation!.reply!;
-  const { act } = useLiveCollaboration();
+  const { act, view } = useLiveCollaboration();
+  const awaitingWrite = !!reply.batchCount || batch !== undefined
+    ? view?.tasks.some(item => item.adoption?.proposalId === task.id && !item.receipt &&
+      !['failed', 'conflict', 'cancelled'].includes(item.status)) : false;
   const [blueprint, setBlueprint] = useState(reply.blueprint ?? '');
   const [structure, setStructure] = useState(reply.structure ?? empty);
   const [busy, setBusy] = useState(false);
@@ -56,7 +59,7 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
     ...old, relations: old.relations.map((item, i) => i === index ? { ...relation, basis: undefined } : item),
   }));
   async function apply() {
-    if (busy) return;
+    if (busy || awaitingWrite) return;
     pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, batch, blueprint: blueprint.trim() || undefined, structure };
     setBusy(true); setError('');
     try { await act(pending.current); pending.current = undefined; onAdopt?.(); }
@@ -93,7 +96,8 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
         <Button type="button" variant="ghost" size="sm" onClick={() => setStructure(old => ({ ...old, relations: old.relations.filter((_, index) => index !== i) }))}>移除此关系建议</Button>
       </fieldset>)}
       {error && <p role="alert">{error}</p>}
-      <Button type="submit" disabled={busy || !hasChanges}>{pending.current ? '核对并重试原申请' : '采纳并申请写入'}</Button>
+      {awaitingWrite && <p>上一笔采纳仍在等待写入，收到回执后可继续提交。</p>}
+      <Button type="submit" disabled={busy || awaitingWrite || !hasChanges}>{pending.current ? '核对并重试原申请' : '采纳并申请写入'}</Button>
     </form>
   </details>;
 }
@@ -108,7 +112,8 @@ function Batches({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
   const adopted = view?.tasks.findLast(t => t.adoption?.proposalId === task.id && t.adoption.batch === part && !['failed','conflict','cancelled'].includes(t.status));
   return <section aria-label="分批整理结果">
     <h3>完整整理 · {count} 批</h3>
-    <p>已读 {reply.coverage} 字符，提取 {reply.candidateCount} 个条目候选（含同名），请对照原文核实。</p>
+    {reply.coverage !== undefined && <p>已读 {reply.coverage} 字符</p>}
+    {reply.candidateCount !== undefined && <p>提取 {reply.candidateCount} 个条目候选（含同名），请对照原文核实。</p>}
     <p>同一任务已采纳的同名条目会合并，只补充空缺字段和新关系，保留原正文。不同对象请先改名。</p>
     <div className="live-actions">
       <Button size="sm" variant="outline" disabled={!part} onClick={() => setPart(part-1)}>上一批</Button>

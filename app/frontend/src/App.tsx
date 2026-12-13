@@ -684,7 +684,7 @@ export default function App() {
             removeQuote={quote => chat.removeQuote(current.world, quote)}
             openFile={quote => navigate(quote.entryId ? pathFor(quote.worldId, "wiki", quote.entryId) : pathFor(quote.worldId, "space", quote.resourceId, quote.version,
               quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined))}
-            files={files.data?.files ?? []} quoteFile={quoteResource}
+            entries={entries} files={files.data?.files ?? []} quoteFile={quoteResource}
           />}
           {assistantOpen && demo && (
             <AssistantDock
