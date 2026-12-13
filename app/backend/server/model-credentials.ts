@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
-import { modelProviderSchema, type ModelCredentials } from './creation-model.ts';
+import { effortMode, modelProviderSchema, type ModelCredentials } from './creation-model.ts';
 
 const credentialsSchema = z.object({
   revision: z.number().int().positive(),
-  config: z.object({ historyId: z.string().uuid().optional(), effortMode: z.enum(['auto', 'default']).optional(), provider: modelProviderSchema.optional(), baseUrl: z.string(), model: z.string(), apiKey: z.string() }),
+  config: z.object({ historyId: z.string().uuid().optional(), effortMode, provider: modelProviderSchema.optional(), baseUrl: z.string(), model: z.string(), apiKey: z.string() }),
 });
 
 // Credentials travel over the process pipes. The process arguments contain only fixed code.

@@ -1,9 +1,9 @@
-import { planEffort, selectedEffort, type TargetEffort, type EffortPlan } from './model-effort.ts';
+import { availableLevels, planEffort, selectedEffort, type TargetEffort, type EffortPlan } from './model-effort.ts';
 import { ModelCatalogStore } from './model-catalog.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
-import { modelProviders, type ModelProvider, type ModelDiscoveryInput, type ModelSettings, type ModelSettingsInput } from '../../contracts/creation-chat.ts';
+import { effortModes, manualLevels, modelProviders, type ModelProvider, type ModelDiscoveryInput, type ModelSettings, type ModelSettingsInput } from '../../contracts/creation-chat.ts';
 import type { Model } from '@openai/agents-core';
 import { nativeModel } from './native-model.ts';
 import { runTextAgent } from './agent-runtime.ts';
@@ -11,11 +11,11 @@ import { openAIModel } from './openai-model.ts';
 import { ClaudeAdapter } from './claude-adapter.ts';
 import { GeminiAdapter } from './gemini-adapter.ts';
 
-export interface ModelConfig { effortMode?: 'auto' | 'default'; historyId?: string; provider?: ModelProvider; baseUrl: string; apiKey: string; model: string }
+export interface ModelConfig { effortMode?: ModelSettings['effortMode']; historyId?: string; provider?: ModelProvider; baseUrl: string; apiKey: string; model: string }
 
 export const modelProviderSchema = z.enum(Object.keys(modelProviders) as [ModelProvider, ...ModelProvider[]]);
 import { vectorService } from './space-vector.ts';
-const effortMode = z.enum(['auto', 'default']).optional();
+export const effortMode = z.enum(effortModes).optional();
 export const modelSettingsInput = z.object({
   effortMode,
   provider: modelProviderSchema.optional(), baseUrl: z.string().trim().min(1).max(500).optional(), model: z.string().trim().min(1).max(200),
@@ -25,7 +25,7 @@ export const modelDiscoveryInput = modelSettingsInput.omit({ model: true, effort
   refresh: z.boolean().optional(), cachedOnly: z.boolean().optional(),
 });
 export const modelSettingsSchema = z.object({
-  effortMode, historyId: z.string().optional(),
+  effortMode, effortLevels: z.array(z.enum(manualLevels)).optional(), historyId: z.string().optional(),
   provider: modelProviderSchema, baseUrl: z.string(), model: z.string(), configured: z.boolean(), usesApiKey: z.boolean(), vectorService: z.string().optional(), revision: z.number().int().nonnegative(), configurationWarning: z.string().optional(),
 });
 
@@ -69,7 +69,13 @@ export class CreationModel {
   }
 
   read(): ModelSettings {
+    const config = this.config;
+    const endpoint = config && modelProviders[config.provider].baseUrl;
+    const levels = config && (!endpoint || endpoint === config.baseUrl) ? availableLevels(config,
+      this.catalog.read(this.catalog.scope(config, this.revision, config.historyId)),
+      this.catalog.blocked(this.selected().identity, config.historyId)) : [];
     return {
+      ...(levels.length ? { effortLevels: levels } : {}),
       ...(this.config?.historyId ? { historyId: this.config.historyId } : {}),
       ...(this.config?.effortMode ? { effortMode: this.config.effortMode } : {}),
       provider: this.config?.provider ?? 'custom', baseUrl: this.config?.baseUrl ?? '', model: this.config?.model ?? '',
@@ -112,9 +118,15 @@ export class CreationModel {
     const same = this.sameAccount(connection);
     const data = same ? this.catalog.read(this.catalog.scope(connection, this.revision, this.config?.historyId)) : undefined;
     const config = { ...connection, model: input.model, historyId: (same && this.config?.historyId) || randomUUID(),
-      effortMode: input.effortMode ?? (same ? this.config?.effortMode : undefined) };
+      effortMode: input.effortMode ?? (same && (input.model === this.config?.model || this.config?.effortMode === 'default')
+        ? this.config?.effortMode : undefined) };
     const previous = same && this.config?.model === config.model ? this.selected().identity : undefined;
     const keepBlocked = previous && this.catalog.blocked(previous, this.config?.historyId);
+    const mode = config.effortMode;
+    if (mode && mode !== 'auto' && mode !== 'default' &&
+      (!previous || !availableLevels(config, data, Boolean(keepBlocked)).includes(mode))) {
+      throw new AppError('MODEL_CONFIG', '当前模型无法使用此推理强度，请重新选择。', 422);
+    }
     const revision = this.revision + 1;
     this.credentials?.save({ config, revision });
     if (keepBlocked && previous) this.catalog.block(previous, config.historyId);

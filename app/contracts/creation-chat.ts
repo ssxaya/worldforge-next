@@ -70,13 +70,18 @@ export interface ModelCatalog {
   warning?: string;
 }
 
+export const manualLevels = ['low', 'medium', 'high'] as const;
+export const effortModes = ['auto', 'default', ...manualLevels] as const;
+export type EffortMode = typeof effortModes[number];
+
 export interface ModelSettings {
   provider: ModelProvider;
   baseUrl: string;
   model: string;
   configured: boolean;
   usesApiKey: boolean;
-  effortMode?: 'auto' | 'default';
+  effortMode?: EffortMode;
+  effortLevels?: (typeof manualLevels[number])[];
   historyId?: string;
   vectorService?: string;
   revision: number;
@@ -89,6 +94,6 @@ export interface ModelSettingsInput {
   model: string;
   apiKey?: string;
   noApiKey?: boolean;
-  effortMode?: 'auto' | 'default';
+  effortMode?: EffortMode;
   expectedRevision: number;
 }

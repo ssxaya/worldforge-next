@@ -32,6 +32,26 @@ test('wire format follows protocol and stage, never infers from a lookalike gate
   }
 });
 
+test('manual effort is exact, revision guarded, frozen for retries and scoped to the selected model', async () => {
+  const model = new CreationModel(undefined, config);
+  const settings = { provider: config.provider, model: config.model, expectedRevision: 0 };
+  assert.deepEqual(model.read().effortLevels, ['low', 'high']);
+  assert.throws(() => model.update({ ...settings, effortMode: 'medium' }), { code: 'MODEL_CONFIG' });
+  assert.equal(model.update({ ...settings, effortMode: 'high' }).effortMode, 'high');
+  const frozen = model.plan();
+  assert.equal(selectedEffort(frozen, 'read'), 'high');
+  assert.equal(selectedEffort(frozen), 'high');
+  assert.deepEqual((await capture({ ...config, effortMode: 'low' })).map(b => b.reasoning_effort), ['low', 'low']);
+  assert.throws(() => model.update({ ...settings, effortMode: 'low' }), { code: 'VERSION_CONFLICT' });
+  assert.throws(() => model.update({ ...settings, expectedRevision: 1, apiKey: 'other', effortMode: 'high' }), { code: 'MODEL_CONFIG' });
+  model.rejectEffort(model.identify().identity);
+  assert.equal(model.read().effortLevels, undefined);
+  assert.equal(selectedEffort(model.plan('high')), undefined);
+  assert.equal(selectedEffort({ ...frozen, useDefault: true }), undefined);
+  assert.equal(model.update({ ...settings, expectedRevision: 1, model: 'unknown' }).effortMode, undefined);
+  assert.equal(selectedEffort(frozen), 'high');
+});
+
 test('Claude only uses declared levels, without manual thinking or budget fields', async () => {
   const sent: Record<string, unknown>[] = [];
   const model = new CreationModel(undefined, { ...config, provider: 'anthropic', baseUrl: modelProviders.anthropic.baseUrl }, async (_, init) => {

@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { modelProviders, type ModelCatalog, type ModelProvider } from '../../contracts/creation-chat.ts';
+import { effortModes, manualLevels, modelProviders, type ModelCatalog, type ModelProvider } from '../../contracts/creation-chat.ts';
 import type { ModelConfig } from './creation-model.ts';
 import rules from './model-capabilities.json' with { type: 'json' };
 
-const target = z.enum(['low', 'medium', 'high']);
+const target = z.enum(manualLevels);
 export type TargetEffort = z.infer<typeof target>;
 const budgets = z.record(target, z.int().min(1).max(8192));
 const ruleSet = z.object({
@@ -16,7 +16,7 @@ const ruleSet = z.object({
 }).parse(rules);
 
 export const effortSnapshot = z.object({
-  version: z.literal(1), mode: z.enum(['auto', 'default']),
+  version: z.literal(1), mode: z.enum(effortModes),
   protocol: z.enum(['responses', 'chat', 'claude', 'gemini']),
   source: z.enum(['service', 'catalog', 'packaged', 'rejected']),
   budgets: budgets.optional(), main: target.optional(), low: target.optional(), medium: target.optional(), high: target.optional(),
@@ -53,8 +53,14 @@ export function planEffort(config: ModelConfig, catalog?: ModelCatalog, main?: T
   return plan;
 }
 
+export function availableLevels(config: ModelConfig, catalog?: ModelCatalog, blocked = false) {
+  const plan = planEffort({ ...config, effortMode: 'auto' }, catalog, undefined, blocked);
+  return manualLevels.filter(level => plan[level] === level);
+}
+
 export function selectedEffort(plan?: EffortPlan, stage: 'read' | 'main' = 'main') {
-  const goal = stage === 'read' ? 'low' : plan?.main;
-  if (!plan || !goal || plan.useDefault || plan.rejected || plan.mode !== 'auto') return;
-  return plan[goal];
+  if (!plan || plan.useDefault || plan.rejected || plan.mode === 'default') return;
+  if (plan.mode !== 'auto') return plan[plan.mode] === plan.mode ? plan.mode : undefined;
+  const goal = stage === 'read' ? 'low' : plan.main;
+  return goal && plan[goal];
 }

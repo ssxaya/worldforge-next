@@ -1,5 +1,5 @@
 import type { WorkspaceCommand, Receipt } from './workspace.ts';
-import type { CreationConversation, CreationRequest, CreationStructure } from './creation-chat.ts';
+import type { EffortMode, CreationConversation, CreationRequest, CreationStructure } from './creation-chat.ts';
 import type { WorldAgentRequest, WorldAgentWork, WorldCheckEdit, WorldCheckRequest } from './world-agent.ts';
 export const operations = ['read', 'create', 'modify', 'delete', 'save', 'apply'] as const;
 export type Operation = typeof operations[number];
@@ -16,7 +16,7 @@ export type AgentTaskStatus = 'queued' | 'running' | 'waiting' | 'blocked' | 'pa
 type EffortLevel = 'low' | 'medium' | 'high';
 export interface AgentTask {
   effort?: {
-    version: 1; mode: 'auto' | 'default'; protocol: 'responses' | 'chat' | 'claude' | 'gemini';
+    version: 1; mode: EffortMode; protocol: 'responses' | 'chat' | 'claude' | 'gemini';
     source: 'service' | 'catalog' | 'packaged' | 'rejected';
     budgets?: Record<EffortLevel, number>;
     main?: EffortLevel; low?: EffortLevel; medium?: EffortLevel; high?: EffortLevel;
