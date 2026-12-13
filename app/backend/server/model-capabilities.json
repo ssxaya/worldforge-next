@@ -2,6 +2,29 @@
   "version": 1,
   "rules": [
     {
+      "provider": "google",
+      "models": ["gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.6-flash", "gemini-3.8-flash"],
+      "levels": ["low", "medium", "high"],
+      "source": "https://ai.google.dev/gemini-api/docs/thinking",
+      "reviewed": "2026-12-13"
+    },
+    {
+      "provider": "google",
+      "models": ["gemini-2.5-flash"],
+      "levels": ["low", "medium", "high"],
+      "budgets": { "low": 1024, "medium": 2048, "high": 4096 },
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/docs/thinking",
+      "reviewed": "2026-12-13"
+    },
+    {
+      "provider": "custom",
+      "endpoint": "https://tokenhub.tencentmaas.com/v1",
+      "models": ["hy3"],
+      "levels": ["low", "high"],
+      "source": "https://cloud.tencent.com/document/product/1823/131208",
+      "reviewed": "2026-12-13"
+    },
+    {
       "provider": "openai",
       "models": ["gpt-5", "gpt-5-2025-08-07"],
       "levels": ["low", "medium", "high"],

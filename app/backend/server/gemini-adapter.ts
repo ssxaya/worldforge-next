@@ -43,7 +43,8 @@ function contentsFor(request: ModelRequest) {
 }
 
 export class GeminiAdapter implements ModelAdapter {
-  constructor(private config: ModelConfig, private fetcher: typeof fetch = fetch) {}
+  constructor(private config: ModelConfig, private fetcher: typeof fetch = fetch,
+    private thinking?: { thinkingLevel: string } | { thinkingBudget: number }) {}
 
   async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
     const modelId = this.config.model.replace(/^models\//, '');
@@ -51,6 +52,7 @@ export class GeminiAdapter implements ModelAdapter {
     const url = new URL(`${this.config.baseUrl}/models/${modelId}:streamGenerateContent?alt=sse`);
     const system = request.messages.filter(message => message.role === 'system').map(message => ({ text: message.content }));
     const body = {
+      ...(this.thinking ? { generationConfig: { thinkingConfig: this.thinking } } : {}),
       ...(system.length ? { systemInstruction: { parts: system } } : {}), contents: contentsFor(request),
       ...(request.tools?.length ? { tools: [{ functionDeclarations: request.tools.map(({ parameters, ...tool }) => ({ ...tool, parametersJsonSchema: parameters })) }] } : {}),
     };

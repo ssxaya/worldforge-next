@@ -32,6 +32,47 @@ test('wire format follows protocol and stage, never infers from a lookalike gate
   }
 });
 
+test('Claude only uses declared levels, without manual thinking or budget fields', async () => {
+  const sent: Record<string, unknown>[] = [];
+  const model = new CreationModel(undefined, { ...config, provider: 'anthropic', baseUrl: modelProviders.anthropic.baseUrl }, async (_, init) => {
+    if (!init?.body) {
+      assert.equal(new Headers(init?.headers).get('x-api-key'), config.apiKey);
+      return Response.json({ data: [{ id: config.model, capabilities: {
+        effort: { supported: true, high: { supported: true }, low: { supported: false } },
+      } }], has_more: false });
+    }
+    sent.push(JSON.parse(String(init.body)));
+    return new Response('', { status: 503 });
+  });
+  assert.equal(model.plan('high').high, undefined);
+  await model.discover({ expectedRevision: 0, provider: 'anthropic' });
+  for (const target of ['high', 'low'] as const) {
+    await assert.rejects(model.adapter(undefined, model.plan(target)).getResponse({
+      modelSettings: {}, input: 'test', tools: [], handoffs: [], outputType: 'text', tracing: false,
+    }), { code: 'MODEL_HTTP' });
+  }
+  assert.deepEqual(sent.map(b => b.output_config), [{ effort: 'high' }, undefined]);
+  assert.ok(sent.every(b => !b.thinking && !b.reasoning_effort));
+});
+
+test('native generation uses either a budget or a level; custom rules bind to an exact endpoint', async () => {
+  const gemini = { ...config, provider: 'google' as const, baseUrl: modelProviders.google.baseUrl };
+  const levels = await capture({ ...gemini, model: 'models/gemini-3-flash-preview' });
+  assert.deepEqual(levels.map(b => b.generationConfig), [
+    { thinkingConfig: { thinkingLevel: 'LOW' } }, { thinkingConfig: { thinkingLevel: 'HIGH' } },
+  ]);
+  const budget = await capture({ ...gemini, model: 'gemini-2.5-flash' });
+  assert.deepEqual(budget.map(b => b.generationConfig), [
+    { thinkingConfig: { thinkingBudget: 1024 } }, { thinkingConfig: { thinkingBudget: 4096 } },
+  ]);
+  const gateway = { ...config, provider: 'custom' as const, model: 'hy3', baseUrl: 'https://tokenhub.tencentmaas.com/v1/chat/completions' };
+  assert.deepEqual((await capture(gateway)).map(b => b.reasoning_effort), ['low', 'high']);
+  for (const conn of [{ ...gateway, baseUrl: 'https://elsewhere.invalid/v1' }, { ...gemini, model: 'gemini-2.5-flash-lite' },
+    { ...config, provider: 'zhipu' as const, baseUrl: modelProviders.zhipu.baseUrl, model: 'glm-5' }]) {
+    assert.ok((await capture(conn)).every(b => !b.reasoning_effort && !b.thinking && !b.generationConfig));
+  }
+});
+
 test('metadata overrides packaged values, does not round up, and unknown stages stay at default', () => {
   const catalog = { models: [{ id: config.model, generation: 'unknown' as const, levels: ['high'] }], fetchedAt: 1, stale: false };
   assert.equal(selectedEffort(planEffort(config, catalog, 'medium')), undefined);

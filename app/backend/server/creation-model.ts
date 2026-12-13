@@ -154,9 +154,13 @@ export class CreationModel {
   adapter(expectedIdentity?: string, plan?: EffortPlan, stage: 'read' | 'main' = 'main'): Model {
     const { identity, config } = this.selected();
     if (expectedIdentity && expectedIdentity !== identity) throw new AppError('MODEL_CHANGED', '模型或服务地址已更换。请恢复原模型设置，或重新发送任务。', 503);
-    if (config.provider === 'anthropic') return nativeModel(new ClaudeAdapter(config, this.fetcher));
-    if (config.provider === 'google') return nativeModel(new GeminiAdapter(config, this.fetcher));
-    return openAIModel(config, this.fetcher, selectedEffort(plan, stage));
+    const effort = selectedEffort(plan, stage);
+    if (config.provider === 'anthropic') return nativeModel(new ClaudeAdapter(config, this.fetcher, effort));
+    if (config.provider === 'google') {
+      const thinking = effort && (plan?.budgets ? { thinkingBudget: plan.budgets[effort] } : { thinkingLevel: effort.toUpperCase() });
+      return nativeModel(new GeminiAdapter(config, this.fetcher, thinking));
+    }
+    return openAIModel(config, this.fetcher, effort);
   }
 
   async probe(signal?: AbortSignal) {

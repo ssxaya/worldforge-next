@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import ts from 'typescript';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -32,6 +33,21 @@ test('independent API supports a framework-free client without serving a fronten
     assert.equal((await client.workspace()).state.worlds.length, 2);
     assert.deepEqual(await client.execute(sample.command), sample.receipt);
     assert.equal((await client.workspace()).history.length, 1);
+  } finally { await running.close(); }
+});
+
+test('catalog client accepts a draft without a model and never forwards a stored key to another destination', async () => {
+  const running = await start();
+  try {
+    const client = createWorldForgeClient(running.url);
+    const draft = { provider: 'custom' as const, baseUrl: 'https://example.invalid', expectedRevision: 0, apiKey: 'fixture-only-secret' };
+    assert.deepEqual(await client.modelCatalog({ ...draft, cachedOnly: true }), { models: [], fetchedAt: 0, stale: true });
+    assert.equal((await client.modelSettings()).configured, false);
+    await client.saveModelSettings({ ...draft, model: 'fictional' });
+    await assert.rejects(client.modelCatalog({ provider: 'custom', baseUrl: 'https://other.invalid', expectedRevision: 1 }),
+      e => e instanceof ApiClientError && e.status === 422 && !e.message.includes(draft.apiKey));
+    await assert.rejects(client.modelCatalog({ ...draft, cachedOnly: true }), { code: 'VERSION_CONFLICT' });
+    assert.ok(!JSON.stringify(await client.modelSettings()).includes(draft.apiKey));
   } finally { await running.close(); }
 });
 
@@ -102,7 +118,15 @@ test('product agents and the SDK runner are constructed only in the shared runti
   for (const file of await readdir(directory, { recursive: true })) {
     if (!file.endsWith('.ts')) continue;
     const source = await readFile(path.join(directory, file), 'utf8');
-    for (const match of source.matchAll(/\bnew\s+(Agent|Runner)\s*\(/g)) constructors.push(file + ':' + match[1]);
+    function visit(node: ts.Node) {
+      if (ts.isNewExpression(node)) {
+        const name = ts.isIdentifier(node.expression) ? node.expression.text
+          : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined;
+        if (name === 'Agent' || name === 'Runner') constructors.push(file + ':' + name);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
     if (file !== 'agent-runtime.ts') {
       assert.doesNotMatch(source, /import\s*\{[^}]*\b(?:run|Runner)\b[^}]*\}\s*from\s*['"]@openai\/agents(?:-core)?['"]/, file);
     }

@@ -36,11 +36,12 @@ function messagesFor(request: ModelRequest) {
 }
 
 export class ClaudeAdapter implements ModelAdapter {
-  constructor(private config: ModelConfig, private fetcher: typeof fetch = fetch) {}
+  constructor(private config: ModelConfig, private fetcher: typeof fetch = fetch, private effort?: 'low' | 'medium' | 'high') {}
 
   async *stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent> {
     const system = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n\n');
     const body = {
+      ...(this.effort ? { output_config: { effort: this.effort } } : {}),
       model: this.config.model, max_tokens: 16_384, stream: true,
       ...(system ? { system } : {}), messages: messagesFor(request),
       ...(request.tools?.length ? { tools: request.tools.map(({ parameters, ...tool }) => ({ ...tool, input_schema: parameters })) } : {}),

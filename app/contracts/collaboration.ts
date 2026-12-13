@@ -18,6 +18,7 @@ export interface AgentTask {
   effort?: {
     version: 1; mode: 'auto' | 'default'; protocol: 'responses' | 'chat' | 'claude' | 'gemini';
     source: 'service' | 'catalog' | 'packaged' | 'rejected';
+    budgets?: Record<EffortLevel, number>;
     main?: EffortLevel; low?: EffortLevel; medium?: EffortLevel; high?: EffortLevel;
     rejected?: true; useDefault?: true;
   };

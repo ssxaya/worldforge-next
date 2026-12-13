@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.22.0",
+    "version": "1.23.0",
     "description": "支持手工世界、Wiki、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -1272,6 +1272,27 @@
                                   "catalog",
                                   "packaged",
                                   "rejected"
+                                ]
+                              },
+                              "budgets": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                "additionalProperties": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 8192
+                                },
+                                "required": [
+                                  "low",
+                                  "medium",
+                                  "high"
                                 ]
                               },
                               "main": {
@@ -5810,6 +5831,27 @@
                                   "catalog",
                                   "packaged",
                                   "rejected"
+                                ]
+                              },
+                              "budgets": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string",
+                                  "enum": [
+                                    "low",
+                                    "medium",
+                                    "high"
+                                  ]
+                                },
+                                "additionalProperties": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 8192
+                                },
+                                "required": [
+                                  "low",
+                                  "medium",
+                                  "high"
                                 ]
                               },
                               "main": {

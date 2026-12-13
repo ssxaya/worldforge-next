@@ -5,10 +5,12 @@ import rules from './model-capabilities.json' with { type: 'json' };
 
 const target = z.enum(['low', 'medium', 'high']);
 export type TargetEffort = z.infer<typeof target>;
+const budgets = z.record(target, z.int().min(1).max(8192));
 const ruleSet = z.object({
   version: z.literal(1),
   rules: z.array(z.object({
-    provider: z.enum(['openai', 'deepseek']), models: z.array(z.string()), levels: z.array(target),
+    endpoint: z.url().optional(), budgets: budgets.optional(),
+    provider: z.enum(['openai', 'deepseek', 'google', 'custom']), models: z.array(z.string()), levels: z.array(target),
     source: z.url(), reviewed: z.iso.date(),
   })),
 }).parse(rules);
@@ -17,7 +19,7 @@ export const effortSnapshot = z.object({
   version: z.literal(1), mode: z.enum(['auto', 'default']),
   protocol: z.enum(['responses', 'chat', 'claude', 'gemini']),
   source: z.enum(['service', 'catalog', 'packaged', 'rejected']),
-  main: target.optional(), low: target.optional(), medium: target.optional(), high: target.optional(),
+  budgets: budgets.optional(), main: target.optional(), low: target.optional(), medium: target.optional(), high: target.optional(),
   rejected: z.literal(true).optional(), useDefault: z.literal(true).optional(),
 });
 export type EffortPlan = z.infer<typeof effortSnapshot>;
@@ -31,10 +33,16 @@ export function planEffort(config: ModelConfig, catalog?: ModelCatalog, main?: T
   const id = provider === 'google' ? config.model.replace(/^models\//, '') : config.model;
   const plan: EffortPlan = { version: ruleSet.version, protocol: protocol(provider), mode: config.effortMode ?? 'auto',
     source: blocked ? 'rejected' : 'service', main };
-  if (blocked || plan.mode === 'default' || config.baseUrl !== modelProviders[provider].baseUrl) return plan;
-  const rule = ruleSet.rules.find(item => item.provider === provider && item.models.includes(id));
-  const live = !catalog?.stale ? catalog?.models.find(item => item.id === id)?.levels : undefined;
-  const levels = provider === 'deepseek' && live ? live : rule?.levels;
+  if (blocked || plan.mode === 'default') return plan;
+  const endpoint = config.baseUrl.replace(/\/chat\/completions$/, '');
+  if (provider !== 'custom' && config.baseUrl !== modelProviders[provider].baseUrl) return plan;
+  const rule = ruleSet.rules.find(item => item.provider === provider && item.models.includes(id) &&
+    (provider !== 'custom' || item.endpoint === endpoint));
+  const declared = catalog?.models.find(item => item.id === id)?.levels;
+  if (declared?.length === 0) return plan;
+  const live = !catalog?.stale && (provider === 'deepseek' || provider === 'anthropic') ? declared : undefined;
+  const levels = live ?? rule?.levels;
+  if (rule?.budgets && provider === 'google') plan.budgets = rule.budgets;
   if (!levels?.length) return plan;
   plan.source = live ? 'catalog' : 'packaged';
   for (const goal of target.options) {
