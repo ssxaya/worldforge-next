@@ -4,6 +4,7 @@ import {
   Suspense,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -21,7 +22,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from '../api.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
-import { chatWorld, currentConversation, type ComposeTurn, type CreationDraft, type Quote } from '../hooks/use-creation-chat.ts';
+import { fileLimit, chatWorld, currentConversation, type ComposeTurn, type CreationDraft, type Quote } from '../hooks/use-creation-chat.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
@@ -30,7 +31,8 @@ import { ModelQuickSettings } from "./model-quick-settings"
 import { QuestionCard } from "./question-card"
 import { TaskPermission } from "./task-permission"
 import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover"
+import { useSpacePage } from "./material-picker"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select"
 export type { Quote };
 
@@ -74,6 +76,41 @@ function ConversationScroll({ children }: { children: React.ReactNode }) {
   </div>;
 }
 
+function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace }: {
+  files: Resource[]; quotes: Quote[]; limit: number; locked: boolean;
+  add(quote: Quote): void; remove(quote: Quote): void; openSpace(): void;
+}) {
+  const { page, search, pagination, visible } = useSpacePage(files, 12);
+  const selected = new Map(quotes.map(q => [q.resourceId, q]));
+  const full = quotes.length >= limit;
+  return <Popover>
+    <PopoverTrigger asChild><Button className="assistant-attach" variant="ghost" size="icon-sm" aria-label="引用文件"
+      disabled={locked} title="从当前空间引用文件"><Paperclip /></Button></PopoverTrigger>
+    <PopoverContent aria-label="从空间引用" className="material-picker chat-picker" align="start" collisionPadding={10}>
+      <strong>{limit === 12 ? '普通问答' : '阶段构思'} · 已引用 {quotes.length} / {limit} 份资料</strong>
+      {files.length ? <>
+        {search}
+        {full && <p role="status">已达到上限，请先移除部分引用。</p>}
+        {!visible.length && <p>没有匹配的资料</p>}
+        <ul key={page}>{visible.map(file => {
+          const existing = selected.get(file.id);
+          // Never replace a version or selection with the entire current file.
+          const other = existing && (existing.start !== undefined || existing.version !== file.version);
+          return <li key={file.id}><label>
+            <input type="checkbox" checked={!!existing && !other} disabled={locked || other || (!existing && full)}
+              onChange={() => existing ? remove(existing) : add({
+                worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: '',
+              })} />
+            <span>{file.path} · v{file.version}{other && '（已有选段或其他版本）'}</span>
+          </label></li>;
+        })}</ul>
+        {pagination}
+      </> : <p>当前空间没有可引用的资料</p>}
+      {!files.length && <Button variant="outline" size="sm" onClick={openSpace}>前往空间查看资料</Button>}
+    </PopoverContent>
+  </Popover>;
+}
+
 export function LiveAssistantDock({
   floating,
   toggleFloating,
@@ -114,7 +151,8 @@ export function LiveAssistantDock({
   const occupied = new Set(view?.tasks.map(task => task.sessionId));
   const worldSessions = sessions.filter(session => knownSessions.has(session.id) || !occupied.has(session.id));
   const sessionId = currentConversation(worldId, draft, view);
-  const tasks = view?.tasks.filter(task => chatWorld(task) === worldId && task.sessionId === sessionId) ?? [];
+  const tasks = useMemo(() => view?.tasks.filter(task => chatWorld(task) === worldId && task.sessionId === sessionId) ?? [],
+    [view?.tasks, worldId, sessionId]);
   const active = tasks.find(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status))
   const latest = active ?? tasks.at(-1)
   const running = active?.status === "queued" || active?.status === "running"
@@ -126,7 +164,11 @@ export function LiveAssistantDock({
   const pendingChoices = latest && latest.needed.length > 0 && ["waiting", "blocked", "interrupted"].includes(latest.status)
   const canResume = latest && (["interrupted", "paused"].includes(latest.status) || latest.status === "failed" && latest.retryable !== false)
   const quotes = draft.quotes;
-  const attachable = files.filter(file => /\.(txt|md|markdown|docx|pdf)$/i.test(file.path));
+  const limit = fileLimit(worldAgent ? undefined : previousTurn?.phase);
+  const attachable = useMemo(() => files.filter(file => file.worldId === worldId && /\.(txt|md|markdown|docx|pdf)$/i.test(file.path)), [files, worldId]);
+  const referenceCount = quotes.length + (worldAgent ? draft.objectQuotes.length : 0);
+  const [visibleQuotes, setVisibleQuotes] = useState(20);
+  useEffect(() => { setVisibleQuotes(20); }, [worldId, sessionId]);
   const locked = draft.busy || Boolean(draft.pending);
   const [resumeLimit, setResumeLimit] = useState<{id:string;value:number}>();
   const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : latest?.conversation?.materials?.budget;
@@ -139,6 +181,7 @@ export function LiveAssistantDock({
     catch (cause) { setControlError(errorText(cause)) }
     finally { setControlBusy(false) }
   }
+  useEffect(() => { setControlError(''); }, [worldId, sessionId, latest?.id]);
   const [firstSend, setFirstSend] = useState<{ world: string; session: string; revision: number }>();
   useEffect(() => { setFirstSend(undefined); }, [worldId]);
   const confirmation = firstSend?.world === worldId && firstSend.session === sessionId ? firstSend : undefined;
@@ -173,7 +216,15 @@ export function LiveAssistantDock({
     navigate(route);
     if (!floating && matchMedia('(max-width: 840px)').matches) close();
   }
-  return <AssistantFrame floating={floating} toggleFloating={toggleFloating} close={close}>
+  const sessionControl = worldSessions.length > 0 && <Select value={sessionId || "default"} disabled={locked}
+    onValueChange={value => edit({ sessionId: value === "default" ? "" : value })}>
+    <SelectTrigger aria-label="共创会话" size="sm" className="assistant-select"><SelectValue /></SelectTrigger>
+    <SelectContent>
+      <SelectItem value="default">默认会话</SelectItem>
+      {worldSessions.map(session => <SelectItem key={session.id} value={session.id}>{session.name}</SelectItem>)}
+    </SelectContent>
+  </Select>;
+  return <AssistantFrame floating={floating} toggleFloating={toggleFloating} close={close} sessionControl={sessionControl}>
       <ConversationScroll key={worldId + ':' + sessionId}>
           <CollaborationStatus />
           {!worldId && <p>打开已保存的世界或草案后，可以开始共创。</p>}
@@ -215,6 +266,8 @@ export function LiveAssistantDock({
                 question: { id: replyTask.id, answers: saved } });
             }} />}
         <div className="composer">
+          {referenceCount > 0 && <details className="draft-references" key={worldId} open={referenceCount <= 2}>
+          <summary>本轮引用 {referenceCount} · 资料 {quotes.length} / {limit}{worldAgent && ' · 条目 ' + draft.objectQuotes.length + ' / 12'}</summary>
           {worldAgent && draft.objectQuotes.length > 0 && <ul aria-label="已引用的条目" className="quote-list">
             {draft.objectQuotes.map(entry => <li key={entry.id}>
               <span className="min-w-0 grow">{entry.title}</span>
@@ -224,11 +277,11 @@ export function LiveAssistantDock({
           </ul>}
           {quotes.length > 0 && (
             <ul aria-label="已引用的资料" className="quote-list">
-              {quotes.map((quote) => (
+              {quotes.slice(0, visibleQuotes).map((quote) => (
                 <li key={[quote.worldId, quote.resourceId, quote.version, quote.start, quote.end].join(":")}>
                   <FileText className="mt-0.5 size-3.5 shrink-0" />
                   <div className="min-w-0 grow">
-                    <button type="button" className="source-link" onClick={() => openFile(quote)}>{quote.path} · v{quote.version}</button>
+                    <button type="button" className="source-link" onClick={() => openFile(quote)}>{quote.path} · v{quote.version}{quote.start !== undefined && quote.end !== undefined && ' · 选段 ' + (quote.start + 1) + '–' + quote.end}</button>
                     {quote.text && <blockquote>{quote.text}</blockquote>}
                   </div>
                   <Button
@@ -244,6 +297,8 @@ export function LiveAssistantDock({
               ))}
             </ul>
           )}
+          {quotes.length > visibleQuotes && <Button size="xs" variant="ghost" onClick={() => setVisibleQuotes(visibleQuotes + 50)}>再显示 50 份</Button>}
+          </details>}
           <Textarea
             ref={composer}
             aria-label="向 AI 提问"
@@ -255,26 +310,11 @@ export function LiveAssistantDock({
             className="message-box"
           />
           <div className="composer-actions">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button className="assistant-attach" variant="ghost" size="icon-sm" aria-label="引用文件" disabled={locked} title={locked ? "正在发送，暂时无法添加引用" : "添加本轮材料"}><Paperclip /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="top" sideOffset={8}>
-                {!worldId && <DropdownMenuItem disabled>请先打开一个世界</DropdownMenuItem>}
-                {worldId && !attachable.length && <DropdownMenuItem onSelect={() => navigate(pathFor(worldId, "space", "files"))}>前往空间添加可引用资料</DropdownMenuItem>}
-                {attachable.map(file => <DropdownMenuItem key={file.id} onSelect={() => quoteFile({
-                  worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: "",
-                })}><FileText />{file.path}</DropdownMenuItem>)}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            {worldSessions.length > 0 && <Select value={sessionId || "default"} disabled={locked} onValueChange={value => edit({ sessionId: value === "default" ? "" : value })}>
-              <SelectTrigger aria-label="共创会话" size="sm" className="assistant-select"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="default">默认会话</SelectItem>
-                {worldSessions.map(session => <SelectItem key={session.id} value={session.id}>{session.name}</SelectItem>)}
-              </SelectContent>
-            </Select>}
+            {worldId && <QuotePicker key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
+              add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
             <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
               changed={model.retry} locked={locked || Boolean(active)}
-              openSettings={() => navigate(pathFor(worldId, 'settings', 'model'))} />
+              openSettings={() => openRoute(pathFor(worldId, 'settings', 'model'))} />
             {worldAgent && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
               onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             {running ? <Button className="send-message" size="icon-sm" aria-label="停止执行" title="暂停本轮，可继续原任务"

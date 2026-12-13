@@ -207,7 +207,8 @@ export function AssistantDock({
   </AssistantFrame>
 }
 
-export function AssistantFrame({ floating, toggleFloating, close, children }: {
+export function AssistantFrame({ floating, toggleFloating, close, children, sessionControl }: {
+  sessionControl?: ReactNode
   floating: boolean
   toggleFloating(): void
   close(): void
@@ -318,6 +319,7 @@ export function AssistantFrame({ floating, toggleFloating, close, children }: {
             AI 协作
           </h2>
         </div>
+        {sessionControl}
         <Button
           className="assistant-mode"
           variant="ghost"

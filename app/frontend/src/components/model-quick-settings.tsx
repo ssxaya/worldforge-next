@@ -31,7 +31,7 @@ export function ModelQuickSettings({ current, sessionId, worldId, changed, openS
     if (value) { setError(""); setNotice(""); }
   }}>
     <PopoverTrigger asChild>
-      <Button className="assistant-model-trigger" type="button" size="sm" variant="ghost" title={current?.model} onKeyDown={event => {
+      <Button className="assistant-model-trigger" type="button" size="sm" variant="ghost" title={current?.configured ? '默认模型 · ' + current.model : '模型未配置'} onKeyDown={event => {
         if (event.key === "Tab" && !event.shiftKey && open) {
           const first = card.current?.querySelector<HTMLElement>("button:not([disabled]), summary")
           if (first) { event.preventDefault(); first.focus() }
@@ -44,9 +44,9 @@ export function ModelQuickSettings({ current, sessionId, worldId, changed, openS
       onOpenAutoFocus={event => event.preventDefault()}
       onInteractOutside={event => event.preventDefault()}>
       {current?.configured && candidates.length === 1 && <div className="assistant-current-model">
-        <span>模型</span><strong>{current.model}</strong>
+        <span>默认模型</span><strong>{current.model}</strong>
       </div>}
-      {current?.configured && candidates.length > 1 && <SettingsSelect label="模型" value={current.model} disabled={locked || busy}
+      {current?.configured && candidates.length > 1 && <SettingsSelect label="切换默认模型" value={current.model} disabled={locked || busy}
         options={candidates.map(value => ({ value, label: value }))}
         onChange={async name => {
         if (name === current.model || busy) return

@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
+import { commit, state } from './workbench-fixtures.ts';
+import { command, encodeText } from '../../../client/wiki.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';
 
 test('complete extraction keeps one turn and independent batch receipts across reload', async ({ page, request }) => {
@@ -37,9 +39,18 @@ test('complete extraction keeps one turn and independent batch receipts across r
       name: '卷' + n + '.txt', mimeType: 'text/plain', buffer: Buffer.from('潮塔' + n),
     })));
     await materials.getByLabel('整理方式').selectOption('complete');
+    await materials.getByLabel('每次启动或继续最多调用').fill('3');
     await materials.getByRole('button', { name: '继续构思' }).click();
     await page.getByRole('dialog', { name: '开始构思' }).getByRole('button', { name: '仅生成建议' }).click();
     const dock = page.locator('.assistant-dock');
+    const resume = dock.getByRole('button', { name: '继续原任务' });
+    await expect(resume).toBeVisible();
+    await expect(dock.getByText(/已用完本次 3 次调用/)).toHaveCount(1);
+    const paused = (await snapshot()).tasks.at(-1)!;
+    await dock.getByLabel('继续调用上限').fill('2');
+    await expect(resume).toBeDisabled();
+    await dock.getByLabel('继续调用上限').fill('8');
+    await resume.click();
     const batches = page.getByRole('region', { name: '分批整理结果' });
     await expect(batches).toContainText('完整整理 · 3 批');
     const propose = async (name: string) => {
@@ -56,6 +67,7 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await propose('西塔');
     const world = new URL(page.url()).hash.split('/')[1];
     const tasks = (await snapshot()).tasks.filter(t => t.conversation?.worldId === world);
+    expect(tasks[0]!.id).toBe(paused.id);
     expect(tasks.map(t => [t.adoption?.batch, t.status, Boolean(t.receipt)])).toEqual([
       [undefined, 'completed', false], [0, 'completed', true], [1, 'waiting', false],
     ]);
@@ -79,6 +91,49 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await expect(dock.getByRole('heading', { name: '等待授权' })).toHaveCount(0);
     await dock.getByRole('link', { name: /第 1 批 · 已写入/ }).click();
     await expect(page.getByRole('tabpanel').locator('.task-record').first()).toHaveAttribute('data-task-id', tasks[1]!.id);
+
+    await commit(request, command(await state(request), world!, Array.from({ length: 13 }, (_, i) => ({
+      type: 'resource.put' as const, id: crypto.randomUUID(), worldId: world!, path: '史料/' + i + '/同名.txt',
+      mime: 'text/plain', content: encodeText('潮塔' + i),
+    }))));
+    await page.reload();
+    await page.getByRole('button', { name: 'AI', exact: true }).click();
+    await expect(dock.locator('.user-message')).toHaveCount(1);
+    await dock.getByRole('button', { name: '引用文件' }).click();
+    const picker = page.getByRole('dialog', { name: '从空间引用' });
+    await picker.getByLabel('筛选空间文件').fill('史料/');
+    await expect(picker).toContainText('阶段构思');
+    for (const item of await picker.getByRole('checkbox').all()) await item.check();
+    await picker.getByRole('button', { name: '下一页' }).click();
+    await picker.getByRole('checkbox').check();
+    await expect(picker).toContainText('13 / 10000');
+    await page.keyboard.press('Escape');
+    await dock.getByLabel('向 AI 提问').fill('加上十三份史料');
+    const submissions: string[] = [];
+    await page.route('**/api/agent/actions', async route => {
+      const action = route.request().postDataJSON();
+      if (action.type === 'task.compose') {
+        submissions.push(action.id);
+        if (submissions.length === 1) {
+          const response = await route.fetch();
+          expect(response.ok()).toBe(true);
+          return route.abort();
+        }
+      }
+      return route.continue();
+    });
+    const submission = page.waitForRequest(req => req.url().endsWith('/api/agent/actions') && req.postDataJSON().type === 'task.compose');
+    await dock.getByRole('button', { name: '发送给 AI' }).click();
+    const action = (await submission).postDataJSON();
+    expect(action.request.quotes).toHaveLength(13);
+    expect(action.request.phase).toBe('refine');
+    await expect(dock.locator('.user-message')).toHaveCount(2);
+    await expect(dock.getByLabel('向 AI 提问')).toHaveValue('加上十三份史料');
+    await dock.getByRole('button', { name: '重试原发送' }).click();
+    await expect(dock.getByLabel('向 AI 提问')).toHaveValue('');
+    expect(submissions).toEqual([action.id, action.id]);
+    expect((await snapshot()).tasks.filter(t => t.conversation?.worldId === world && !t.adoption)).toHaveLength(2);
+    await expect(dock.locator('.user-message')).toHaveCount(2);
   } finally {
     provider.closeAllConnections();
     await new Promise<void>(resolve => provider.close(() => resolve()));

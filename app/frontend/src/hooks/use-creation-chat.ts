@@ -9,6 +9,7 @@ import type { AgentTask } from '../../../contracts/collaboration.ts';
 import { api } from '../api.ts';
 
 export type Quote = SourceQuote & { path: string; text: string; entryId?: string };
+export const fileLimit = (phase?: CreationRequest['phase']) => phase ? 10000 : 12;
 const quoteKey = (quote: SourceQuote) => [quote.worldId, quote.resourceId, quote.version, quote.start, quote.end].join(':');
 const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as DirectoryEntry[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
 export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
@@ -35,9 +36,24 @@ export function useCreationChat() {
     const message = turn?.message ?? current.message;
     if (!worldId || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
     const quotes = turn?.quotes ?? current.quotes;
-    if (!current.pending && quotes.length > (turn?.phase ? 10000 : 12)) {
-      edit(worldId, { error: '本轮最多引用 12 份材料，请移除部分引用后再发送。' });
+    const limit = fileLimit(turn?.phase);
+    if (!current.pending && quotes.length > limit) {
+      edit(worldId, { error: '本轮最多引用 ' + limit + ' 份材料，请移除部分引用后再发送。' });
       return;
+    }
+    if (!current.pending && worldAgent) {
+      const seen = new Set<string>();
+      for (const quote of quotes) {
+        if (seen.has(quote.resourceId)) {
+          edit(worldId, { error: '普通问答中「' + quote.path + '」只能引用一次，请保留一个版本或选段。' });
+          return;
+        }
+        if (quote.start !== undefined && quote.end !== undefined && quote.end - quote.start > 6000) {
+          edit(worldId, { error: '普通问答每个选段最多 6000 字，请缩短「' + quote.path + '」的选段。' });
+          return;
+        }
+        seen.add(quote.resourceId);
+      }
     }
     working.current.add(worldId);
     const session = sessionId ? undefined : { type: 'session.create' as const, id: crypto.randomUUID(), name: worldName.slice(0, 90) + ' · 共创' };
@@ -48,9 +64,9 @@ export function useCreationChat() {
         const identity = { id: crypto.randomUUID(), sessionId: session?.id ?? sessionId };
         const task: Pending['task'] = worldAgent ? {
           type: 'task.world-agent', ...identity, request: { worldId, prompt: message.trim(), expectedModelRevision: modelRevision,
-            sources: [...new Map(quotes.map(({ resourceId, version, start, end }) => [resourceId, { resourceId, version,
-              ...(start !== undefined && end !== undefined ? { range: { start, end: Math.min(end, start + 6000) } } : {}),
-            }])).values()],
+            sources: quotes.map(({ resourceId, version, start, end }) => ({ resourceId, version,
+              ...(start !== undefined && end !== undefined ? { range: { start, end } } : {}),
+            })),
             objects: await Promise.all(current.objectQuotes.map(async ({ id }) => {
               const entry = await api.entry(worldId, id);
               return { id, version: Number(entry.object.fields['sys.version']?.[0]) };

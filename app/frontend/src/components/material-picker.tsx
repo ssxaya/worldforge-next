@@ -45,19 +45,32 @@ export function MaterialPicker({ files, change, locked }: { files: File[]; chang
   </div>;
 }
 
+export function useSpacePage(files: Resource[], size: number) {
+  const [filter, setFilter] = useState('');
+  const [offset, setOffset] = useState(0);
+  const term = filter.trim().toLowerCase();
+  const shown = term ? files.filter(file => file.path.toLowerCase().includes(term)) : files;
+  const page = Math.min(offset, Math.max(0, Math.ceil(shown.length / size) - 1) * size);
+  const search = <input type="search" aria-label="筛选空间文件" placeholder="输入文件夹路径或文件名" value={filter}
+    onChange={e => { setFilter(e.target.value); setOffset(0); }} />;
+  const pagination = shown.length > size && <div className="live-actions">
+    <Button type="button" variant="ghost" size="sm" disabled={!page} onClick={() => setOffset(page-size)}>上一页</Button>
+    <span>{page/size + 1} / {Math.ceil(shown.length/size)}</span>
+    <Button type="button" variant="ghost" size="sm" disabled={page+size >= shown.length} onClick={() => setOffset(page+size)}>下一页</Button>
+  </div>;
+  return { page, shown, visible: shown.slice(page, page + size), search, pagination };
+}
+
 export function SpaceSelection({ files, selected, toggle }: { files: Resource[]; selected: Set<string>; toggle(ids: string[], include: boolean): void }) {
-  const [filter, search] = useState('');
-  const shown = files.filter(file => file.path.toLowerCase().includes(filter.trim().toLowerCase()));
-  const [page, setPage] = useState(0);
+  const { page, shown, visible, search, pagination } = useSpacePage(files, 40);
   if (!files.length) return null;
   return <details className="material-picker">
     <summary>从当前空间选择 · 已选 {files.filter(f => selected.has(f.id)).length} / {files.length} 份</summary>
-    <input type="search" aria-label="筛选空间文件" placeholder="输入文件夹路径或文件名" value={filter} onChange={e => { search(e.target.value); setPage(0); }} />
+    {search}
     <div className="live-actions">{[true,false].map(on => <Button key={String(on)} type="button" size="sm" variant="outline"
       onClick={() => toggle(shown.map(f => f.id),on)}>{on ? '选中' : '取消'}匹配的 {shown.length} 份</Button>)}</div>
-    <ul>{shown.slice(page,page+40).map(file => <li key={file.id}><label><input type="checkbox" checked={selected.has(file.id)}
+    <ul key={page}>{visible.map(file => <li key={file.id}><label><input type="checkbox" checked={selected.has(file.id)}
       onChange={e => toggle([file.id],e.target.checked)} /> {file.path} · v{file.version}</label></li>)}</ul>
-    {page > 0 && <Button variant="ghost" size="sm" onClick={() => setPage(page-40)}>上一页</Button>}
-    {shown.length > page+40 && <Button variant="ghost" size="sm" onClick={() => setPage(page+40)}>下一页</Button>}
+    {pagination}
   </details>;
 }
