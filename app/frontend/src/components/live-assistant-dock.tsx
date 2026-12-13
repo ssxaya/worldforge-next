@@ -200,6 +200,23 @@ export function LiveAssistantDock({
     } : undefined);
   }
   const composer = useRef<HTMLTextAreaElement>(null);
+  const sendButton = useRef<HTMLButtonElement>(null);
+  const composing = useRef(false);
+  function handleMessageKey(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Enter' || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.altKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (event.repeat || locked) return;
+    if (event.ctrlKey) {
+      const input = event.currentTarget;
+      if (input.value.length - (input.selectionEnd - input.selectionStart) >= input.maxLength) return;
+      input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end');
+      edit({ message: input.value });
+      return;
+    }
+    // Only the existing send action can submit. The running task's pause button is separate.
+    sendButton.current?.click();
+  }
   function followUp(text: string) {
     if (locked || !composer.current) return;
     const prefix = draft.message ? draft.message + '\n\n' : '';
@@ -306,7 +323,12 @@ export function LiveAssistantDock({
           <Textarea
             ref={composer}
             aria-label="向 AI 提问"
-            placeholder="向 AI 提问…"
+            placeholder="向 AI 提问，Enter 发送，Ctrl+Enter 换行"
+            aria-keyshortcuts="Enter Control+Enter"
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
+            onBlur={() => { composing.current = false; }}
+            onKeyDown={handleMessageKey}
             value={draft.message}
             disabled={locked}
             maxLength={4000}
@@ -323,6 +345,8 @@ export function LiveAssistantDock({
               onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             {running ? <Button className="send-message" size="icon-sm" aria-label="停止执行" title="暂停本轮，可继续原任务"
               disabled={controlBusy} onClick={() => void control("task.pause")}><Square /></Button> : <Button
+              ref={sendButton}
+              title={draft.pending ? '重试原发送' : 'Enter 发送，Ctrl+Enter 换行'}
               size="icon-sm"
               className="send-message"
               disabled={draft.busy || !worldId || !draft.pending && (!draft.message.trim() || !model.data?.configured) || !view || Boolean(active)}
