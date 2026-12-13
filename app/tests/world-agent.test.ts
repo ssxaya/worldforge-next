@@ -109,6 +109,47 @@ test('protection or a version change after loading stops cached evidence before 
   }
 });
 
+test('effort is frozen across restart; explicit rejection needs confirmation and only affects that connection', async () => {
+  const f = await fixture();
+  const sent: unknown[] = [];
+  const config = { provider: 'deepseek' as const, model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', apiKey: 'fixture-key' };
+  const model = new CreationModel(undefined, config, async (_, init) => {
+    sent.push(JSON.parse(String(init?.body)).reasoning_effort);
+    if (sent.length === 1) return new Response('', { status: 503 });
+    if (sent.length === 2) return new Response('reasoning_effort is not supported', { status: 400 });
+    return frame({ content: '已读' }, 'stop');
+  });
+  let service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+    service.action({ type: 'session.create', id: sessionId, name: '选档恢复' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'respond', contribution: 'organize',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    const request = { worldId: f.worldId, prompt: '阅读', sources: [{ resourceId: f.approved, version: 1 }], objects: [], expectedModelRevision: 0 };
+    service.action({ type: 'task.world-agent', id, sessionId, request });
+    await waitFor(service, id, 'failed');
+    assert.deepEqual(sent, ['low']);
+    assert.equal(model.plan('high').high, 'high');
+    await service.stop();
+    model.update({ ...config, expectedRevision: 0, effortMode: 'default' });
+    service = new Collaboration(f.store.db, f.repo, undefined, model);
+    service.action({ type: 'task.resume', id, expectedVersion: service.task(id).version });
+    const failed = await waitFor(service, id, 'failed');
+    assert.equal(failed.effort?.rejected, true);
+    assert.deepEqual(sent, ['low', 'low']);
+    assert.throws(() => service.action({ type: 'task.resume', id, expectedVersion: failed.version }), /确认/);
+    model.update({ ...config, expectedRevision: 1, effortMode: 'auto' });
+    assert.equal(model.plan('low').source, 'rejected');
+    service.action({ type: 'task.resume', id, expectedVersion: failed.version, useDefaultEffort: true });
+    const done = await waitFor(service, id, 'completed');
+    assert.equal(done.effort?.useDefault, true);
+    assert.deepEqual(sent, ['low', 'low', undefined]);
+    assert.doesNotMatch(JSON.stringify(done), /fixture-key/);
+    model.update({ ...config, expectedRevision: 2, apiKey: 'different' });
+    assert.equal(model.plan('low').low, 'low');
+  } finally { await service.stop(); await f.close(); }
+});
+
 test('only plain chat can fall back when a connection explicitly rejects tools', async () => {
   const f = await fixture();
   let calls = 0;

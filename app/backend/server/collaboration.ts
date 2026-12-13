@@ -164,6 +164,7 @@ export class Collaboration {
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, {
             id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', ...plan,
+            effort: this.model.plan(action.request.phase === 'foundation' ? 'high' : 'medium'),
             conversation: { ...action.request, modelIdentity: provider.identity }, requestedFullWorldGrant: action.authorizeWorld,
             creationExecutor: 'agents-sdk-v1',
             status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
@@ -319,11 +320,14 @@ export class Collaboration {
           }
           if (action.type === 'task.resume') {
             if (!['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
+            if (action.useDefaultEffort && (!task.effort?.rejected || action.reviewOnly)) fail('TASK_STATE', '当前任务无需调整推理强度。');
+            if (task.effort?.rejected && !action.useDefaultEffort && !action.reviewOnly) fail('TASK_STATE', '请确认按服务默认重试此步。');
             if (action.reviewOnly) {
               if (action.budget !== undefined || !this.canReview(task)) fail('TASK_STATE','请仅对有已保存条目的可恢复任务发起本机审阅，且不指定调用预算。');
             } else if (task.conversation?.materials) this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,0,?)').run(task.id,action.budget ?? task.conversation.materials.budget);
             else this.db.prepare('DELETE FROM space_budget WHERE task=?').run(task.id);
-            this.putTask(task.id, { status: 'queued', reviewOnly: action.reviewOnly, step: action.reviewOnly ? '正在本机核对已有候选' : '用户已请求继续原任务', error: undefined, retryable: undefined });
+            this.putTask(task.id, { status: 'queued', reviewOnly: action.reviewOnly,
+              ...(action.useDefaultEffort && task.effort ? { effort: { ...task.effort, rejected: undefined, useDefault: true } } : {}), step: action.reviewOnly ? '正在本机核对已有候选' : '用户已请求继续原任务', error: undefined, retryable: undefined });
           }
           if (action.type === 'task.approve') {
             if (!['waiting', 'blocked', 'interrupted'].includes(task.status) || !task.needed.length) fail('TASK_STATE', '当前任务没有等待这项授权。');
@@ -379,6 +383,8 @@ export class Collaboration {
     }
     const now = new Date().toISOString();
     this.save('agent_tasks', action.id, { id: action.id, sessionId: action.sessionId, title, intent: 'read', reads: [],
+      effort: this.model.plan(action.type === 'task.world-check' || sources.length > 1 ? 'high'
+        : sources.length || action.request.objects.length ? 'low' : undefined),
       worldAgent: work, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
   }
   private gate(id: string) {
@@ -490,8 +496,9 @@ export class Collaboration {
         this.db.prepare('DELETE FROM agent_proposal_parts WHERE task=?').run(task.id);
         return;
       }
-      const adapter = this.model.adapter(request.modelIdentity);
-      await reading?.prepare(adapter);
+      const adapter = this.model.adapter(request.modelIdentity, task.effort);
+      const extraction = this.model.adapter(request.modelIdentity, task.effort, 'read');
+      await reading?.prepare(extraction);
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();
@@ -501,7 +508,7 @@ export class Collaboration {
         if (!request.phase) return overview;
         const legacy = reading?.legacySelections();
         if (reading && !legacy) return overview;
-        return prepareReading(legacy ? {...overview,quotes:legacy} : context.content, adapter, controller.signal, request.prompt, {
+        return prepareReading(legacy ? {...overview,quotes:legacy} : context.content, extraction, controller.signal, request.prompt, {
           load: index => this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(task.id, index) as ReadingCheckpoint | undefined,
           save: (index, checkpoint, step) => this.db.transaction(() => {
             this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(task.id, index, checkpoint.offset, checkpoint.notes);
@@ -605,6 +612,13 @@ export class Collaboration {
       if (committed) { this.putTask(id, { status: 'interrupted', step: '保存结果待核对，点击继续原任务', error: '正式修改可能已经生效，继续时只核对原操作。' }); return; }
       if (e instanceof AppError && e.code === 'MATERIAL_BUDGET') {
         this.putTask(id,{ status:'paused',step:e.message, error:e.message });
+        return;
+      }
+      if (e instanceof AppError && e.code === 'MODEL_EFFORT_UNSUPPORTED' && task.effort) {
+        const identity = task.conversation?.modelIdentity ?? task.worldAgent?.modelIdentity;
+        if (identity) this.model.rejectEffort(identity);
+        this.putTask(id, { status: 'failed', retryable: true, effort: { ...task.effort, rejected: true },
+          step: '等待确认重试', error: '服务拒绝了推理参数。按服务默认重试此步可能产生新的费用。' });
         return;
       }
       const conflict = e instanceof AppError && e.code === 'VERSION_CONFLICT';

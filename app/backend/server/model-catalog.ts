@@ -91,8 +91,27 @@ export class ModelCatalogStore {
   private saved?: z.infer<typeof diskSchema>;
   private pending = new Map<string, Promise<ModelCatalog>>();
   private generation = 0;
+  private denied = new Set<string>();
+  private deniedFile?: string;
+
+  blocked(identity: string, account = 'legacy') {
+    return this.denied.has(account + '/' + identity);
+  }
+
+  block(identity: string, account = 'legacy') {
+    this.denied.add(account + '/' + identity);
+    if (this.denied.size > 256) this.denied.delete(this.denied.values().next().value!);
+    if (!this.deniedFile) return;
+    try { writeFileSync(this.deniedFile, JSON.stringify([...this.denied]), { mode: 0o600 }); }
+    catch { /* The in-memory restriction still applies. */ }
+  }
 
   attach(directory: string) {
+    this.deniedFile = join(directory, 'model-effort-rejections.json');
+    try {
+      const rows = z.array(z.string().max(128)).max(256).parse(JSON.parse(readFileSync(this.deniedFile, 'utf8')));
+      this.denied = new Set(rows);
+    } catch { /* No saved compatibility restrictions. */ }
     this.file = join(directory, 'model-capabilities-cache.json');
     try {
       if (statSync(this.file).size <= 8 * 1024 * 1024) this.saved = diskSchema.parse(JSON.parse(readFileSync(this.file, 'utf8')));

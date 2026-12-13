@@ -13,7 +13,14 @@ export interface Target { kind: 'object' | 'field' | 'resource' | 'definition'; 
 export interface Protection { key: string; target: Target; enabled: boolean; version: number }
 export interface Requirement { key: string; operation: Operation; target?: Target; reason?: string; protection?: string; label?: string; sessionEligible?: boolean }
 export type AgentTaskStatus = 'queued' | 'running' | 'waiting' | 'blocked' | 'paused' | 'interrupted' | 'conflict' | 'failed' | 'completed' | 'cancelled';
+type EffortLevel = 'low' | 'medium' | 'high';
 export interface AgentTask {
+  effort?: {
+    version: 1; mode: 'auto' | 'default'; protocol: 'responses' | 'chat' | 'claude' | 'gemini';
+    source: 'service' | 'catalog' | 'packaged' | 'rejected';
+    main?: EffortLevel; low?: EffortLevel; medium?: EffortLevel; high?: EffortLevel;
+    rejected?: true; useDefault?: true;
+  };
   id: string; sessionId: string; title: string; intent: 'read' | 'change'; reads: Target[]; command?: WorkspaceCommand;
   status: AgentTaskStatus; step: string; version: number; policy?: Policy; grants: string[]; needed: Requirement[];
   operationGrants?: Operation[];
@@ -49,4 +56,4 @@ export type AgentAction =
   | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
   | { type: 'task.reject'; id: string; expectedVersion: number }
-  | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number; reviewOnly?: true };
+  | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number; reviewOnly?: true; useDefaultEffort?: true };

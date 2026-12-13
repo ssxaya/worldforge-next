@@ -1,3 +1,4 @@
+import { planEffort, selectedEffort, type TargetEffort, type EffortPlan } from './model-effort.ts';
 import { ModelCatalogStore } from './model-catalog.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -112,8 +113,11 @@ export class CreationModel {
     const data = same ? this.catalog.read(this.catalog.scope(connection, this.revision, this.config?.historyId)) : undefined;
     const config = { ...connection, model: input.model, historyId: (same && this.config?.historyId) || randomUUID(),
       effortMode: input.effortMode ?? (same ? this.config?.effortMode : undefined) };
+    const previous = same && this.config?.model === config.model ? this.selected().identity : undefined;
+    const keepBlocked = previous && this.catalog.blocked(previous, this.config?.historyId);
     const revision = this.revision + 1;
     this.credentials?.save({ config, revision });
+    if (keepBlocked && previous) this.catalog.block(previous, config.historyId);
     this.catalog.replace(this.catalog.scope(connection, revision, config.historyId), data);
     this.config = config;
     this.credentialError = undefined;
@@ -137,12 +141,22 @@ export class CreationModel {
     return { identity, model: config.model, baseUrl: config.baseUrl, revision: this.revision };
   }
 
-  adapter(expectedIdentity?: string): Model {
+  plan(main?: TargetEffort) {
+    const { config, identity } = this.selected();
+    const data = this.catalog.read(this.catalog.scope(config, this.revision, config.historyId));
+    return planEffort(config, data, main, this.catalog.blocked(identity, config.historyId));
+  }
+
+  rejectEffort(identity: string) {
+    if (this.config && this.selected().identity === identity) this.catalog.block(identity, this.config.historyId);
+  }
+
+  adapter(expectedIdentity?: string, plan?: EffortPlan, stage: 'read' | 'main' = 'main'): Model {
     const { identity, config } = this.selected();
     if (expectedIdentity && expectedIdentity !== identity) throw new AppError('MODEL_CHANGED', '模型或服务地址已更换。请恢复原模型设置，或重新发送任务。', 503);
     if (config.provider === 'anthropic') return nativeModel(new ClaudeAdapter(config, this.fetcher));
     if (config.provider === 'google') return nativeModel(new GeminiAdapter(config, this.fetcher));
-    return openAIModel(config, this.fetcher);
+    return openAIModel(config, this.fetcher, selectedEffort(plan, stage));
   }
 
   async probe(signal?: AbortSignal) {

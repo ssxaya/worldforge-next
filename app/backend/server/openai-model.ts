@@ -86,7 +86,7 @@ class CompatibleClient extends OpenAI {
   }
 }
 
-export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch): Model {
+export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch, effort?: 'low' | 'medium' | 'high'): Model {
   const responses = config.provider === 'openai';
   const baseURL = config.baseUrl.replace(/\/chat\/completions\/?$/, '');
   // A gateway may restart its call counter each turn. Runner requires IDs unique
@@ -104,9 +104,10 @@ export function openAIModel(config: ModelConfig, fetcher: typeof fetch = fetch):
       },
     });
     const model = responses ? new OpenAIResponsesModel(client, config.model) : new OpenAIChatCompletionsModel(client, config.model);
+    const settings = effort ? { ...request.modelSettings, reasoning: { effort } } : request.modelSettings;
     const modelSettings = responses
-      ? { ...request.modelSettings, store: false, parallelToolCalls: false, providerData: { include: ['reasoning.encrypted_content'] } }
-      : request.modelSettings;
+      ? { ...settings, store: false, parallelToolCalls: false, providerData: { include: ['reasoning.encrypted_content'] } }
+      : settings;
     // Blueprint proposals contain optional fields. Keep local Zod validation authoritative.
     const tools = request.tools.map(tool => tool.type === 'function' ? { ...tool, strict: false } : tool);
     let completed = false;

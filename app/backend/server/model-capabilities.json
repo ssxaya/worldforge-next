@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "provider": "openai",
+      "models": ["gpt-5", "gpt-5-2025-08-07"],
+      "levels": ["low", "medium", "high"],
+      "source": "https://developers.openai.com/api/docs/models/gpt-5",
+      "reviewed": "2026-12-13"
+    },
+    {
+      "provider": "deepseek",
+      "models": ["deepseek-flash"],
+      "levels": ["low", "high"],
+      "source": "https://api-docs.deepseek.com/guides/thinking_mode/",
+      "reviewed": "2026-12-13"
+    }
+  ]
+}

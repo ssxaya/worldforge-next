@@ -9,14 +9,32 @@ export const maxStreamSize = 4_000_000;
 const maxChatTransportSize = 32_000_000;
 const idleMs = 90_000;
 
-async function unsupportedTools(response: Response, hasTools: boolean) {
-  if (![400, 422].includes(response.status) || !hasTools || !response.body) return false;
+function wireEffort(body: unknown): { field: string; value: string | number } | undefined {
+  if (typeof body !== 'string') return;
+  try {
+    const payload = JSON.parse(body);
+    if (payload.reasoning?.effort) return { field: 'reasoning.effort', value: payload.reasoning.effort };
+    if (payload.reasoning_effort) return { field: 'reasoning_effort', value: payload.reasoning_effort };
+    if (payload.output_config?.effort) return { field: 'output_config.effort', value: payload.output_config.effort };
+    const thinking = payload.generationConfig?.thinkingConfig;
+    if (thinking?.thinkingLevel) return { field: 'thinkingLevel', value: thinking.thinkingLevel };
+    if (thinking?.thinkingBudget !== undefined) return { field: 'thinkingBudget', value: thinking.thinkingBudget };
+  } catch { /* A non-JSON request cannot be classified. */ }
+}
+
+async function unsupportedParameter(response: Response, hasTools: boolean, field?: string) {
+  if (![400, 422].includes(response.status) || (!hasTools && !field) || !response.body) return;
   const reader = response.body.getReader();
   try {
     const { value } = await reader.read();
     const text = new TextDecoder().decode(value?.subarray(0, 4096));
-    return /(?:unsupported|not supported|not available|does not support).{0,80}(?:\btools?\b|tool[_ ]call|function[_ ]call)|(?:\btools?\b|tool[_ ]call|function[_ ]call).{0,80}(?:unsupported|not supported|not available)/is.test(text);
-  } catch { return false; }
+    const unsupported = /unsupported|not supported|not available|does not support|unknown parameter|unrecognized|extra inputs are not permitted/i;
+    if (field && !/\btools?\b|tool[_ ]call|function[_ ]call/i.test(text)) {
+      const index = text.toLowerCase().indexOf(field.toLowerCase());
+      if (index !== -1 && unsupported.test(text.slice(Math.max(0, index - 120), index + 120))) return 'effort';
+    }
+    if (hasTools && /(?:unsupported|not supported|not available|does not support).{0,80}(?:\btools?\b|tool[_ ]call|function[_ ]call)|(?:\btools?\b|tool[_ ]call|function[_ ]call).{0,80}(?:unsupported|not supported|not available)/is.test(text)) return 'tools';
+  } catch { return; }
   finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
 
@@ -40,14 +58,17 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
   const guardedFetch: typeof fetch = async (url, init) => {
     const requestSignal = init?.signal ? AbortSignal.any([combined, init.signal]) : combined;
     requestSignal.throwIfAborted();
+    const effort = wireEffort(init?.body);
+    if (runLog) logEvent('effort', { request: runLog.requests, sent: effort ?? null });
     const response = await fetcher(url, { ...init, signal: requestSignal, redirect: 'error' });
     connected = true;
     if (runLog) runLog.httpStatus = response.status;
     logEvent('http', { status: response.status });
     if (!response.ok) {
-      const unsupported = await unsupportedTools(response, hasTools);
+      const unsupported = await unsupportedParameter(response, hasTools, effort?.field);
       if (!response.body?.locked) await response.body?.cancel();
-      failure = unsupported ? new AppError('MODEL_TOOL_UNSUPPORTED', '当前模型连接不支持工具调用。', 422)
+      failure = unsupported === 'effort' ? new AppError('MODEL_EFFORT_UNSUPPORTED', '服务拒绝了推理参数。', 502)
+        : unsupported === 'tools' ? new AppError('MODEL_TOOL_UNSUPPORTED', '当前模型连接不支持工具调用。', 422)
         : new AppError('MODEL_HTTP', `模型服务返回 HTTP ${response.status}。${response.status === 401 ? '请更新该服务的模型连接设置。' : ''}`, 502);
       throw failure;
     }

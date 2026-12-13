@@ -18,7 +18,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
   const pending = new Map<string, Requirement>();
   const reviewed = new Map<string, WorldSource>();
   const seen = new Map<string, WorldSource>();
-  const adapter = () => model.adapter(work.modelIdentity);
+  const adapter = () => model.adapter(work.modelIdentity, currentTask().effort);
 
   function readAllowed(targets: Target[], versionScope: string) {
     signal.throwIfAborted();
