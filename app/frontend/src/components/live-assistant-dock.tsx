@@ -85,14 +85,16 @@ export function LiveAssistantDock({
   const pendingChoices = latest && latest.needed.length > 0 && ["waiting", "blocked", "interrupted"].includes(latest.status)
   const canResume = latest && (["interrupted", "paused"].includes(latest.status) || latest.status === "failed" && latest.retryable !== false)
   const quotes = draft.quotes;
-  const attachable = files.filter(file => /\.(txt|md|markdown)$/i.test(file.path));
+  const attachable = files.filter(file => /\.(txt|md|markdown|docx|pdf)$/i.test(file.path));
   const locked = draft.busy || Boolean(draft.pending);
+  const [resumeLimit, setResumeLimit] = useState<{id:string;value:number}>();
+  const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : latest?.conversation?.materials?.budget;
   const [controlBusy, setControlBusy] = useState(false)
   const [controlError, setControlError] = useState("")
   async function control(type: "task.pause" | "task.resume" | "task.cancel") {
     if (!latest || controlBusy) return
     setControlBusy(true); setControlError("")
-    try { await act({ type, id: latest.id, expectedVersion: latest.version }) }
+    try { await act({ type, id: latest.id, expectedVersion: latest.version, budget:type === 'task.resume' ? budget : undefined }) }
     catch (cause) { setControlError(errorText(cause)) }
     finally { setControlBusy(false) }
   }
@@ -147,7 +149,9 @@ export function LiveAssistantDock({
                 </> : <span className="assistant-task-step">{latest.step}</span>}
               </p> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && <p role="alert">{latest.error}</p>}
-              {canResume && <Button size="sm" variant="outline" disabled={controlBusy} onClick={() => void control("task.resume")}>继续原任务</Button>}
+              {canResume && budget !== undefined && <label>本次继续最多调用 <input aria-label="继续调用上限" className="w-20" type="number" min={3} max={10000} value={budget || ''}
+                onChange={e => setResumeLimit({id:latest.id,value:Number(e.target.value)})} /> 次</label>}
+              {canResume && <Button size="sm" variant="outline" disabled={controlBusy || budget !== undefined && (budget < 3 || budget > 10000 || !Number.isInteger(budget))} onClick={() => void control("task.resume")}>继续原任务</Button>}
               {latest.status === "paused" && <Button size="sm" variant="ghost" disabled={controlBusy} onClick={() => void control("task.cancel")}>结束本轮</Button>}
             </div>}
           </>}
@@ -165,6 +169,7 @@ export function LiveAssistantDock({
                 ...item, path: files.find(file => file.id === item.resourceId)?.path ?? "引用资料", text: "",
               }));
               send(sessionId, model.data.revision, replyTask.conversation!.mode, { message, quotes: [...draft.quotes, ...previousQuotes],
+                materials: replyTask.conversation!.materials ? {mode:'quick',budget:replyTask.conversation!.materials.budget} : undefined,
                 phase: replyTask.conversation!.phase ? 'refine' : undefined,
                 question: { id: replyTask.id, answers: saved } });
             }} />}

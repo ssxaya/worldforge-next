@@ -11,7 +11,7 @@ import { api } from '../api.ts';
 export type Quote = SourceQuote & { path: string; text: string; entryId?: string };
 const quoteKey = (quote: SourceQuote) => [quote.worldId, quote.resourceId, quote.version, quote.start, quote.end].join(':');
 const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as DirectoryEntry[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
-export type ComposeTurn = { message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
+export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
 export type CreationDraft = typeof initial & { pending?: Pending };
@@ -35,7 +35,7 @@ export function useCreationChat() {
     const message = turn?.message ?? current.message;
     if (!worldId || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
     const quotes = turn?.quotes ?? current.quotes;
-    if (!current.pending && quotes.length > 12) {
+    if (!current.pending && quotes.length > (turn?.phase ? 10000 : 12)) {
       edit(worldId, { error: '本轮最多引用 12 份材料，请移除部分引用后再发送。' });
       return;
     }
@@ -57,7 +57,7 @@ export function useCreationChat() {
             })),
           },
         } : { type: 'task.compose', ...identity, authorizeWorld: turn?.authorizeWorld,
-          request: { worldId, prompt: message.trim(), phase: turn?.phase, mode: mode ?? current.mode, expectedModelRevision: modelRevision,
+          request: { worldId, prompt: message.trim(), phase: turn?.phase, materials: turn?.materials, mode: mode ?? current.mode, expectedModelRevision: modelRevision,
             ...(turn?.workbench ? { workbench: true, entryIds: current.objectQuotes.map(item => item.id) } : {}),
             quotes: quotes.map(({ path: _path, text: _text, entryId: _entryId, ...item }) => item) } };
         pending = { session, task, turn };

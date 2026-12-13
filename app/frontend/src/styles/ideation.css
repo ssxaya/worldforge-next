@@ -291,3 +291,12 @@
 @media (prefers-reduced-motion: reduce) {
   .permission-disclosure svg { transition: none; }
 }
+
+.material-picker { display:grid; gap:8px; min-width:0; font-size:13px; overflow-wrap:anywhere; }
+.material-picker summary, .live-box summary { cursor:pointer; }
+.material-picker p { color:var(--muted-foreground); margin:0; }
+.material-picker ul { max-height:20dvh; overflow:auto; }
+.material-picker input[type=number] { width:6em; }
+.material-picker :is(select,input:not([type=checkbox])) { border:1px solid var(--border); border-radius:6px; padding:4px 8px; min-width:0; }
+.material-picker .live-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.ideation-prep .draft-materials { min-width:0; overflow-wrap:anywhere; }

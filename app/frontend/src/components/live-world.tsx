@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
-import { Paperclip, Sparkles, X } from 'lucide-react';
-import { appendDraftStructure, editWorld, encodeBytes, newWorld, titleOf, type DraftStructureChanges } from '../../../client/wiki.ts';
+import { Sparkles } from 'lucide-react';
+import { appendDraftStructure, editWorld, newWorld, titleOf, type DraftStructureChanges } from '../../../client/wiki.ts';
 import { ApiClientError } from '../../../client/index.ts';
 import type { EntryDetail, WorldList, WorldSummary } from '../../../contracts/workspace-read.ts';
 import type { WorkspaceCommand } from '../../../contracts/workspace.ts';
@@ -18,6 +18,9 @@ import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
 import { DraftSuggestions } from './live-collaboration.tsx';
 import { DraftStructure } from './draft-structure.tsx';
+import { MaterialPicker, SpaceSelection } from './material-picker.tsx';
+import { fileName, uploadFiles } from '../space-upload.ts';
+import { materialPattern, maxFiles, type MaterialMode } from '../../../contracts/space-materials.ts';
 import type { CreationRequest } from '../../../contracts/creation-chat.ts';
 
 type WorldFormProps = {
@@ -27,7 +30,7 @@ type WorldFormProps = {
   revision: number;
   refresh(list: WorldList): void;
   navigate(path: string): void;
-  begin?(id: string, name: string, quotes: ResourceQuote[], modelRevision: number, mode: IdeationMode): void;
+  begin?(id: string, name: string, quotes: ResourceQuote[], modelRevision: number, mode: IdeationMode, materials?: MaterialMode): void;
   ready?: boolean;
   selectedQuotes?: ResourceQuote[];
   openAssistant?(): void;
@@ -77,17 +80,29 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   };
   const restoreLaunchFocus = () => { if (!launchStepRef.current) startButton.current?.focus(); };
   const saving = useRef(false);
-  type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode };
+  type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode; materials?: MaterialMode };
   const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: SaveIntent; launch?: Launch }>();
   const hasStructureChanges = structure.items.length > 0 || structure.fields.length > 0 || Object.keys(structure.updates).length > 0;
   const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges;
   const directory = useWorkspaceRead(section === 'draft' ? world?.id ?? '' : '', () => api.directory(world!.id), active, revision);
   const sources = useWorkspaceRead(world?.id ?? '', () => api.files(world!.id), active && !archived, revision);
   const model = useWorkspaceRead(launchStep ? 'model-settings' : '', api.modelSettings, active, revision);
-  const savedMaterials = sources.data?.files.filter(item => /^资料\/(?:构思\/[a-f0-9]{8}\/|[a-f0-9]{8}\/)?[^/]+\.(txt|md|markdown)$/i.test(item.path)) ?? [];
-  const referenced = [...selectedQuotes, ...savedMaterials.filter(file => !selectedQuotes.some(quote => quote.resourceId === file.id)).map(file => ({
+  const [options, setOptions] = useState<MaterialMode>({ mode: 'quick', budget: 30 });
+  const [selection, setSelection] = useState<Map<string, boolean>>(new Map());
+  const stagedId = useRef(crypto.randomUUID());
+  const available = (sources.data?.files ?? []).filter(f => materialPattern.test(f.path));
+  const explicit = new Set(selectedQuotes.map(q => q.resourceId));
+  const savedMaterials = available.filter(f => !explicit.has(f.id) && (selection.get(f.id) ??
+    (/^资料\/构思\/导入\//.test(f.path) || /^资料\/(?:构思\/[a-f0-9]{8}\/|[a-f0-9]{8}\/)?[^/]+\.(txt|md|markdown)$/i.test(f.path))));
+  const referenced = [...selectedQuotes.filter(q => selection.get(q.resourceId) !== false), ...savedMaterials.map(file => ({
     worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: '',
   }))];
+  const uploads = new Set(files.map(file => '资料/构思/导入/' + fileName(file)));
+  const count = referenced.filter(q => !uploads.has(q.path)).length + files.length;
+  const byId = new Map(available.map(f => [f.id,f]));
+  const sizes = referenced.filter(q => !uploads.has(q.path)).map(q => byId.get(q.resourceId)?.bytes);
+  const total = files.reduce((n,file) => n + file.size,0) + sizes.reduce<number>((n,size) => n + (size ?? 0),0);
+  const complete = count > 0 && options.mode === 'complete';
   useDirtyGuard(ref, () => busy || Boolean(pending) || hasInput);
   const remoteRevision = initial?.detail?.revision ?? -1;
   const savedRevision = saved.detail?.revision ?? -1;
@@ -130,7 +145,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     if (archived || saving.current) return;
     if (intent === 'chat' && !pending && !launch) return;
     if (world && launch && !hasInput && !pending) {
-      begin?.(world.id, world.name, launch.quotes, launch.modelRevision, launch.mode);
+      begin?.(world.id, world.name, launch.quotes, launch.modelRevision, launch.mode, launch.materials);
       return;
     }
     saving.current = true;
@@ -140,26 +155,24 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       let prepared = pending;
       if (!prepared) {
         const confirm = intent === 'confirm';
-        if (files.some(file => !/\.(txt|md|markdown)$/i.test(file.name) || file.size > 1_000_000)) throw new Error('请选择每份不超过 1 MB 的 TXT 或 Markdown。');
-        if (files.reduce((size, file) => size + file.size, 0) > 1_400_000) throw new Error('单次保存的文件合计不能超过 1.4 MB，请分次保存。');
         if (world) await verifyDraftStructure(world.id, nextStructure);
         const state = saved.detail && world ? workspaceState(saved.detail, directory.data?.entries) : { ...emptyState, revision: list?.revision ?? (await api.worlds()).revision };
         if (saved.detail && world) {
           prepared = { command: editWorld(state, saved.detail.object, name.trim(), notes, name !== saved.name, !saved.notesUnavailable && notes !== saved.notes, confirm), worldId: world.id, intent };
         } else {
-          prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft'), intent };
+          prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft', stagedId.current), intent };
         }
         appendDraftStructure(state, prepared.command, prepared.worldId, nextStructure);
         const id = prepared.worldId;
-        const added: ResourceQuote[] = [];
-        for (const file of files) {
-          const resourceId = crypto.randomUUID();
-          const path = `资料/构思/${resourceId.slice(0, 8)}/${file.name}`;
-          const mime = /\.(md|markdown)$/i.test(file.name) ? 'text/markdown' : 'text/plain';
-          prepared.command.changes.push({ type: 'resource.put', id: resourceId, worldId: id, path, mime, content: encodeBytes(new Uint8Array(await file.arrayBuffer())), space: true });
-          added.push({ worldId: id, resourceId, path, version: 1, text: '' });
+        if (referenced.some(q => uploads.has(q.path) && 'start' in q && q.start !== undefined)) {
+          throw new Error('本次上传会替换已引用的选段，请先移除该选段或给文件改名。');
         }
-        if (launch) prepared.launch = { ...launch, quotes: [...launch.quotes, ...added] };
+        const imported = await uploadFiles(files, id, sources.data?.files ?? [], setNotice, undefined, true);
+        prepared.command.changes.push(...imported.changes);
+        if (launch) {
+          const replaced = new Set(imported.quotes.map(item => item.resourceId));
+          prepared.launch = { ...launch, quotes: [...launch.quotes.filter(item => !replaced.has(item.resourceId)), ...imported.quotes] };
+        }
       }
       setPending(prepared);
       const action = prepared;
@@ -168,6 +181,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         return { worlds, latest, newer: latest.detail.revision > receipt.revision };
       });
       setPending(undefined);
+      stagedId.current = crypto.randomUUID();
       setFiles([]);
       setStructure(emptyStructure);
       setStructureConflict(false);
@@ -186,7 +200,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       if (action.intent === 'confirm' && !heldNotes) navigate(pathFor(action.worldId, 'wiki', 'index'));
       else if (action.intent === 'save' && !world) navigate(pathFor('', 'home', 'drafts'));
       else if (!world) navigate(pathFor(action.worldId, 'create'));
-      if (action.launch) begin?.(action.worldId, result.latest.name || '未命名世界', action.launch.quotes, action.launch.modelRevision, action.launch.mode);
+      if (action.launch) begin?.(action.worldId, result.latest.name || '未命名世界', action.launch.quotes, action.launch.modelRevision, action.launch.mode, action.launch.materials);
     } catch (cause) {
       if (!(cause instanceof UncertainWorkspaceSave)) setPending(undefined);
       setConflict(cause instanceof DraftStructureConflict || cause instanceof ApiClientError && cause.code === 'VERSION_CONFLICT');
@@ -218,8 +232,8 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     <Button asChild size="sm" variant="outline"><a href={pathFor(world?.id ?? '', 'create')}>返回草案</a></Button>
   </Page>;
   const locked = busy || Boolean(pending) || archived;
-  const tooManyMaterials = referenced.length + files.length > 12;
-  const canLaunch = Boolean(model.data?.configured && (!world || sources.data && !sources.error) && !tooManyMaterials);
+  const tooManyMaterials = count > maxFiles;
+  const canLaunch = Boolean(model.data?.configured && (!world || sources.data && !sources.error) && !tooManyMaterials && (!count || Number.isInteger(options.budget) && options.budget >= 3 && options.budget <= 10000));
   return <section className="reading-page draft-workspace">
     <header className="reading-header">
       <h1>{world?.status === 'created' ? '世界蓝图' : '世界草案'}</h1>
@@ -259,23 +273,24 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
           <label htmlFor={fieldId + '-idea'}>灵感描述</label>
           <Textarea id={fieldId + '-idea'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
             onChange={event => setNotes(event.target.value)} />
-          <Button variant="outline" size="sm" asChild>
-            <label className="ideation-upload"><Paperclip />添加 TXT 或 Markdown 旧稿
-              <Input className="sr-only" aria-label="添加 TXT 或 Markdown 旧稿" type="file" multiple accept=".txt,.md,.markdown" disabled={locked} onChange={event => {
-                const added = [...(event.target.files ?? [])];
-                setFiles(previous => [...previous, ...added]);
-                event.target.value = '';
-              }} />
-            </label>
-          </Button>
-          {files.length > 0 && <ul aria-label="待保存的材料">{files.map((file, index) => <li key={index}>
-            <span>{file.name}</span><Button size="icon-xs" variant="ghost" aria-label={`移除 ${file.name}`} disabled={locked}
-              onClick={() => setFiles(previous => previous.filter((_, item) => item !== index))}><X /></Button>
-          </li>)}</ul>}
-          {referenced.length > 0 && <ul aria-label="已保存的材料">{referenced.map((file, index) => <li key={index}>{materialName(file.path)}</li>)}</ul>}
+          <MaterialPicker files={files} change={setFiles} locked={locked} />
+          <SpaceSelection files={available} selected={new Set(referenced.map(q => q.resourceId))} toggle={(ids, on) =>
+            setSelection(prev => { const next = new Map(prev); ids.forEach(id => next.set(id, on)); return next; })} />
+          {referenced.length > 0 && <ul aria-label="已保存的材料">{referenced.slice(0,20).map((file, index) => <li key={index}>{materialName(file.path)}{'start' in file && file.start !== undefined ? ' · 选段' : ''}</li>)}</ul>}
+          {count > 0 && <fieldset className="material-picker">
+            <legend>本轮使用 {count} 份材料</legend>
+            {total > 0 && <p>原件{sizes.includes(undefined) ? '至少' : '合计'} {(total/1e6).toFixed(2)} MB</p>}
+            <label>整理方式 <select value={options.mode} onChange={e => setOptions({ ...options, mode: e.target.value as MaterialMode['mode'] })}>
+              <option value="quick">快速构思</option><option value="complete">完整整理</option></select></label>
+            <p>{complete ? '分批把所选原文交给模型，逐批提取条目和关系，由你审阅后采纳。' : '从摘要和相关段落开始，按需查证原文。'}</p>
+            <label>每次启动或继续最多调用 <input type="number" min="3" max="10000" value={options.budget || ''} onChange={e => setOptions({ ...options, budget: Number(e.target.value) })} /> 次</label>
+            {model.data?.vectorService && <label><input type="checkbox" checked={options.embeddings === model.data.vectorService} onChange={e => setOptions({ ...options, embeddings: e.target.checked ? model.data?.vectorService : undefined })} /> 另将选中全文和检索词发送给 {model.data.vectorService}，启用语义检索。选段仅用文字检索。</label>}
+            {complete && <p>每份材料至少调用一次，长文每约 12,000 字符分一批，最后还需汇总。达到上限会暂停。</p>}
+            <p>默认只在本机建立文字索引。模型和向量服务可能计费。</p>
+          </fieldset>}
         </div>
         <ReadStatus {...model} /><ReadStatus {...sources} />
-        {tooManyMaterials && <p role="alert">一次构思最多 12 份资料。可在空间选择文件或片段后分批送入。</p>}
+        {tooManyMaterials && <p role="alert">一次最多选择 10,000 份资料。</p>}
         {model.data && !model.data.configured && <p className="reading-description">请先配置<Button variant="link" size="sm" asChild><a href={pathFor(world?.id ?? '', 'settings', 'model')}>模型连接</a></Button>。</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={() => changeLaunchStep()}>返回</Button>
@@ -284,12 +299,12 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus} preferredMode={preferredMode}
+    <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus} reviewOnly={complete} preferredMode={complete ? 'suggest' : preferredMode}
       ready={canLaunch}
       start={mode => {
         if (!model.data?.configured) return;
         changeLaunchStep();
-        void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode });
+        void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode, materials: count ? options : undefined });
       }} />
     {error && <p role="alert" tabIndex={-1} ref={saveError}>未保存。{error}</p>}
     {!conflict && hasInput && remoteRevision > savedRevision && <p role="status">服务器已有更新。你的输入仍在，保存时会核对版本。</p>}

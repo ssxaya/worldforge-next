@@ -3,7 +3,8 @@ import { ApiClientError } from '../../../client/index.ts';
 import type { AgentAction, AgentTask } from '../../../contracts/collaboration.ts';
 import type { CreationBasis, CreationStructure, SourceQuote } from '../../../contracts/creation-chat.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
-import { errorText } from '../workspace-data.ts';
+import { api } from '../api.ts';
+import { errorText, useWorkspaceRead } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
@@ -38,7 +39,7 @@ function ProposedStructure({ structure, quotes }: { structure: CreationStructure
   </>;
 }
 
-function ProposalEditor({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
+function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: number; onAdopt?(): void }) {
   const reply = task.conversation!.reply!;
   const { act } = useLiveCollaboration();
   const [blueprint, setBlueprint] = useState(reply.blueprint ?? '');
@@ -56,7 +57,7 @@ function ProposalEditor({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }
   }));
   async function apply() {
     if (busy) return;
-    pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, blueprint: blueprint.trim() || undefined, structure };
+    pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, batch, blueprint: blueprint.trim() || undefined, structure };
     setBusy(true); setError('');
     try { await act(pending.current); pending.current = undefined; onAdopt?.(); }
     catch (cause) {
@@ -67,7 +68,7 @@ function ProposalEditor({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }
   return <details className="live-box">
     <summary>编辑并采纳建议</summary>
     <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void apply(); }}>
-      {!task.conversation?.workbench && <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>}
+      {batch === undefined && !task.conversation?.workbench && <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>}
       {blueprint && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setBlueprint('')}>移除蓝图建议</Button>}
       {structure.entries.map((entry, i) => <fieldset key={entry.key} className="live-box" disabled={locked}>
         <legend>{entry.existingId ? '复用已有条目' : '拟新增条目'} {i + 1}</legend>
@@ -97,20 +98,52 @@ function ProposalEditor({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }
   </details>;
 }
 
+function Batches({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
+  const {view} = useLiveCollaboration();
+  const [part, setPart] = useState(0);
+  const conversation = task.conversation!;
+  const reply = conversation.reply!;
+  const count = reply.batchCount!;
+  const { data, error, retry } = useWorkspaceRead(task.id + ':' + part, () => api.spaceBatch(task.id,part));
+  const adopted = view?.tasks.findLast(t => t.adoption?.proposalId === task.id && t.adoption.batch === part && !['failed','conflict','cancelled'].includes(t.status));
+  return <section aria-label="分批整理结果">
+    <h3>完整整理 · {count} 批</h3>
+    <p>已读 {reply.coverage} 字符，提取 {reply.candidateCount} 个条目候选（含同名），请对照原文核实。</p>
+    <p>同一任务已采纳的同名条目会合并，只补充空缺字段和新关系，保留原正文。不同对象请先改名。</p>
+    <div className="live-actions">
+      <Button size="sm" variant="outline" disabled={!part} onClick={() => setPart(part-1)}>上一批</Button>
+      <label>第 <input type="number" className="w-20" min={1} max={count} key={part} defaultValue={part+1}
+        onBlur={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= count) setPart(n-1); else e.target.value = String(part+1); }}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} /> 批</label>
+      <Button size="sm" variant="outline" disabled={part+1 >= count} onClick={() => setPart(part+1)}>下一批</Button>
+    </div>
+    {error && <Button variant="ghost" onClick={retry}>{error} · 重试</Button>}
+    {data && <>
+      <p>{data.path} · {data.start+1}–{data.end}</p><p>{data.notes}</p>
+      <ProposedStructure structure={data.structure} quotes={conversation.quotes} />
+      {adopted ? <a href={pathFor(conversation.worldId,'tasks',adopted.id)}>{adopted.receipt ? '本批已采纳' : '查看写入进度'}</a>
+        : data.structure.entries.length > 0 && <ProposalEditor key={part} batch={part} task={{...task,conversation:{...conversation,
+          reply:{message:data.notes,structure:data.structure,basedOnRevision:reply.basedOnRevision}}}} onAdopt={onAdopt} />}
+    </>}
+  </section>;
+}
+
 export function CreationProposal({ task, editable = false, onAdopt }: { task: AgentTask; editable?: boolean; onAdopt?(): void }) {
   const conversation = task.conversation;
   const { view } = useLiveCollaboration();
   const reply = conversation?.reply;
   if (!conversation || !reply) return null;
-  const adopted = view?.tasks.findLast(item => item.adoption?.proposalId === task.id && !['cancelled', 'conflict', 'failed'].includes(item.status));
+  const adopted = view?.tasks.findLast(item => item.adoption?.proposalId === task.id && item.adoption.batch === undefined && !['cancelled', 'conflict', 'failed'].includes(item.status));
   return <>
     {conversation.phase && reply.blueprint && <section aria-label="世界雏形"><h3>世界雏形</h3><p className="live-notes">{reply.blueprint}</p></section>}
     {reply.assessment && <section aria-label="雏形完成情况"><h4>已形成的结构</h4><ul>{reply.assessment.established.map((text, i) => <li key={i}>{text}</li>)}</ul>
       {reply.assessment.deferred.length > 0 && <><h4>可稍后完善</h4><ul>{reply.assessment.deferred.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
     </section>}
-    {conversation.quotes.length > 0 && <ul aria-label="建议依据">{conversation.quotes.map((quote, i) => <li key={i}>
+    {conversation.quotes.length > 0 && <ul aria-label="建议依据">{conversation.quotes.slice(0,20).map((quote, i) => <li key={i}>
       <a href={pathFor(quote.worldId, 'space', quote.resourceId, quote.version, quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined)}>引用资料 {i + 1} · v{quote.version}</a>
     </li>)}</ul>}
+    {conversation.quotes.length > 20 && <p>共 {conversation.quotes.length} 份材料，列出前 20 份。可通过条目依据查看对应原文。</p>}
+    {editable && !!reply.batchCount && <Batches task={task} onAdopt={onAdopt} />}
     {reply.structure && !adopted?.receipt && <ProposedStructure structure={reply.structure} quotes={conversation.quotes} />}
     {adopted && <p className="wiki-note">{adopted.receipt ? '建议已采纳' : '已申请写入，可在右侧处理授权。'}</p>}
     {adopted && <a href={pathFor(conversation.worldId, 'tasks', adopted.id)}>查看采纳任务</a>}

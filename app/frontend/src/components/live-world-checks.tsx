@@ -149,7 +149,7 @@ export function LiveWorldChecks({ worldId, active, revision }: { worldId: string
       <Input id={questionId} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)} maxLength={4000} />
       <fieldset className="min-w-0 space-y-1 wrap-anywhere" disabled={busy}>
         <legend>对照资料</legend>
-        {files.data?.files.filter(file => /\.(txt|md|markdown)$/i.test(file.path)).map(file =>
+        {files.data?.files.filter(file => /\.(txt|md|markdown|pdf|docx)$/i.test(file.path)).map(file =>
           <label key={file.id} className="flex items-baseline gap-2 break-all"><input className="shrink-0" type="checkbox" checked={chosen.includes(file.id)}
             disabled={!chosen.includes(file.id) && chosen.length >= 12}
             onChange={event => setChosen(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))} />{file.path} · v{file.version}</label>)}

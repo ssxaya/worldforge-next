@@ -4,9 +4,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 export type IdeationMode = "suggest" | "apply" | "full"
 
-export function IdeationStart({ open, dismiss, restoreFocus, ready, start, preferredMode }: {
+export function IdeationStart({ open, dismiss, restoreFocus, ready, start, preferredMode, reviewOnly }: {
   open: boolean; dismiss(): void; restoreFocus(): void; ready: boolean; start(mode: IdeationMode): void;
-  preferredMode: "suggest" | "apply";
+  preferredMode: "suggest" | "apply"; reviewOnly?: boolean;
 }) {
   const preferred = useRef<HTMLButtonElement>(null)
   return <Dialog open={open} onOpenChange={next => { if (!next) dismiss() }}>
@@ -20,8 +20,8 @@ export function IdeationStart({ open, dismiss, restoreFocus, ready, start, prefe
       <DialogFooter className="ideation-confirm-actions">
         <Button variant="outline" className="ideation-cancel" onClick={dismiss}>取消</Button>
         <Button ref={preferredMode === "suggest" ? preferred : undefined} variant="outline" disabled={!ready} onClick={() => start("suggest")}>仅生成建议</Button>
-        <Button ref={preferredMode === "apply" ? preferred : undefined} disabled={!ready} onClick={() => start("apply")}>按授权应用建议</Button>
-        <Button variant="outline" disabled={!ready} title="允许本世界当前对话持续执行普通操作。受保护内容另行授权。" onClick={() => start("full")}>全部授权</Button>
+        {!reviewOnly && <><Button ref={preferredMode === "apply" ? preferred : undefined} disabled={!ready} onClick={() => start("apply")}>按授权应用建议</Button>
+        <Button variant="outline" disabled={!ready} title="允许本世界当前对话持续执行普通操作。受保护内容另行授权。" onClick={() => start("full")}>全部授权</Button></>}
       </DialogFooter>
     </DialogContent>
   </Dialog>

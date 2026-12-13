@@ -1,3 +1,6 @@
+import { materialPattern } from '../../../contracts/space-materials.ts';
+import { MaterialPicker } from './material-picker.tsx';
+import { uploadFiles, originalBlob } from '../space-upload.ts';
 import { downloadFile } from '../download.ts';
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { command, encodeBytes, encodeText, moveResources, resourceChange, resourceText, textResourceKind } from '../../../client/wiki.ts';
@@ -22,26 +25,32 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolea
   const files = useWorkspaceRead(worldId, () => api.files(worldId), active, revision);
   const [path, setPath] = useState('资料/笔记.md');
   const [text, setText] = useState('');
+  const [batch, setBatch] = useState<File[]>([]);
   const [file, setFile] = useState<File>();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState<WorkspaceCommand>();
-  useDirtyGuard(ref, () => busy || Boolean(pending || text || file));
+  useDirtyGuard(ref, () => busy || Boolean(pending || text || file || batch.length));
   async function submit() {
     if (!files.data || busy) return;
     setError(''); setNotice(''); setBusy(true);
     try {
-      if (file && file.size > 1_000_000) throw new Error('每个文件最多 1 MB。');
-      const prepared = pending ?? command({ ...emptyState, revision: files.data.revision }, worldId, [{
+      if (file && !file.size) throw new Error('不能保存空文件。');
+      const many = batch.length > 0;
+      const upload = !pending && (many || file && (materialPattern.test(file.name) || file.size > 1_000_000))
+        ? await uploadFiles(many ? batch : [file!], worldId, files.data.files, setNotice, many ? undefined : path)
+        : undefined;
+      if (upload && !upload.changes.length) { setNotice('空间里已有相同原件，已跳过。'); setBatch([]); setFile(undefined); return; }
+      const prepared = pending ?? command({ ...emptyState, revision: files.data.revision }, worldId, upload?.changes ?? [{
         type: 'resource.put', id: crypto.randomUUID(), worldId, path, space: true,
         mime: file?.type || (/\.(md|markdown)$/i.test(path) ? 'text/markdown' : file ? 'application/octet-stream' : 'text/plain'),
         content: file ? encodeBytes(new Uint8Array(await file.arrayBuffer())) : encodeText(text),
       }]);
       setPending(prepared);
       await saveWorkspace(prepared, () => api.files(worldId));
-      setPending(undefined); setText(''); setFile(undefined);
+      setPending(undefined); setBatch([]); setText(''); setFile(undefined);
       if (input.current) input.current.value = '';
       setNotice('原件已保存到此世界。'); files.retry();
     } catch (cause) {
@@ -53,7 +62,11 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolea
     id: file.id, title: file.path.split('/').at(-1) ?? file.path, group: file.path.split('/').slice(0, -1).join('/'),
   }))}>
     <ReadStatus {...files} />
-    {!overview && <form className="live-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
+    <details className="live-box"><summary>批量导入文件或文件夹</summary>
+      <MaterialPicker files={batch} change={setBatch} locked={busy || Boolean(pending || file || text)} />
+      <Button disabled={busy || !files.data || !batch.length} onClick={() => void submit()}>{pending ? '核对并重试原保存' : '导入空间'}</Button>
+    </details>
+    {!overview && !batch.length && <form className="live-box" onSubmit={event => { event.preventDefault(); void submit(); }}>
       <fieldset disabled={busy || Boolean(pending)}>
         <label>保存路径<input aria-label="资料保存路径" required value={path} onChange={event => setPath(event.target.value)} /></label>
         <label>上传文件<input aria-label="上传资料文件" ref={input} type="file" onChange={event => {
@@ -91,11 +104,17 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
   useDirtyGuard(ref, () => busy || Boolean(pending || replacement) || Boolean(target && target !== file?.path));
   let parsed: string | undefined;
   const textKind = file && bytes.data && textResourceKind(file.path, bytes.data.mime);
-  if (bytes.data && textKind) {
+  const [page, go] = useState({ version: initialVersion, offset: Math.max(0, (focus?.start ?? 0) - 400) });
+  const paged = !!(bytes.data?.chunked || file && /\.(docx|pdf)$/i.test(file.path));
+  const offset = paged && version === page.version ? page.offset : 0;
+  const preview = useWorkspaceRead(paged && version ? id + ':' + version + ':' + offset : '',
+    () => api.spaceRead({ worldId, resourceId: id, version: version!, offset, format: 'text' }), active);
+  if (paged) parsed = preview.data?.content;
+  else if (bytes.data && textKind) {
     try { parsed = resourceText({ ...emptyState, resourceVersions: [bytes.data] }, id, bytes.data.version); }
     catch { /* The original can still be downloaded. */ }
   }
-  const highlight = focus && version === initialVersion && parsed !== undefined && focus.end <= parsed.length ? focus : undefined;
+  const highlight = focus && version === initialVersion && parsed !== undefined && focus.start >= offset && focus.end <= offset + parsed.length ? {start:focus.start-offset,end:focus.end-offset} : undefined;
   useEffect(() => { if (active && highlight) mark.current?.scrollIntoView({ block: 'nearest' }); }, [active, highlight, raw]);
   function selectedText(): Quote | undefined {
     const range = window.getSelection()?.rangeCount ? window.getSelection()?.getRangeAt(0) : undefined;
@@ -103,14 +122,19 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
     if (!file || !version || !range || !element || range.collapsed || !element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
     const prefix = document.createRange();
     prefix.selectNodeContents(element); prefix.setEnd(range.startContainer, range.startOffset);
-    const start = prefix.toString().length;
+    const start = offset + prefix.toString().length;
     const text = range.toString();
     return { worldId, resourceId: id, version, path: file.path, text, start, end: start + text.length };
   }
-  function download() {
+  async function download() {
     if (!bytes.data || !file) return;
-    const original = Uint8Array.from(atob(bytes.data.content), character => character.charCodeAt(0));
-    downloadFile(new Blob([original], { type: bytes.data.mime }), file.path.split('/').at(-1) ?? '原件');
+    setBusy(true); setError('');
+    try {
+      const saved = bytes.data;
+      const blob = saved.chunked ? await originalBlob(worldId, id, saved.version, saved.mime, saved.chunked)
+        : new Blob([Uint8Array.from(atob(saved.content), c => c.charCodeAt(0))], { type: saved.mime });
+      downloadFile(blob, file.path.split('/').at(-1) ?? '原件');
+    } catch (cause) { setError(errorText(cause)); } finally { setBusy(false); }
   }
   async function apply(kind: 'move' | 'copy' | 'replace') {
     if (busy || !file || !listing.data) return;
@@ -120,9 +144,12 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
       if (!action) {
         if (kind === 'replace') {
           if (!replacement) return;
-          if (replacement.size > 1_000_000) throw new Error('每个文件最多 1 MB。');
-          const content = encodeBytes(new Uint8Array(await replacement.arrayBuffer()));
-          action = { command: command({ ...emptyState, revision: listing.data.revision }, worldId, [resourceChange(file, content, replacement.type || 'application/octet-stream')]), kind };
+          if (!replacement.size) throw new Error('不能保存空文件。');
+          const changes = materialPattern.test(replacement.name) || replacement.size > 1_000_000 || bytes.data?.chunked
+            ? (await uploadFiles([replacement], worldId, [file], setNotice, file.path)).changes
+            : [resourceChange(file, encodeBytes(new Uint8Array(await replacement.arrayBuffer())), replacement.type || 'application/octet-stream')];
+          if (!changes.length) { setNotice('与当前版本相同。'); return; }
+          action = { command: command({ ...emptyState, revision: listing.data.revision }, worldId, changes), kind };
         } else {
           const latest = bytes.data?.version === file.version ? bytes.data : await api.resourceVersion(worldId, id, file.version);
           const state: WorkspaceState = { ...emptyState, revision: listing.data.revision, resources: [file], resourceVersions: [latest] };
@@ -149,7 +176,13 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
     <ReadStatus {...listing} /><ReadStatus {...versions} /><ReadStatus {...bytes} />
     {listing.data && !file && <p role="alert">此世界中没有该文件。</p>}
     {file && <>
-      {parsed !== undefined && (raw || textKind === 'text' ?
+      {paged && <ReadStatus {...preview} />}
+      {paged && preview.data && preview.data.total > 24000 && <div className="live-actions">
+        <button disabled={!offset} onClick={() => go({ version, offset: Math.max(0,offset-24000) })}>上一段</button>
+        <span>{offset+1}–{offset+preview.data.content.length} / {preview.data.total} 字符</span>
+        <button disabled={offset+24000 >= preview.data.total} onClick={() => go({ version, offset: offset+24000 })}>下一段</button>
+      </div>}
+      {parsed !== undefined && (raw || textKind !== 'markdown' ?
         <ContextMenu><ContextMenuTrigger asChild><pre className="wiki-source-preview" ref={source} onContextMenuCapture={() => setSelection(selectedText())}>{highlight ? <>{parsed.slice(0, highlight.start)}<mark ref={mark}>{parsed.slice(highlight.start, highlight.end)}</mark>{parsed.slice(highlight.end)}</> : parsed}</pre></ContextMenuTrigger>
           <ContextMenuContent><ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem></ContextMenuContent>
         </ContextMenu> : <div className="rich-text"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{parsed}</ReactMarkdown></div>)}
@@ -157,7 +190,7 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
       <div className="live-panel wiki-workbench">
       <label>内容版本<select aria-label="资料内容版本" value={version} onChange={event => setSelected(Number(event.target.value))}>{versions.data?.versions.map(item => <option key={item.version} value={item.version}>版本 {item.version}</option>)}</select></label>
       <div className="live-actions">
-        <button disabled={!bytes.data} onClick={download}>下载原件</button>
+        <button disabled={busy || !bytes.data} onClick={download}>下载原件</button>
         {textKind === 'markdown' && parsed !== undefined && <button onClick={() => setRaw(value => !value)}>{raw ? '阅读预览' : '查看和引用原文'}</button>}
         {bytes.data && <button onClick={() => quote({ worldId, resourceId: id, path: file.path, version: bytes.data!.version, text: '' })}>引用整个文件</button>}
       </div>

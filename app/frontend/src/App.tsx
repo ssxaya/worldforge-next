@@ -537,12 +537,12 @@ export default function App() {
                         ready={Boolean(collaboration.view) && !chat.draft(draft?.id ?? "").busy && !chat.draft(draft?.id ?? "").pending &&
                           !collaboration.view?.tasks.some(task => draft && task.conversation?.worldId === draft.id &&
                             ["queued", "running", "waiting", "blocked"].includes(task.status))}
-                        begin={archived ? undefined : (id, name, quotes, modelRevision, mode) => {
+                        begin={archived ? undefined : (id, name, quotes, modelRevision, mode, materials) => {
                           const session = currentConversation(id, chat.draft(id), collaboration.view)
                           setAssistantMode(value => value === "closed" ? "docked" : value)
                           void chat.send(id, name, session, modelRevision, collaboration.act, mode === "full" ? "apply" : mode, {
                             message: "请依据当前草案的灵感、设定和本轮材料开始构思。简要说明发现，整理可编辑的候选结构，并提出仍需我决定的问题。",
-                            phase: "foundation",
+                            phase: "foundation", materials,
                             quotes,
                             authorizeWorld: mode === "full" ? true : undefined,
                           })
@@ -550,7 +550,7 @@ export default function App() {
                         ref={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }} />}
                   </TabsContent>
                 }
-                if (!demo && isLiveWorldTab(tab)) return <LiveWorldTab key={key} view={tab}
+                if (!demo && isLiveWorldTab(tab)) return <LiveWorldTab key={key} view={tab} files={tab.world === current.world ? files.data?.files : undefined}
                   world={worlds.find(candidate => candidate.id === tab.world) ?? emptyWorld}
                   active={key === activeTab} revision={revision} entries={tab.world === current.world ? entries : []} toolbar={toolbar} scroll={scroll}
                   editorRef={handle => { if (handle) editors.current.set(key, handle); else editors.current.delete(key) }}

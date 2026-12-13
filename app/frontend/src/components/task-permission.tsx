@@ -15,6 +15,7 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
   const { act } = useLiveCollaboration()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [limit,setLimit] = useState(100)
   const [expanded, setExpanded] = useState(false)
   if (!["waiting", "blocked", "interrupted"].includes(task.status) || !task.needed.length) return null
   const allowed = task.needed.find(item => item.sessionEligible)?.operation
@@ -29,8 +30,9 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
   const previewCount = 3
   const detailed = task.needed.length > previewCount
   const rows = [...task.needed].sort((left, right) => Number(Boolean(right.protection)) - Number(Boolean(left.protection)))
+  const sources = new Map(task.conversation?.quotes.map(q => [q.resourceId,q]))
   function row({ key, operation, target, label, protection }: AgentTask["needed"][number]) {
-    const source = task.conversation?.quotes.find(quote => quote.resourceId === target?.id)
+    const source = target && sources.get(target.id)
     const name = label === undefined ? target && targetNames[target.kind] : target?.kind === "resource" ? label.split("/").at(-1) : label
     const reason = protection ? "该内容受保护，需单独确认。" : task.policy?.permissions[operation] === "deny" ? `${purpose[operation]}。当前设置禁止，需为本任务单独确认。` : purpose[operation]
     return <li key={key}><strong>{operationLabels[operation]}{name && `「${name}」`}{source && ` 第 ${source.version} 版`}</strong><span>{reason}</span></li>
@@ -43,7 +45,7 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <ul>{rows.slice(0, previewCount).map(row)}</ul>
         {detailed && <>
-          <CollapsibleContent className="permission-extra"><ul>{rows.slice(previewCount).map(row)}</ul></CollapsibleContent>
+          <CollapsibleContent className="permission-extra"><ul>{expanded && rows.slice(previewCount,limit).map(row)}</ul>{limit < rows.length && <Button size="sm" variant="ghost" onClick={() => setLimit(limit+100)}>再显示 100 项</Button>}</CollapsibleContent>
           <CollapsibleTrigger asChild><Button className="permission-disclosure" size="sm" variant="ghost">
             <ChevronDown />{expanded ? "收起详情" : `展开全部（另有 ${rows.length - previewCount} 项）`}
           </Button></CollapsibleTrigger>

@@ -361,7 +361,7 @@ export function SourcesIndex({ isSample }: { isSample: boolean }) {
   )
 }
 
-export function SpaceOverview({ world }: { world: World }) {
+export function SpaceOverview({ world, files }: { world: World; files?: import("../../../contracts/workspace").Resource[] }) {
   const isSample = world.id === sampleWorld.id
   return (
     <Page
@@ -373,13 +373,17 @@ export function SpaceOverview({ world }: { world: World }) {
           <CardTitle>资料</CardTitle>
           <Button variant="outline" size="sm" asChild>
             <a href={pathFor(world.id, "space", "files")}>
-              浏览目录
+              {isSample ? "浏览目录" : "浏览目录与导入"}
               <ArrowUpRight />
             </a>
           </Button>
         </CardHeader>
         <CardContent>
-          <SourceList isSample={isSample} />
+          {isSample || !files?.length ? <SourceList isSample={isSample} /> : <div className="asset-list">
+            <p>共 {files.length} 份资料</p>
+            {files.slice(0,5).map(file => <ResourceRow key={file.id} title={file.path.split('/').at(-1) ?? file.path}
+              description={file.path.split('/').slice(0,-1).join('/')} file href={pathFor(world.id,"space",file.id)} />)}
+          </div>}
         </CardContent>
       </Card>
       <Card size="sm" className="workspace-section">
