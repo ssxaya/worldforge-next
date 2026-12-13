@@ -1,3 +1,4 @@
+import { taskTools, type ToolFactory } from './agent-tools.ts';
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool, type AgentInputItem } from '@openai/agents-core';
 import { readsPerTurn, type SpaceReading } from './space-reading.ts';
 import { z } from 'zod';
@@ -13,7 +14,7 @@ function leadingSuggestionMessage(args: string) {
   return match ? JSON.parse(`"${match[1]}"`) as string : undefined;
 }
 
-export async function askCreationAgent<Context>(adapter: Model, system: string, input: AgentInputItem[],
+export async function askCreationAgent<Context>(adapter: Model, scope: { worldId: string; taskId: string; sessionId: string }, system: string, input: AgentInputItem[],
   signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context, partial?:boolean) => void,
   phased: boolean, checkAccess: () => void, preview?: (text: string) => void, reading?: SpaceReading, batches?:CreationBatches) {
   let context: Context | undefined, validated: CreationReply | undefined, interrupted: unknown;
@@ -42,7 +43,6 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     return reason === 'Invalid JSON input for tool' ? '工具参数不是有效 JSON，请修正语法并重新提交。' : reason;
   }
 
-  const reads = reading?.tools() ?? [];
   const readInstructions = reading
     ? '\n单独调用 read_world。每轮可同时调用最多 '+readsPerTurn+' 次资料检索或阅读工具，read_file 每次最多 6000 字符。分轮读取其余片段。单独调用 suggest_blueprint。'
     : '';
@@ -58,22 +58,7 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
   })] : [];
   const parameters = proposalParameters(phased);
   const sdkParameters = {...parameters,additionalProperties:true as const};
-  const agent: TaskAgent = {
-    name: 'WorldForge Creation', instructions: system + (batches ? '\n'+batchInstructions : '') + readInstructions,
-    model: adapter, maxOutput: 85_000, maxCalls: 1, parallelReads: new Set(reads.map(read=>read.name)),
-    beforeRequest: () => {
-      if (reading) reading.beginTurn(); else verify();
-      preview?.('');
-      batches?.stage(correcting ? '正在自动纠正候选结构' : context ? '正在生成世界结构' : '正在准备读取草案和资料');
-      correcting = false;
-    },
-    preview: preview && ((text, tool) => {
-      const message = tool?.name === 'suggest_blueprint' ? leadingSuggestionMessage(tool.args) : undefined;
-      if (message || text) preview(message || text);
-    }),
-    toolUseBehavior: () => validated
-      ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
-    tools: [...reads, ...saved, tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
+  const creationTools: ToolFactory = () => [...saved, tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
       parameters: z.object({}).strict(), errorFunction: (_run, error) => feedback(error),
       async execute() {
         verify();
@@ -101,7 +86,23 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
         validated = reply;
         return '建议已通过格式与出处校验。';
       },
-    }), parameters }],
+    }), parameters }];
+  const agent: TaskAgent = {
+    name: 'WorldForge Creation', instructions: system + (batches ? '\n'+batchInstructions : '') + readInstructions,
+    model: adapter, maxOutput: 85_000, maxCalls: 1,
+    beforeRequest: () => {
+      if (reading) reading.beginTurn(); else verify();
+      preview?.('');
+      batches?.stage(correcting ? '正在自动纠正候选结构' : context ? '正在生成世界结构' : '正在准备读取草案和资料');
+      correcting = false;
+    },
+    preview: preview && ((text, tool) => {
+      const message = tool?.name === 'suggest_blueprint' ? leadingSuggestionMessage(tool.args) : undefined;
+      if (message || text) preview(message || text);
+    }),
+    toolUseBehavior: () => validated
+      ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
+    ...taskTools({ mode: 'creation', ...scope }, [...(reading ? [() => reading.tools()] : []), creationTools]),
   };
   try {
     let result = await runAgent(agent, input, batches ? 30 : reading ? 20 : 5, signal);

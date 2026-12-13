@@ -156,7 +156,7 @@ export async function askCreationModel(adapter: Model, task: AgentTask, request:
   }
   if (request.workbench) instructions += ' This is a workbench proposal. Never replace the world blueprint. For a new entry or creative passage, propose a new entry with its Markdown body. For field changes reuse the exact current title and existingId, keep its original body. Include assessment and a verified basis or mark each item as a creative candidate. Propose only the changes the user asked for.';
   if (reading) instructions += ' read_world includes only a sample of authorized sources and summaries. Use list_files to browse folders, get_summary for headings, search_files and find_references to select passages, and read_file or read_context to verify details. Use the returned sourceIndex and exact excerpts only. Extraction notes are summaries, not original text. For complete imports individual batches are separately reviewable, summarize the overall world here.';
-  return askCreationAgent(adapter, instructions, [...previous, user(request.prompt)], signal, readContext,
+  return askCreationAgent(adapter, { worldId: request.worldId, taskId: task.id, sessionId: task.sessionId }, instructions, [...previous, user(request.prompt)], signal, readContext,
     (reply, context, partial) => {
       if (request.workbench && reply.blueprint) throw new Error('工作台建议请使用条目、字段或关系，保留原世界蓝图。');
       if (request.phase || request.workbench) validateDraft(reply, request, originalContext?.() ?? context, reading, partial);

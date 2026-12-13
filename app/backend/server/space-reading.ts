@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
-import { tool, type Model } from '@openai/agents-core';
-import { z } from 'zod';
+import type { Model } from '@openai/agents-core';
+import { spaceTools } from './space-tools.ts';
 import { AppError } from '../core/errors.ts';
 import type { WorkspaceRepository } from './workspace.ts';
 import type { CreationConversation } from '../../contracts/creation-chat.ts';
@@ -8,8 +8,6 @@ import { SpaceVector, type Scope, type Hit } from './space-vector.ts';
 import { CitationMismatch } from './creation-batches.ts';
 import { extractBatches } from './space-batches.ts';
 
-const number = z.int().nonnegative();
-const keyword = z.string().trim().min(1).max(100);
 const key = (file: { hash: string; format: string }) => file.hash + file.format;
 const label = ({ sourceIndex, path, version, start, end }: Scope) => ({ sourceIndex, path, version, start, end });
 export const readsPerTurn = 4;
@@ -150,37 +148,30 @@ export class SpaceReading {
     });
   }
   tools() {
-    return [
-      tool({ name:'list_files',description:'List authorized files by path substring, 30 per page. Empty filter lists all. Offset starts at zero.',
-        parameters:z.object({filter:z.string().max(500),offset:number}),execute:({filter,offset}) => {
-          this.check();
-          const files = this.files.filter(f => f.path.includes(filter));
-          return { total:files.length, files:files.slice(offset,offset+30).map(label) };
-        }}),
-      tool({ name:'search_files',description:'Search authorized paragraphs by subject or keywords.',
-        parameters:z.object({query:keyword}),execute:async ({query}) => {
-          this.check();
-          this.progress('正在检索已授权资料');
-          const hits = this.hits(query,false);
-          if (this.vector) hits.push(...await this.vector.nearest(this.files,query));
-          this.check();
-          return this.render(hits,query);
-        }}),
-      tool({ name:'find_references',description:'Find literal names or quotations with source coordinates.',
-        parameters:z.object({query:keyword}),execute:({query}) => { this.check(); return this.render(this.hits(query,true),query); }}),
-      tool({ name:'read_file',description:'Read a passage by absolute UTF-16 offset in one authorized file.',
-        parameters:z.object({sourceIndex:number,start:number,length:z.int().min(1).max(6000)}),
-        execute:({sourceIndex,start,length}) => { this.check(); this.progress('正在读取资料片段'); return this.excerpt(this.file(sourceIndex),start,start+length); }}),
-      tool({ name:'read_context',description:'Read surrounding text at a source coordinate.',
-        parameters:z.object({sourceIndex:number,offset:number}),execute:({sourceIndex,offset}) => {
-          this.check(); return this.excerpt(this.file(sourceIndex),offset-1600,offset+1600);
-        }}),
-      tool({ name:'get_summary',description:'Return headings and opening excerpts from one authorized source.',
-        parameters:z.object({sourceIndex:number}),execute:({sourceIndex}) => { this.check(); return this.summary(this.file(sourceIndex)); }}),
-    ].map(read => ({
+    return spaceTools({
+      list: (filter, offset) => {
+        const files = this.files.filter(f => f.path.includes(filter));
+        return { total: files.length, files: files.slice(offset, offset + 30).map(label) };
+      },
+      search: async query => {
+        this.progress('正在检索已授权资料');
+        const hits = this.hits(query, false);
+        if (this.vector) hits.push(...await this.vector.nearest(this.files, query));
+        this.check();
+        return this.render(hits, query);
+      },
+      references: query => this.render(this.hits(query, true), query),
+      read: (i, start, length) => {
+        this.progress('正在读取资料片段');
+        return this.excerpt(this.file(i), start, start + length);
+      },
+      context: (i, offset) => this.excerpt(this.file(i), offset - 1600, offset + 1600),
+      summary: i => this.summary(this.file(i)),
+    }).map(read => ({
       ...read,
       // Runner retains each call ID and sends a paired result even for deferred reads.
       invoke: (...args: Parameters<typeof read.invoke>) => {
+        this.check();
         if (++this.reads > readsPerTurn) return Promise.resolve('本轮最多读取 '+readsPerTurn+' 份资料或片段，本项未执行，请下一轮重新请求。');
         return read.invoke(...args);
       },

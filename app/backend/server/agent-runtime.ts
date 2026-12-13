@@ -1,3 +1,4 @@
+import { taskTools, type TaskContext } from './agent-tools.ts';
 import { currentRun, logEvent, recordAgentRun } from './agent-log.ts';
 import { Agent, Runner, Usage, type AgentInputItem, type AgentOptions, type Model, type ModelRequest, type protocol } from '@openai/agents-core';
 import { AppError } from '../core/errors.ts';
@@ -116,7 +117,7 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
   });
 }
 
-export type TaskAgent = Pick<AgentOptions, 'name' | 'instructions' | 'tools' | 'toolUseBehavior'> & Limits & { model: Model };
+export type TaskAgent = Pick<AgentOptions<TaskContext>, 'name' | 'instructions' | 'tools' | 'toolUseBehavior'> & Limits & { model: Model; context: TaskContext };
 
 export async function runAgent(options: TaskAgent, input: string | AgentInputItem[], maxTurns: number,
   signal?: AbortSignal, onText?: (text: string) => void) {
@@ -126,11 +127,11 @@ export async function runAgent(options: TaskAgent, input: string | AgentInputIte
 async function executeAgent(options: TaskAgent, input: string | AgentInputItem[], maxTurns: number,
   signal?: AbortSignal, onText?: (text: string) => void) {
   const { name, instructions, model, tools, toolUseBehavior } = options;
-  const agent = new Agent({ name, instructions, tools, toolUseBehavior, model: guardedModel(model, options) });
+  const agent = new Agent<TaskContext>({ name, instructions, tools, toolUseBehavior, model: guardedModel(model, options) });
   const lifetime = new AbortController();
   try {
     const result = await runner.run(agent, input, {
-      stream: true, maxTurns, signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
+      stream: true, maxTurns, context: options.context, signal: signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal,
     });
     const receive = (async () => {
       try {
@@ -155,5 +156,5 @@ async function executeAgent(options: TaskAgent, input: string | AgentInputItem[]
 
 export async function runTextAgent(model: Model, name: string, instructions: string, input: string,
   signal?: AbortSignal, beforeRequest?: () => void, maxOutput?: number) {
-  return (await runAgent({ name, instructions, model, beforeRequest, maxOutput, maxCalls: 0 }, input, 1, signal)).finalOutput ?? '';
+  return (await runAgent({ ...taskTools({ mode: 'text' }, []), name, instructions, model, beforeRequest, maxOutput, maxCalls: 0 }, input, 1, signal)).finalOutput ?? '';
 }

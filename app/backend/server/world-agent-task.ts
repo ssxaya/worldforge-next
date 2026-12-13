@@ -128,6 +128,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     const scope = policy?.contribution === 'create' ? '可以提出新设定并明确标为创作候选。' : policy?.contribution === 'expand'
       ? '在用户要求时拓展已有设定并说明依据。' : '以整理和核对已有材料为主。';
     const ask = () => askWorldAgent(adapter(), reader, access, prompt, signal, stream, {
+      taskId: currentTask().id, sessionId: currentTask().sessionId,
       proposeCheck: policy?.initiative === 'suggest' || policy?.initiative === 'advance' || /检查|核对|一致性/.test(work.request.prompt),
       priorEvidence: restored, instructions: scope, quotedSources: work.request.sources, completedLookups: work.completedLookups,
       onLookup: lookup => lookups.set(lookup.key, lookup),
