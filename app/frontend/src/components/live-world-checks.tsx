@@ -94,6 +94,13 @@ export function CheckProposal({ task, modelRevision, navigate }: { task: AgentTa
   if (world?.executor !== 'agents-sdk-v1' || !world.reply?.check) return null;
   const { check } = world.reply;
   const existing = view?.tasks.find(item => item.worldAgent?.executor === 'typescript-check-v1' && item.worldAgent.request.proposalId === task.id);
+  async function decline() {
+    if (sending.current) return;
+    sending.current = true; setBusy(true); setError('');
+    try { await act({ type: 'task.decline-check', id: task.id, expectedVersion: task.version }); }
+    catch (error) { setError(errorText(error)); }
+    finally { sending.current = false; setBusy(false); }
+  }
   async function start() {
     if (sending.current || modelRevision === undefined) return;
     sending.current = true; setBusy(true); setError('');
@@ -109,8 +116,11 @@ export function CheckProposal({ task, modelRevision, navigate }: { task: AgentTa
     {existing ? <a className="source-link" href={pathFor(world.request.worldId, 'space', 'checks')} onClick={event => {
       if (event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault(); navigate(event.currentTarget.hash);
-    }}>在检查页查看</a> :
-      <Button type="button" size="sm" variant="outline" disabled={busy || modelRevision === undefined || !view?.worldAgentEnabled} onClick={() => void start()}>同意并开始检查</Button>}
+    }}>在检查页查看</a> : world.checkDeclined ? <span role="status">已拒绝这次检查提议</span> :
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={busy || modelRevision === undefined || !view?.worldAgentEnabled} onClick={() => void start()}>同意并开始检查</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void decline()}>拒绝提议</Button>
+      </div>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

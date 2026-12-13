@@ -59,6 +59,7 @@ export type WorldAgentWork = {
   reviewedSources?: WorldSource[];
   restoredEvidence?: WorldCheckSource[];
   completedLookups?: WorldLookup[];
+  checkDeclined?: true;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
   reply?: { message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {

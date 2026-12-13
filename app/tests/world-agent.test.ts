@@ -191,6 +191,17 @@ test('dynamic skill activation is isolated, resumable, charged and gated on veri
     assert.ok(offered.every(names => !names.includes('admin_write')));
     assert.ok(!offered[0]!.includes('load_skill') && offered[1]!.includes('load_skill'));
     assert.equal(service.tasks().length, 1);
+    const proposal = completed.worldAgent.reply!.check!;
+    const decline = { type: 'task.decline-check', id, expectedVersion: completed.version };
+    assert.throws(() => service.action({ ...decline, expectedVersion: 0 }), /提议已变化/);
+    service.action(decline);
+    service.action(decline);
+    await service.stop();
+    service = new Collaboration(f.store.db, f.repo, undefined, model);
+    assert.throws(() => service.action({ type: 'task.world-check', id: crypto.randomUUID(), sessionId, request: {
+      ...proposal,
+      worldId: f.worldId, proposalId: id, expectedModelRevision: 0 } }), /已拒绝/);
+    assert.equal(service.tasks().length, 1);
     const next = crypto.randomUUID(), other = crypto.randomUUID();
     service.action({ type: 'session.create', id: other, name: '新会话' });
     service.action({ type: 'task.world-agent', id: next, sessionId: other, request });

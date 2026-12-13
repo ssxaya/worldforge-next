@@ -43,6 +43,7 @@ export type AgentAction =
   | { type: 'task.compose'; id: string; sessionId: string; request: CreationRequest; authorizeWorld?: true }
   | { type: 'task.world-agent'; id: string; sessionId: string; request: WorldAgentRequest }
   | { type: 'task.world-check'; id: string; sessionId: string; request: WorldCheckRequest }
+  | { type: 'task.decline-check'; id: string; expectedVersion: number }
   | { type: 'task.check-decision'; id: string; expectedVersion: number; decision: 'keep' | 'dismiss' }
   | { type: 'task.check-apply'; id: string; edit: WorldCheckEdit }
   | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }

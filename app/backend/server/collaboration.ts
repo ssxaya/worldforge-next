@@ -175,6 +175,17 @@ export class Collaboration {
           this.enqueueWorldWork(action);
           break;
         }
+        case 'task.decline-check': {
+          const task = this.task(action.id);
+          const work = task.worldAgent;
+          if (task.status !== 'completed' || work?.executor !== 'agents-sdk-v1' || !work.reply?.check)
+            fail('TASK_STATE', '当前任务没有可拒绝的检查提议。');
+          if (work.checkDeclined) return;
+          if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '提议已变化，请重新读取。');
+          if (this.hasCheck(task.id)) fail('TASK_STATE', '该提议已启动检查。');
+          this.putTask(task.id, { worldAgent: { ...work, checkDeclined: true } });
+          break;
+        }
         case 'task.check-decision': {
           const task = this.task(action.id);
           if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '检查结果已改变，请重新读取。');
@@ -324,6 +335,9 @@ export class Collaboration {
     })();
     void this.pump(); return this.read();
   }
+  private hasCheck(proposalId: string) {
+    return this.tasks().some(task => task.worldAgent?.executor === 'typescript-check-v1' && task.worldAgent.request.proposalId === proposalId);
+  }
   private enqueueWorldWork(action: Extract<AgentAction, { type: 'task.world-agent' | 'task.world-check' }>) {
     this.session(action.sessionId);
     const executor = action.type === 'task.world-agent' ? 'agents-sdk-v1' : 'typescript-check-v1';
@@ -357,7 +371,8 @@ export class Collaboration {
         const from = proposal.worldAgent?.executor === 'agents-sdk-v1' ? proposal.worldAgent : undefined;
         if (!from || proposal.status !== 'completed' || proposal.sessionId !== action.sessionId || from.request.worldId !== worldId ||
           canonical(from.reply?.check) !== canonical({ question, sources })) fail('MODEL_INVALID', '检查范围与原提议不一致。', 422);
-        if (this.tasks().some(task => task.worldAgent?.executor === 'typescript-check-v1' && task.worldAgent.request.proposalId === proposalId)) return;
+        if (from.checkDeclined) fail('TASK_STATE', '该检查提议已拒绝。');
+        if (this.hasCheck(proposalId)) return;
       }
       title = question.slice(0, 60);
       work = { executor: 'typescript-check-v1', modelIdentity: provider.identity, request: action.request };

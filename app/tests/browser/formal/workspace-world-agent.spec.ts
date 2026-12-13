@@ -138,7 +138,15 @@ test('formal graph references launch a check shared by assistant, space and task
     await expect(input).toHaveValue(/^先保留我的问题/);
     expect(await dock.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
     await dock.getByRole('button', { name: '停靠 AI 面板' }).click();
+    const decline = dock.getByRole('button', { name: '拒绝提议' });
+    await decline.press('Enter');
+    await expect(dock.getByText('已拒绝这次检查提议')).toBeVisible();
+    await expect(dock.getByRole('button', { name: '同意并开始检查' })).toHaveCount(0);
+    expect(interpretationCount).toBe(0);
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await input.fill('请重新核对魔法协会的职责');
+    await page.getByRole('button', { name: '发送给 AI' }).click();
+    await expect(dock.getByRole('button', { name: '同意并开始检查' })).toBeVisible();
     await answer.getByRole('link', { name: /新稿.md/ }).click();
     await expect(page).toHaveURL(/\/space\/.+\/v1-/);
     const accepted = page.getByRole('button', { name: '同意并开始检查' });
