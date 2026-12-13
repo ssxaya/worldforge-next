@@ -94,6 +94,19 @@ test('selected ranges stay bounded, even for partial headings, citations, world 
     assert.doesNotMatch(JSON.stringify(reading.overview({})),/私有|秘密/);
     assert.equal(reading.locate(0,'获准片段'),7);
     assert.throws(()=>reading.locate(0,'私有'));
+    let allowed = true;
+    const guarded = new SpaceReading(db,repo,randomUUID(),request,new AbortController().signal,
+      () => { if (!allowed) throw new Error('撤权'); },()=>{});
+    await guarded.prepareIndex();
+    const shared = guarded.tools().find(t => t.name === 'read_version')!;
+    const { RunContext } = await import('@openai/agents-core');
+    const read = () => shared.invoke(new RunContext(), JSON.stringify({resourceId:file.id, version:1, start:7, length:40}));
+    assert.match(String(await read()), /获准片段/);
+    allowed = false;
+    await assert.rejects(read, /撤权/);
+    allowed = true;
+    repo.execute(command(repo.read(),worldId,[stage(Buffer.from('新内容'),'章节.md',file.id)]));
+    await assert.rejects(read, /版本已改变/);
     repo.execute(command(repo.read(),worldId,[{type:'world.set-deleted',id:worldId,deleted:true}]));
     assert.throws(reading.charge);
   } finally { db.close(); }

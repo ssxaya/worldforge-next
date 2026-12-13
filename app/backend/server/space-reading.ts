@@ -1,3 +1,4 @@
+import { readVersion } from './read-version.ts';
 import type Database from 'better-sqlite3';
 import type { Model } from '@openai/agents-core';
 import { spaceTools } from './space-tools.ts';
@@ -9,7 +10,9 @@ import { CitationMismatch } from './creation-batches.ts';
 import { extractBatches } from './space-batches.ts';
 
 const key = (file: { hash: string; format: string }) => file.hash + file.format;
-const label = ({ sourceIndex, path, version, start, end }: Scope) => ({ sourceIndex, path, version, start, end });
+type Selection = Scope & { resourceId: string };
+const label = ({ resourceId, sourceIndex, path, version, start, end }: Selection) =>
+  ({ resourceId, sourceIndex, path, version, start, end });
 export const readsPerTurn = 4;
 export class SpaceReading {
   private reads = 0;
@@ -17,8 +20,8 @@ export class SpaceReading {
     this.charge();
     this.reads = 0;
   }
-  private files: Scope[] = [];
-  private byHash = new Map<string, Scope[]>();
+  private files: Selection[] = [];
+  private byHash = new Map<string, Selection[]>();
   private vector?: SpaceVector;
   private index;
   private used: number;
@@ -32,12 +35,13 @@ export class SpaceReading {
     if (request.materials?.embeddings) this.vector = new SpaceVector(db,request.materials.embeddings,signal,this.charge);
   }
   check = () => {
+    this.signal.throwIfAborted();
     this.guard();
     this.workspace.queries.assertEditableWorld(this.request.worldId);
     const current = new Map(this.workspace.queries.ownedResources(this.request.worldId).map(row => [row.id,row]));
     for (const [i,q] of this.request.quotes.entries()) {
       const row = current.get(q.resourceId);
-      if (!row || row.version !== q.version || this.files[i] && row.path !== this.files[i]!.path)
+      if (q.worldId !== this.request.worldId || !row || row.version !== q.version || this.files[i] && row.path !== this.files[i]!.path)
         throw new AppError('VERSION_CONFLICT','所选资料版本已改变，请按最新版本重新选择。',409);
     }
   };
@@ -60,7 +64,7 @@ export class SpaceReading {
         const source = await this.index.ensure(q);
         const start = q.start ?? 0, end = q.end ?? source.size;
         if (end > source.size || end <= start) throw new AppError('MODEL_SOURCE_RANGE', source.path + ' 选段越界。',422);
-        const file = { ...source, version: q.version, sourceIndex, start, end };
+        const file = { ...source, resourceId: q.resourceId, version: q.version, sourceIndex, start, end };
         this.files[sourceIndex] = file;
         const group = this.byHash.get(key(file)) ?? [];
         group.push(file);
@@ -90,13 +94,13 @@ export class SpaceReading {
     if (!file) throw new Error('请使用目录中的 sourceIndex。');
     return file;
   }
-  private excerpt(file: Scope, start: number, end: number) {
+  private excerpt(file: Selection, start: number, end: number) {
     start = Math.max(file.start,start);
     end = Math.min(file.end,end);
     if (end <= start) throw new Error('请选择允许的正文区间。');
     return { ...label(file),start,end,text:this.index.read(file,start,end) };
   }
-  private summary(file: Scope) {
+  private summary(file: Selection) {
     return { ...label(file), text: !file.start && file.end === file.size ? file.summary :
       this.index.read(file,file.start,Math.min(file.start+480,file.end)) };
   }
@@ -140,15 +144,27 @@ export class SpaceReading {
     return hits;
   }
   private render(hits: Hit[], query: string) {
-    return hits.map(({ file,section }) => {
+    return hits.map(({ file: hit,section }) => {
+      const file = this.file(hit.sourceIndex);
       const start = Math.max(file.start,section.start);
       const text = this.index.read(file,start,Math.min(section.start+section.body.length+query.length,file.end));
       const at = start + Math.max(0,text.indexOf(query));
       return this.excerpt(file,at-120,at+400);
     });
   }
+  private passage(file: Selection, start: number, length: number) {
+    this.progress('正在读取资料片段');
+    return this.excerpt(file, start, start + length);
+  }
   tools() {
-    return spaceTools({
+    const shared = this.files.length ? [readVersion(({ resourceId, version, start, length }) => {
+      // Resolve exactly one approved interval. Never bridge a gap between selections.
+      const file = this.files.find(f => f.resourceId === resourceId && f.version === version && f.start <= start && start < f.end);
+      if (!file) return;
+      const { text, ...position } = this.passage(file, start, length);
+      return { ...position, worldId: this.request.worldId, excerpt: text };
+    })] : [];
+    return [...spaceTools({
       list: (filter, offset) => {
         const files = this.files.filter(f => f.path.includes(filter));
         return { total: files.length, files: files.slice(offset, offset + 30).map(label) };
@@ -161,19 +177,18 @@ export class SpaceReading {
         return this.render(hits, query);
       },
       references: query => this.render(this.hits(query, true), query),
-      read: (i, start, length) => {
-        this.progress('正在读取资料片段');
-        return this.excerpt(this.file(i), start, start + length);
-      },
+      read: (i, start, length) => this.passage(this.file(i), start, length),
       context: (i, offset) => this.excerpt(this.file(i), offset - 1600, offset + 1600),
       summary: i => this.summary(this.file(i)),
-    }).map(read => ({
+    }), ...shared].map(read => ({
       ...read,
       // Runner retains each call ID and sends a paired result even for deferred reads.
-      invoke: (...args: Parameters<typeof read.invoke>) => {
+      invoke: async (...args: Parameters<typeof read.invoke>) => {
         this.check();
         if (++this.reads > readsPerTurn) return Promise.resolve('本轮最多读取 '+readsPerTurn+' 份资料或片段，本项未执行，请下一轮重新请求。');
-        return read.invoke(...args);
+        const result = await read.invoke(...args);
+        this.check();
+        return result;
       },
     }));
   }

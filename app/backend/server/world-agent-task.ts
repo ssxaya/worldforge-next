@@ -109,6 +109,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     const checkpoint = (evidence: WorldEvidence[]) => ({ ...work, reviewedSources: [...reviewed.values()],
       restoredEvidence: evidence.map(evidencePosition), completedLookups: [...lookups.values()].slice(-24) });
     const access = {
+      verify: verifyIssued,
       search: sourceAllowed,
       read: (source: WorldSource) => workspace.queries.ownedResource(worldId, source.resourceId)?.version === source.version && sourceAllowed(source),
       beforeRequest: (evidence: WorldEvidence[]) => {

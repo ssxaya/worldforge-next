@@ -664,6 +664,40 @@ test('foundation keeps valid candidates across a malformed batch, restart and cr
   } finally {await f.close();}
 });
 
+test('mixed version and legacy reads share four slots, defer up to sixteen and reject seventeen', async () => {
+  const f = fixture();
+  try {
+    const resourceId = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: resourceId, worldId: f.worldId,
+      path: '资料.md', mime: 'text/markdown', content: encodeText('获准片段') }]));
+    const task = f.prepare('suggest', [{ worldId: f.worldId, resourceId, version: 1 }]);
+    const counts = [4, 5, 16, 17];
+    let turn = 0;
+    f.model.adapter = () => nativeModel({ async *stream(request) {
+      if (turn) {
+        const results = request.messages.slice(-counts[turn - 1]!);
+        results.forEach((message, i) => {
+          assert.equal(message.toolCallId, 'read-' + i);
+          if (i >= 4) assert.match(message.content, /下一轮/);
+          else assert.match(message.content, /获准/);
+        });
+      }
+      const count = counts[turn++]!;
+      for (let i = 0; i < count; i++) {
+        const ref = i % 2 ? { sourceIndex: 0 } : { resourceId, version: 1 };
+        yield { type: 'tool', name: i % 2 ? 'read_file' : 'read_version', id: 'read-' + i,
+          arguments: JSON.stringify({ ...ref, start: 0, length: 2 }) };
+      }
+      yield { type: 'done', reason: 'tool_calls' };
+    } });
+    f.service.action({ ...task, request: { ...task.request, phase: 'foundation' } });
+    const failed = await f.wait(task.id, t => t.status === 'failed');
+    assert.match(failed.error!, /片段过多/);
+    assert.equal(turn, 4);
+    assert.equal(f.db.prepare('SELECT count(*) FROM agent_proposal_parts').pluck().get(), 0);
+  } finally { await f.close(); }
+});
+
 test('indexed creation resumes a legacy parallel-read failure and pairs simultaneous Chat tool results', async () => {
   const f = fixture();
   try {
@@ -681,7 +715,7 @@ test('indexed creation resumes a legacy parallel-read failure and pairs simultan
       const request = JSON.parse(String(init?.body));
       received.push(request.messages);
       assert.deepEqual(request.tools.map((t: { function: { name: string } }) => t.function.name),
-        ['list_files','search_files','find_references','read_file','read_context','get_summary','read_world','suggest_blueprint']);
+        ['list_files','search_files','find_references','read_file','read_context','get_summary','read_version','read_world','suggest_blueprint']);
       const calls = [
         [{name:'read_world',arguments:'{}'}],
         [{name:'get_summary',arguments:'{"sourceIndex":0}'},{name:'list_files',arguments:'{"filter":"","offset":0}'}],

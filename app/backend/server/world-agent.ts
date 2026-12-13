@@ -1,3 +1,4 @@
+import { readVersion, unavailable } from './read-version.ts';
 import { taskTools, type ToolFactory } from './agent-tools.ts';
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool } from '@openai/agents-core';
 import { createHash } from 'node:crypto';
@@ -9,14 +10,6 @@ import { runAgent, type TaskAgent } from './agent-runtime.ts';
 import type { WorldEvidenceReader } from './world-evidence.ts';
 
 const limit = 6;
-const readParameters = z.object({
-  resourceId: z.uuid(), version: z.number().int().min(1), start: z.number().int().min(0), length: z.number().int().min(1).max(1500),
-}).strict();
-const denied = JSON.stringify({ status: 'unavailable', message: '该版本不在可读取范围内，或资料不存在。' });
-const unavailable = (_context: unknown, error: unknown) => {
-  if (error instanceof AppError) throw error;
-  return denied;
-};
 const keyOf = (source: WorldSource) => `${source.resourceId}:${source.version}`;
 const lookupKey = (name: string, args: unknown) => createHash('sha256').update(`${name}:${JSON.stringify(args)}`).digest('hex');
 const evidenceKey = (item: WorldCheckSource) => `${keyOf(item)}:${item.range?.start}:${item.range?.end}`;
@@ -26,6 +19,7 @@ export interface WorldAgentAccess {
   // Search can discover matches on the server. Only these approved values can cross into the model request.
   search: (candidate: WorldSource) => boolean;
   read: (candidate: WorldSource) => boolean;
+  verify?: () => void;
   beforeRequest: (evidence: WorldEvidence[]) => void;
 }
 
@@ -40,6 +34,7 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
   let toolCount = 0;
   const checkCall = () => {
     signal.throwIfAborted();
+    access.verify?.();
     if (++toolCount > limit) throw new AppError('MODEL_OUTPUT', '已达到本轮工具调用上限。', 422);
   };
   const record = (item: WorldEvidence) => {
@@ -80,32 +75,30 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
           }
           if (found.length === 4) break;
         }
+        access.verify?.();
         if (!needsApproval) saveLookup(key, found);
         return JSON.stringify({ status: 'ok', matches: found });
       },
-    }), tool({
-      name: 'read_version', description: '按已授权的资源 ID、版本和字符范围读取原文。',
-      parameters: readParameters, errorFunction: unavailable,
-      async execute({ resourceId, version, start, length }) {
-        checkCall();
-        const source = { resourceId, version };
-        const range = ranges.get(keyOf(source));
-        if (range && (start < range.start || start >= range.end)) return denied;
-        if (!access.read(source)) return denied;
-        const key = lookupKey('read_version', [resourceId, version, start, length]);
-        const cached = replay(key)?.[0];
-        if (cached) return JSON.stringify({ status: 'ok', evidence: cached });
-        try {
-          const result = await reader.read(source, start, range ? Math.min(length, range.end - start) : length);
-          if (!result) return denied;
-          record(result);
-          saveLookup(key, [result]);
-          return JSON.stringify({ status: 'ok', evidence: result });
-        } catch (error) {
-          if (error instanceof AppError && error.code === 'NOT_FOUND') return denied;
-          throw error;
-        }
-      },
+    }), readVersion(async ({ resourceId, version, start, length }) => {
+      checkCall();
+      const source = { resourceId, version };
+      const range = ranges.get(keyOf(source));
+      if (range && (start < range.start || start >= range.end)) return;
+      if (!access.read(source)) return;
+      const key = lookupKey('read_version', [resourceId, version, start, length]);
+      const cached = replay(key)?.[0];
+      if (cached) return cached;
+      try {
+        const result = await reader.read(source, start, range ? Math.min(length, range.end - start) : length);
+        if (!result) return;
+        access.verify?.();
+        record(result);
+        saveLookup(key, [result]);
+        return result;
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'NOT_FOUND') return;
+        throw error;
+      }
     }), ...(options.proposeCheck ? [tool({
       name: 'propose_check', description: '请用户决定是否检查已找到的原文。仅提交比较的问题，无权直接开始任务。',
       parameters: z.object({ question: z.string().trim().min(1).max(4000) }).strict(), errorFunction: unavailable,

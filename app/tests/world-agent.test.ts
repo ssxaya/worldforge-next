@@ -77,6 +77,60 @@ test('concurrent worlds with identically named entries keep tools and evidence s
   } finally { await f.close(); }
 });
 
+test('both entry points read the same version and interval without crossing disjoint selections', async () => {
+  const f = await fixture();
+  const { worldId, approved: resourceId } = f;
+  const selection = { resourceId, version: 1, start: 1, length: 80 };
+  const replies: Record<string, unknown>[] = [];
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const creation = body.tools.some((t: { function: { name: string } }) => t.function.name === 'read_world');
+    const outputs = body.messages.filter((m: { role: string }) => m.role === 'tool');
+    const step = outputs.length;
+    assert.doesNotMatch(JSON.stringify(body), /只负责|青铜暗纹|银戒/);
+    if (!creation) {
+      if (!step) return toolCall('version', 'read_version', selection);
+      replies.push(JSON.parse(outputs[0].content).evidence);
+      return frame({ content: '已定位' }, 'stop');
+    }
+    if (!step) return toolCall('world', 'read_world', {});
+    const quotes = JSON.parse(outputs[0].content).quotes;
+    assert.deepEqual(quotes.map((q: {resourceId: string}) => q.resourceId), [resourceId, resourceId]);
+    if (step === 1) return toolCall('shared', 'read_version', selection);
+    if (step === 2) {
+      const { sourceIndex, ...evidence } = JSON.parse(outputs[1].content).evidence;
+      assert.equal(sourceIndex, 0);
+      replies.push(evidence);
+    }
+    const denied = [{ start: 3 }, { resourceId: f.foreign }, { resourceId: f.protectedId }, { version: 2 }];
+    if (step > 2 && step <= 6) assert.equal(JSON.parse(outputs.at(-1).content).status, 'unavailable');
+    if (step < 6) return toolCall('deny' + step, 'read_version', { ...selection, ...denied[step - 2] });
+    if (step === 6) return toolCall('second', 'read_version', { ...selection, start: 5 });
+    assert.equal(JSON.parse(outputs.at(-1).content).evidence.sourceIndex, 1);
+    return toolCall('submit', 'suggest_blueprint', { message: '完成', blueprint: '候选', assessment: { established: ['原稿'], deferred: [] },
+      structure: { entries: [{ key: 'a', title: '协会', concept: '团体', basis: { kind: 'source', sourceIndex: 1, excerpt: '资助' } }], relations: [] } });
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+    service.action({ type: 'session.create', id: sessionId, name: '双入口' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'respond', contribution: 'organize',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    const source = { resourceId, version: 1 };
+    service.action({ type: 'task.world-agent', id, sessionId, request: { worldId, prompt: '定位', objects: [],
+      sources: [{ ...source, range: { start: 1, end: 2 } }], expectedModelRevision: 0 } });
+    await waitFor(service, id, 'completed');
+    const compose = crypto.randomUUID();
+    service.action({ type: 'task.compose', id: compose, sessionId, request: { worldId, prompt: '构思', mode: 'suggest', phase: 'foundation',
+      materials: { mode: 'quick', budget: 10 }, quotes: [{ ...source, worldId, start: 1, end: 2 }, { ...source, worldId, start: 5, end: 7 }], expectedModelRevision: 0 } });
+    const done = await waitFor(service, compose, 'completed');
+    assert.equal(done.conversation?.reply?.structure?.entries[0]?.basis?.start, 5);
+    assert.equal(replies.length, 2);
+    assert.deepEqual(replies[0], { ...source, worldId, path: '资料/旧稿.md', start: 1, end: 2, excerpt: '会' });
+    assert.deepEqual(replies[1], replies[0]);
+  } finally { await service.stop(); await f.close(); }
+});
+
 test('SDK handles chat, actual SQLite evidence and refused reads through the existing streaming adapter', async () => {
   const f = await fixture();
   try {
