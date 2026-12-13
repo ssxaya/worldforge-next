@@ -24,6 +24,8 @@ export interface AgentTask {
   retryable?: boolean;
   conversation?: CreationConversation;
   creationExecutor?: 'agents-sdk-v1';
+  hasSavedProposal?: true;
+  reviewOnly?: true;
   creationBaseline?: { resourceId: string; version: number } | null;
   worldAgent?: WorldAgentWork;
   partialReply?: string;
@@ -45,4 +47,4 @@ export type AgentAction =
   | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
   | { type: 'task.reject'; id: string; expectedVersion: number }
-  | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number };
+  | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number; reviewOnly?: true };

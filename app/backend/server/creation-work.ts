@@ -104,7 +104,7 @@ export function creationContext(queries: WorkspaceReads, task: AgentTask, reques
 
 type Context = ReturnType<typeof creationContext>['content'];
 
-function validateDraft(reply: CreationReply, request: CreationConversation, context: Context, reading?: SpaceReading, partial = false) {
+export function validateDraft(reply: CreationReply, request: CreationConversation, context: Context, reading?: SpaceReading, partial = false) {
   const entries = reply.structure?.entries ?? [];
   if (!partial && !reply.assessment) throw new Error('请用 assessment 说明已形成的结构（established）和可稍后丰富的设定（deferred），需要用户决定的缺口放入 questions。');
   if (request.phase === 'foundation' && (!partial && (!reply.blueprint?.trim() || !entries.length) || entries.some(entry => !entry.concept))) {
@@ -145,7 +145,7 @@ function validateDraft(reply: CreationReply, request: CreationConversation, cont
       item.basis = { ...basis, start, end: start + basis.excerpt.length };
     }
   }
-  if (reply.questions?.some(q => !q.description)) throw new Error('请说明问题对应哪个尚未解决的设定，以及它会影响什么。');
+  if (!partial && reply.questions?.some(q => !q.description)) throw new Error('请说明问题对应哪个尚未解决的设定，以及它会影响什么。');
 }
 
 export async function askCreationModel(adapter: Model, task: AgentTask, request: CreationConversation, readContext: () => Context | Promise<Context>, previous: AgentInputItem[], signal: AbortSignal, originalContext?: () => Context, checkAccess?: () => void, preview?: (text: string) => void, reading?: SpaceReading, batches?: CreationBatches): Promise<CreationReply> {

@@ -753,6 +753,51 @@ test('consecutive malformed batches return reviewable partial work and cannot au
   }finally{await f.close();}
 });
 
+test('review saved batches after failure and restart without model or implicit writes', async()=>{
+  const f=fixture();
+  try {
+    const task=f.prepare('apply');
+    let calls=0;
+    f.model.adapter=()=>nativeModel({async *stream(){
+      if(++calls===1) yield {type:'tool',id:'read',name:'read_world',arguments:'{}'};
+      else if(calls===2) yield {type:'tool',id:'save',name:'suggest_blueprint',arguments:JSON.stringify({
+        message:'待续',blueprint:'城邦',more:true,structure:{
+          entries:[{key:'gate',title:'北门',concept:'地点',basis:{kind:'candidate'}}],relations:[]},
+      })};
+      else throw new AppError('MODEL_NETWORK','断开',502);
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...task,request:{...task.request,phase:'foundation'}});
+    const failed=await f.wait(task.id,t=>t.status==='failed');
+    await f.restart();
+    assert.equal(f.service.read().tasks.find(t=>t.id===task.id)?.hasSavedProposal,true);
+    const action={type:'task.resume' as const,id:task.id,expectedVersion:f.service.task(task.id).version,reviewOnly:true as const};
+    assert.throws(()=>f.service.action({...action,expectedVersion:failed.version}));
+    assert.throws(()=>f.service.action({...action,budget:50}));
+    f.model.adapter=()=>{calls++;throw new Error('不应请求模型');};
+    const before=calls;
+    f.service.action({type:'protection.set',target:{kind:'object',id:f.worldId},enabled:true,expectedVersion:0});
+    f.service.action(action);
+    const held=await f.wait(task.id,t=>t.status==='waiting');
+    assert.equal(held.reviewOnly,true);
+    assert.ok(held.needed.some(n=>n.protection));
+    assert.equal(held.conversation?.reply,undefined);
+    await f.restart();
+    f.control('task.approve',f.service.task(task.id));
+    const result=await f.wait(task.id,t=>['completed','failed'].includes(t.status));
+    assert.equal(result.status,'completed',result.error);
+    assert.equal(calls,before);
+    assert.ok(result.conversation?.reply?.reviewNotes?.length);
+    assert.equal(result.conversation?.reply?.structure?.entries[0]?.title,'北门');
+    assert.equal(result.command,undefined);
+    assert.equal(result.receipt,undefined);
+    assert.equal(f.repo.read().objects.length,1);
+    f.service.action({...action,expectedVersion:result.version});
+    assert.equal(f.service.task(task.id).version,result.version);
+    assert.equal(calls,before);
+  }finally{await f.close();}
+});
+
 test('indexed creation rejects a read mixed with a blueprint before either can execute',async()=>{
   const f=fixture();
   try {

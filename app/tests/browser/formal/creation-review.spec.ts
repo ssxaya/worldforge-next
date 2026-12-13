@@ -2,6 +2,29 @@ import {expect,test} from '@playwright/test';
 import {newWorld} from '../../../client/wiki.ts';
 import {state,commit,pageFor,tab} from './workbench-fixtures.ts';
 
+test('review saved batches requests local review without budget',async ({page,request})=>{
+  const world=newWorld(await state(request),'中断稿','');
+  await commit(request,world.command);
+  const id=crypto.randomUUID(), sessionId=crypto.randomUUID();
+  await page.route('**/api/agent/state',async route=>{
+    const response=await route.fetch();
+    const data=await response.json();
+    data.sessions.push({id:sessionId,name:'构思',policy:data.defaults});
+    data.tasks.push({id,sessionId,status:'interrupted',title:'整理',step:'已中断',version:7,hasSavedProposal:true,
+      needed:[],reads:[],grants:[],conversation:{mode:'apply',phase:'foundation',materials:{mode:'quick',budget:30},
+        worldId:world.worldId,quotes:[],prompt:'构思'}});
+    await route.fulfill({response,json:data});
+  });
+  await page.route('**/api/agent/actions',route=>route.fulfill({status:409,json:{message:'模拟版本冲突'}}));
+  await page.goto(pageFor(world.worldId,'create','draft'));
+  await page.getByRole('button',{name:'AI',exact:true}).click();
+  await expect(page.getByRole('button',{name:'继续原任务'})).toBeVisible();
+  await page.getByLabel('继续调用上限').fill('0');
+  const sent=page.waitForRequest('**/api/agent/actions');
+  await page.getByRole('button',{name:'结束生成并审阅已有候选'}).press('Enter');
+  expect((await sent).postDataJSON()).toEqual({type:'task.resume',id,expectedVersion:7,reviewOnly:true});
+});
+
 test('partial apply result is editable, with no verified link for a paraphrase',async ({page,request})=>{
   const world=newWorld(await state(request),'核对稿','');
   await commit(request,world.command);

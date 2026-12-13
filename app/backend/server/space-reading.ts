@@ -48,7 +48,7 @@ export class SpaceReading {
     if (this.used >= this.limit) throw new AppError('MATERIAL_BUDGET','已用完本次 ' + this.limit + ' 次调用。可调整额度后继续原任务。',429);
     this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,?,?)').run(this.id,++this.used,this.limit);
   };
-  async prepare(model: Model) {
+  async prepareIndex() {
     this.check();
     const failures: string[] = [];
     const quotes = this.request.quotes;
@@ -74,6 +74,9 @@ export class SpaceReading {
     }
     this.check();
     if (failures.length) throw new AppError('MODEL_SOURCE_FORMAT', '有 ' + failures.length + ' 份材料无法解析，请取消勾选或替换后再试。' + failures.slice(0,20).join(' '),422);
+  }
+  async prepare(model: Model) {
+    await this.prepareIndex();
     if (this.vector) {
       this.progress('准备所选全文的语义索引');
       await this.vector.build(this.index,this.files);
@@ -82,7 +85,7 @@ export class SpaceReading {
       this.result = await extractBatches(this.db,this.index,this.id,this.files,model,this.signal,this.check,this.charge,
         step => this.progress(step + ' · 调用 ' + this.used + '/' + this.limit));
     }
-    this.progress('已索引 ' + quotes.length + ' 份 · 正在构思');
+    this.progress('已索引 ' + this.request.quotes.length + ' 份 · 正在构思');
   }
   private file(i: number) {
     const file = this.files[i];

@@ -1,3 +1,4 @@
+import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
 import { readBatch } from './space-batches.ts';
@@ -12,7 +13,7 @@ import { agentActionSchema, hasActiveProtection, initialPolicy, missingPermissio
 import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Session, Target } from '../../contracts/collaboration.ts';
 import { WorkspaceRepository } from './workspace.ts';
 import { CreationModel } from './creation-model.ts';
-import { askCreationModel, creationContext, creationTargets } from './creation-work.ts';
+import { askCreationModel, creationContext, creationTargets, validateDraft } from './creation-work.ts';
 import { creationCommand } from './creation-structure.ts';
 import { prepareReading, type ReadingCheckpoint } from './creation-reading.ts';
 import { titleOf } from '../../client/wiki.ts';
@@ -75,10 +76,17 @@ export class Collaboration {
     this.save('agent_tasks', id, { ...task, ...patch, ...(patch.status && patch.status !== 'running' ? { partialReply: undefined } : {}),
       version: task.version + Number(!progressOnly), updatedAt: new Date().toISOString() }); this.changed();
   }
+  private canReview(task: AgentTask) {
+    if (!task.conversation?.phase || task.creationExecutor !== 'agents-sdk-v1' || task.conversation.reply ||
+        task.receipt || task.command || task.adoption || task.retryable === false ||
+        !['failed','paused','interrupted'].includes(task.status)) return false;
+    return Boolean(this.db.prepare("SELECT 1 FROM agent_proposal_parts WHERE task=? AND json_array_length(data,'$.reply.structure.entries')>0").get(task.id));
+  }
   read(): CollaborationView {
     return this.db.transaction(() => ({ eventId: (this.db.prepare('SELECT eventId FROM agent_meta WHERE id=1').get() as { eventId: number }).eventId,
       defaults: this.rows<Policy>('agent_policies')[0] ?? initialPolicy(), sessions: this.rows<Session>('agent_sessions'), protections: this.rows<Protection>('agent_protections'),
-      tasks: this.tasks().map(task => task.checkEdit ? { ...task, command: undefined } : task), worldAgentEnabled: this.worldAgentEnabled }))();
+      tasks: this.tasks().map(task => task.checkEdit ? { ...task, command: undefined } :
+        this.canReview(task) ? { ...task, hasSavedProposal:true as const } : task), worldAgentEnabled: this.worldAgentEnabled }))();
   }
   private targetExists(target: Target) {
     const state = this.workspace.read();
@@ -300,9 +308,11 @@ export class Collaboration {
           }
           if (action.type === 'task.resume') {
             if (!['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
-            if (task.conversation?.materials) this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,0,?)').run(task.id,action.budget ?? task.conversation.materials.budget);
+            if (action.reviewOnly) {
+              if (action.budget !== undefined || !this.canReview(task)) fail('TASK_STATE','请仅对有已保存条目的可恢复任务发起本机审阅，且不指定调用预算。');
+            } else if (task.conversation?.materials) this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,0,?)').run(task.id,action.budget ?? task.conversation.materials.budget);
             else this.db.prepare('DELETE FROM space_budget WHERE task=?').run(task.id);
-            this.putTask(task.id, { status: 'queued', step: '用户已请求继续原任务', error: undefined, retryable: undefined });
+            this.putTask(task.id, { status: 'queued', reviewOnly: action.reviewOnly, step: action.reviewOnly ? '正在本机核对已有候选' : '用户已请求继续原任务', error: undefined, retryable: undefined });
           }
           if (action.type === 'task.approve') {
             if (!['waiting', 'blocked', 'interrupted'].includes(task.status) || !task.needed.length) fail('TASK_STATE', '当前任务没有等待这项授权。');
@@ -397,7 +407,7 @@ export class Collaboration {
   }
   private async compose(task: AgentTask) {
     const request = task.conversation!;
-    const adapter = this.model.adapter(request.modelIdentity);
+
     const indexed = Boolean(request.materials || request.phase && request.quotes.length || request.quotes.some(q => {
       const saved = this.workspace.queries.resourceVersion(q.worldId,q.resourceId,q.version);
       return saved.chunked || saved.mime.includes('wordprocessingml') || saved.mime === 'application/pdf';
@@ -417,7 +427,7 @@ export class Collaboration {
     });
     const controller = new AbortController();
     this.modelCalls.set(task.id, controller);
-    this.putTask(task.id, { step: '已核对读取授权，正在向配置的模型请求回复' });
+    this.putTask(task.id, { step: task.reviewOnly ? '正在本机核对候选和原文' : '已核对读取授权，正在向配置的模型请求回复' });
     let previewTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const checkAccess = () => {
@@ -448,8 +458,25 @@ export class Collaboration {
       };
       const reading = indexed ? new SpaceReading(this.db,this.workspace,task.id,request,controller.signal,
         () => { checkAccess(); checkBaseline(); },step => this.putTask(task.id,{ step })) : undefined;
-      await reading?.prepare(adapter);
       const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step})) : undefined;
+      if (task.reviewOnly) {
+        if (!batches) fail('TASK_STATE','当前任务没有构思批次。');
+        await reading?.prepareIndex();
+        checkAccess();
+        reading?.check();
+        context = creationContext(this.workspace.queries, task, request, indexed);
+        const candidate = batches.review(reply => validateDraft(reply, request, context.content, reading, true));
+        const coverage = request.materials?.mode === 'complete' ? this.db.prepare(`
+          SELECT count(*) AS batchCount, sum(json_extract(data,'$.end') - json_extract(data,'$.start')) AS coverage,
+            sum(json_array_length(data,'$.structure.entries')) AS candidateCount FROM space_batches WHERE task=? HAVING count(*)>0
+        `).get(task.id) as Pick<CreationReply,'batchCount'|'coverage'|'candidateCount'> | undefined : undefined;
+        const reply = { ...candidate, ...coverage, basedOnRevision:context.revision };
+        this.putTask(task.id, { conversation:{...request, reply}, partialReply:undefined, reviewOnly:undefined, step:'已保存待核实候选' });
+        this.db.prepare('DELETE FROM agent_proposal_parts WHERE task=?').run(task.id);
+        return;
+      }
+      const adapter = this.model.adapter(request.modelIdentity);
+      await reading?.prepare(adapter);
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();

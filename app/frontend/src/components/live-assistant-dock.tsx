@@ -174,10 +174,10 @@ export function LiveAssistantDock({
   const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : latest?.conversation?.materials?.budget;
   const [controlBusy, setControlBusy] = useState(false)
   const [controlError, setControlError] = useState("")
-  async function control(type: "task.pause" | "task.resume" | "task.cancel") {
+  async function control(type: "task.pause" | "task.resume" | "task.cancel", reviewOnly = false) {
     if (!latest || controlBusy) return
     setControlBusy(true); setControlError("")
-    try { await act({ type, id: latest.id, expectedVersion: latest.version, budget:type === 'task.resume' ? budget : undefined }) }
+    try { await act({ type, id: latest.id, expectedVersion: latest.version, budget:type === 'task.resume' && !reviewOnly ? budget : undefined, reviewOnly:reviewOnly ? true : undefined }) }
     catch (cause) { setControlError(errorText(cause)) }
     finally { setControlBusy(false) }
   }
@@ -245,6 +245,10 @@ export function LiveAssistantDock({
               {canResume && budget !== undefined && <label>本次继续最多调用 <input aria-label="继续调用上限" className="w-20" type="number" min={3} max={10000} value={budget || ''}
                 onChange={e => setResumeLimit({id:latest.id,value:Number(e.target.value)})} /> 次</label>}
               {canResume && <Button size="sm" variant="outline" disabled={controlBusy || budget !== undefined && (budget < 3 || budget > 10000 || !Number.isInteger(budget))} onClick={() => void control("task.resume")}>继续原任务</Button>}
+              {canResume && latest.hasSavedProposal && <div>
+                <Button size="sm" variant="outline" disabled={controlBusy} onClick={() => void control("task.resume",true)}>结束生成并审阅已有候选</Button>
+                <p>仅在本机核对，不调用模型，不自动写入。</p>
+              </div>}
               {latest.status === "paused" && <Button size="sm" variant="ghost" disabled={controlBusy} onClick={() => void control("task.cancel")}>结束本轮</Button>}
             </div>}
           </>}
