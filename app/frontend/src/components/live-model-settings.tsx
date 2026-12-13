@@ -1,7 +1,7 @@
 import { Download } from 'lucide-react';
 import { downloadFile } from '../download.ts';
 import { ModelCatalogPicker } from './model-catalog.tsx';
-import { SettingsSelect } from './settings-select.tsx';
+import { EffortSelect } from './effort-select.tsx';
 import { forwardRef, useId, useMemo, useState } from 'react';
 import { modelProviders, type ModelProvider, type ModelSettings } from '../../../contracts/creation-chat.ts';
 import { api } from '../api.ts';
@@ -73,6 +73,8 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; active: boo
   const canReuseKey = settings.usesApiKey && provider === settings.provider && baseUrl.trim().replace(/\/+$/, '') === settings.baseUrl;
   const same = settings.configured && provider === settings.provider && baseUrl.trim().replace(/\/+$/, '') === settings.baseUrl &&
     !apiKey && keyless === !settings.usesApiKey;
+  const sameModel = same && model.trim() === settings.model;
+  const selection = sameModel || effortMode === 'default' ? effortMode : 'auto';
   const connection = useMemo(() => ({ provider, baseUrl, expectedRevision: settings.revision,
     ...(keyless ? { noApiKey: true } : apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
     [provider, baseUrl, settings.revision, keyless, apiKey]);
@@ -82,7 +84,7 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; active: boo
   return <form onSubmit={async event => {
     event.preventDefault(); setBusy(true); setNotice(''); setError('');
     try {
-      const updated = await api.saveModelSettings({ ...connection, model, effortMode });
+      const updated = await api.saveModelSettings({ ...connection, model, effortMode: selection });
       if (settings.configured) rememberConfiguredModel(settings);
       rememberConfiguredModel(updated);
       setApiKey(''); saved();
@@ -132,9 +134,8 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; active: boo
         model={model} disabled={busy} choose={setModel} />}
     <details className="settings-details">
       <summary>高级设置</summary>
-      <SettingsSelect label="新任务推理强度" value={effortMode} disabled={busy} options={[
-        { value: 'auto', label: '自动' }, { value: 'default', label: '使用服务默认' },
-      ]} onChange={value => setEffortMode(value === 'default' ? 'default' : 'auto')} />
+      <EffortSelect label="新任务推理强度" value={selection} disabled={busy}
+        levels={sameModel ? settings.effortLevels : undefined} change={setEffortMode} />
       <p className="settings-help">自动按任务和已知能力选择。未确认支持时使用服务默认。强度可能影响费用和等待时间。</p>
     </details>
     <div className="settings-actions">

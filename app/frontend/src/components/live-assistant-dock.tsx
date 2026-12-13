@@ -32,6 +32,7 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
 import type { Resource } from '../../../contracts/workspace.ts';
+import { useComposerAnchor } from "../hooks/use-composer-anchor"
 import { ModelQuickSettings } from "./model-quick-settings"
 import { QuestionCard } from "./question-card"
 import { TaskPermission } from "./task-permission"
@@ -90,8 +91,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
 }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<'add' | 'local' | 'space'>('add');
-  const [offset, setOffset] = useState(8);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const { trigger, measure, placement } = useComposerAnchor();
   const picker = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -110,9 +110,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
   }, [open, section]);
   return <Popover open={open} onOpenChange={value => {
     if (value) {
-      const anchor = trigger.current;
-      const composer = anchor?.closest('.composer');
-      if (composer && anchor) setOffset(anchor.getBoundingClientRect().top - composer.getBoundingClientRect().top + 8);
+      measure();
       setSection('add');
     }
     setOpen(value);
@@ -123,8 +121,8 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
       disabled={locked || full} onChange={event => attach(event.currentTarget)} />
     <PopoverTrigger asChild><Button className="assistant-attach" ref={trigger} variant="ghost" size="icon-sm" aria-label="引用文件"
       disabled={locked} title="添加文件、文件夹或空间资料"><Plus /></Button></PopoverTrigger>
-    <PopoverContent ref={menu} aria-label={section === 'space' ? '从空间引用' : '添加'} sideOffset={offset}
-      className={section === 'space' ? 'material-picker chat-picker' : 'chat-add'} align="start" alignOffset={-6} collisionPadding={10}>
+    <PopoverContent ref={menu} aria-label={section === 'space' ? '从空间引用' : '添加'} {...placement}
+      className={section === 'space' ? 'material-picker chat-picker' : 'chat-add'} align="start" collisionPadding={10}>
       {section === 'add' ? <>
         <small>添加</small>
         <Button variant="ghost" onClick={() => setSection('local')}><FolderOpen />文件和文件夹<ChevronRight /></Button>

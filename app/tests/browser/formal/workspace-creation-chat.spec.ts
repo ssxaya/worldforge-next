@@ -242,7 +242,10 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(quick).toHaveAttribute('data-side', 'top');
     await expect(quick).toHaveCSS('padding-top', '10px');
     await tab().getByRole('textbox', { name: '世界名称' }).click();
-    await expect(quick).toBeVisible();
+    await expect(quick).toBeHidden();
+    await modelTrigger.click();
+    await expect(quick.getByRole('combobox', { name: '切换默认模型' })).toContainText('fixture-model');
+    await expect(quick.getByRole('combobox', { name: '推理强度' })).toContainText('自动');
     await page.screenshot({ path: testInfo.outputPath('06-模型快捷卡.png'), animations: 'disabled' });
     await quick.locator('summary').click();
     await expect(quick.getByRole('combobox', { name: '协作主动性' })).toBeVisible();

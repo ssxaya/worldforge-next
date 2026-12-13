@@ -290,15 +290,11 @@
   overflow: auto;
   padding: 10px;
 }
-.assistant-current-model {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 2px;
-  font-size: 13px;
-  color: var(--muted-foreground);
-}
-.assistant-current-model strong { color: var(--foreground); font-weight: 500; overflow-wrap: anywhere; }
+.assistant-model-card > .preference-row { padding: 0; min-width: 0; border: 0; }
+.assistant-model-card > .preference-row label { color: var(--muted-foreground); font-size: 13px; }
+.assistant-model-card > .preference-row .settings-control { min-width: 0; width: 68%; height: 29px; font-size: 13px; }
+.assistant-model-card [data-slot="select-value"] { display: block; overflow: hidden; text-overflow: ellipsis; }
+.assistant-model-card small { color: var(--muted-foreground); }
 .assistant-model-preferences { padding: 6px 2px; font-size: 13px; }
 .assistant-model-preferences summary { cursor: pointer; }
 .assistant-model-preferences[open] summary { margin-bottom: 6px; }
