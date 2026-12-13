@@ -41,8 +41,17 @@ export class Collaboration {
         CREATE TABLE IF NOT EXISTS agent_protections(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_tasks(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         INSERT OR IGNORE INTO agent_meta VALUES(1,0);`);
-      for (const task of this.tasks()) if (['queued', 'running'].includes(task.status) || task.status === 'failed' && task.retryable !== false) {
-        this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续后恢复原任务' });
+      const tasks = this.tasks();
+      const latest = new Map(tasks.map(task => [task.sessionId, task.id]));
+      for (const task of tasks) {
+        // Only revive the last affected read in a session. An older failure must not block newer work.
+        if (task.status === 'failed' && task.retryable === false && task.error === '模型工具调用过多。' &&
+            task.conversation?.phase && task.conversation.quotes.length && task.creationExecutor === 'agents-sdk-v1' &&
+            latest.get(task.sessionId) === task.id && !task.command && !task.adoption && !task.receipt && !task.conversation.reply) {
+          this.putTask(task.id, { status:'interrupted', retryable:true, error:undefined, step:'已支持分段读取，点击继续原任务重新核对资料' });
+        } else if (['queued', 'running'].includes(task.status) || task.status === 'failed' && task.retryable !== false) {
+          this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续后恢复原任务' });
+        }
       }
     })();
   }

@@ -388,7 +388,7 @@ function fixture(readPermission: 'allow' | 'ask' = 'allow') {
     throw new Error('任务状态不符：' + JSON.stringify(service.task(id)));
   }
   return {
-    model, repo, worldId, get service() { return service; }, prepare, wait, control,
+    db, model, repo, worldId, get service() { return service; }, prepare, wait, control,
     async restart() { await service.stop(); service = new Collaboration(db, repo, undefined, model); },
     async close() { await service.stop(); db.close(); },
   };
@@ -659,6 +659,86 @@ test('foundation keeps valid candidates across a malformed batch, restart and cr
     f.service.action(adopt);
     assert.equal(f.repo.read().objects.length,63);
   } finally {await f.close();}
+});
+
+test('indexed creation resumes a legacy parallel-read failure and pairs simultaneous Chat tool results', async () => {
+  const f = fixture();
+  try {
+    const source = crypto.randomUUID();
+    const manuscript = '甲'.repeat(6000)+'乙'.repeat(6000)+'丙'.repeat(52060);
+    f.repo.execute(command(f.repo.read(),f.worldId,[{type:'resource.put',id:source,worldId:f.worldId,
+      path:'资料/构思/长稿.md',mime:'text/markdown',content:encodeText(manuscript)}]));
+    const task = f.prepare('suggest',[{worldId:f.worldId, resourceId:source, version:1}]);
+    const proposal = {message:'完成',blueprint:'群岛',assessment:{established:['港口'],deferred:[]},
+      structure:{entries:[{key:'A',title:'乙港',concept:'地点',basis:{kind:'source',sourceIndex:0,excerpt:'乙乙'}}],relations:[]}};
+    const read = (start:number) => ({ name:'read_file', arguments:JSON.stringify({sourceIndex:0,start,length:6000}) });
+    let turn = 0;
+    const received: {role:string; tool_call_id?:string; content:string}[][] = [];
+    const provider = new CreationModel(undefined,config,async (_url,init)=>{
+      const request = JSON.parse(String(init?.body));
+      received.push(request.messages);
+      const calls = [
+        [{name:'read_world',arguments:'{}'}],
+        [{name:'get_summary',arguments:'{"sourceIndex":0}'},{name:'list_files',arguments:'{"filter":"","offset":0}'}],
+        [read(0),read(6000)],
+        [read(0),read(6000),read(12000),read(18000)],
+        [read(24000),read(30000),read(36000),read(42000),read(48000)],
+        [{name:'suggest_blueprint',arguments:JSON.stringify(proposal)}],
+      ][turn++]!;
+      const frame = {choices:[{index:0,delta:{tool_calls:calls.map((fn,index)=>({index,id:'call'+index,type:'function',function:fn}))},finish_reason:'tool_calls'}]};
+      return new Response('data: '+JSON.stringify(frame)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+    });
+    f.model.adapter = () => provider.adapter();
+    f.service.action({...task, request:{...task.request,phase:'foundation',materials:{mode:'quick',budget:10}}});
+    const first = await f.wait(task.id,t=>['failed','completed'].includes(t.status));
+    assert.equal(first.status,'completed',first.error);
+    assert.equal(first.conversation?.reply?.structure?.entries[0]?.basis?.start,6000);
+    assert.deepEqual(received[2]!.slice(-2).map(m=>m.tool_call_id),['call0','call1']);
+    const pair = received[3]!.slice(-2);
+    assert.deepEqual(pair.map(m=>m.tool_call_id),['call0','call1']);
+    assert.deepEqual(pair.map(m=>JSON.parse(m.content).text),['甲'.repeat(6000),'乙'.repeat(6000)]);
+    assert.deepEqual(received[4]!.slice(-4).map(m=>JSON.parse(m.content).start),[0,6000,12000,18000]);
+    assert.match(received[5]!.at(-1)!.content,/4.*下一轮/);
+    assert.equal(f.repo.read().objects.length,1);
+    // Reproduce the stored 1.16.0 failure. Opening the database must never call the model.
+    const failed = {...first,status:'failed',retryable:false,error:'模型工具调用过多。',
+      conversation:{...first.conversation,reply:undefined}};
+    f.db.prepare('UPDATE agent_tasks SET data=? WHERE id=?').run(JSON.stringify(failed),task.id);
+    const newest = {...failed,id:crypto.randomUUID()};
+    f.db.prepare('INSERT INTO agent_tasks VALUES (?,?)').run(newest.id,JSON.stringify(newest));
+    await f.restart();
+    assert.equal(turn,6);
+    assert.equal(f.service.task(task.id).status,'failed');
+    const restored = f.service.task(newest.id);
+    assert.equal(restored.retryable,true);
+    assert.equal(restored.status,'interrupted');
+    turn=0;
+    f.control('task.resume',restored);
+    await f.wait(newest.id,t=>t.status==='completed');
+    assert.equal(turn,6);
+  } finally {await f.close();}
+});
+
+test('indexed creation rejects a read mixed with a blueprint before either can execute',async()=>{
+  const f=fixture();
+  try {
+    const id=crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(),f.worldId,[{type:'resource.put',id,worldId:f.worldId,path:'资料.md',mime:'text/markdown',content:encodeText('仅供授权读取')}]));
+    const task=f.prepare('suggest',[{worldId:f.worldId,resourceId:id,version:1}]);
+    let requests=0;
+    f.model.adapter=()=>nativeModel({async *stream(){
+      requests++;
+      yield {type:'tool',id:'a',name:'read_file',arguments:'{"sourceIndex":0,"start":0,"length":2}'};
+      yield {type:'tool',id:'b',name:'suggest_blueprint',arguments:'{}'};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...task,request:{...task.request,phase:'foundation'}});
+    const failed=await f.wait(task.id,t=>t.status==='failed');
+    assert.equal(requests,1);
+    assert.match(failed.error!,/单独/);
+    assert.equal(f.db.prepare('SELECT count(*) FROM agent_proposal_parts').pluck().get(),0);
+    assert.equal(f.repo.read().objects.length,1);
+  }finally{await f.close();}
 });
 
 test('foundation accepts successive batches and links earlier keys without duplicate writes',async()=>{

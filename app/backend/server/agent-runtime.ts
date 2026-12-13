@@ -23,6 +23,7 @@ type Limits = {
   beforeRequest?: () => void;
   maxOutput?: number;
   maxCalls?: number;
+  parallelReads?: ReadonlySet<string>;
   preview?: (text: string, tool?: { name: string; args: string }) => void;
 };
 
@@ -31,15 +32,17 @@ function invalid(): never {
 }
 
 function checkOutput(request: ModelRequest, output: protocol.StreamEventResponseCompleted['response']['output'],
-  maxCalls: number, maxOutput: number) {
+  maxCalls: number, maxOutput: number, parallelReads?: ReadonlySet<string>) {
   const allowed = new Set(request.tools.filter(tool => tool.type === 'function').map(tool => tool.name));
   const ids = new Set<string>();
   let size = 0;
+  let readsOnly = true;
   for (const item of output) {
     if (item.type === 'function_call') {
       if (!item.callId || ids.has(item.callId) || !allowed.has(item.name) || typeof item.arguments !== 'string' ||
           (item.status && item.status !== 'completed')) invalid();
       ids.add(item.callId);
+      if (!parallelReads?.has(item.name)) readsOnly = false;
       size += item.name.length + item.arguments.length + item.callId.length;
     } else if (item.type === 'message') {
       for (const part of item.content) {
@@ -49,7 +52,12 @@ function checkOutput(request: ModelRequest, output: protocol.StreamEventResponse
     } else if (item.type !== 'reasoning') invalid();
   }
   if (size > maxOutput) throw new OutputLimitError();
-  if (ids.size > maxCalls) throw new AppError('MODEL_OUTPUT', '模型工具调用过多。', 422);
+  if (ids.size > maxCalls) {
+    if (!parallelReads?.size) throw new AppError('MODEL_OUTPUT', '模型工具调用过多。', 422);
+    if (!readsOnly) throw new AppError('MODEL_OUTPUT', '读取世界与提交蓝图需要分别单独调用，请继续原任务重试。', 502);
+    // Bound the whole response, including calls that receive a deferral instead of data.
+    if (ids.size > 16) throw new AppError('MODEL_OUTPUT', '一次请求的资料片段过多，请继续原任务分批读取。', 502);
+  }
   if (!size) invalid();
 }
 
@@ -58,7 +66,7 @@ export class OutputLimitError extends AppError {
 }
 
 /** Validate the SDK's completed turn before Runner can dispatch any of its tools. */
-function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCalls = 4, preview }: Limits): Model {
+function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCalls = 4, parallelReads, preview }: Limits): Model {
   return streamingModel(async function* (request) {
     request.signal?.throwIfAborted();
     beforeRequest?.();
@@ -94,7 +102,7 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
             run.toolCalls += output.filter(item => item.type === 'function_call').length;
             logEvent('response', { output, usage: event.response.usage });
           }
-          checkOutput(request, event.response.output, maxCalls, maxOutput);
+          checkOutput(request, event.response.output, maxCalls, maxOutput, parallelReads);
           for (const item of event.response.output) {
             if (item.type === 'function_call') preview?.(text, { name: item.name, args: item.arguments });
           }

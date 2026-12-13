@@ -1,5 +1,5 @@
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool, type AgentInputItem } from '@openai/agents-core';
-import type { SpaceReading } from './space-reading.ts';
+import { readsPerTurn, type SpaceReading } from './space-reading.ts';
 import { z } from 'zod';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { AppError } from '../core/errors.ts';
@@ -37,11 +37,15 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     return reason === 'Invalid JSON input for tool' ? '工具参数不是有效 JSON，请修正语法并重新提交。' : reason;
   }
 
+  const reads = reading?.tools() ?? [];
+  const readInstructions = reading
+    ? '\n单独调用 read_world。每轮可同时调用最多 '+readsPerTurn+' 次资料检索或阅读工具，read_file 每次最多 6000 字符。分轮读取其余片段。单独调用 suggest_blueprint。'
+    : '';
   const agent: TaskAgent = {
-    name: 'WorldForge Creation', instructions: system + (batches ? '\n'+batchInstructions : ''),
-    model: adapter, maxOutput: 85_000, maxCalls: 1,
+    name: 'WorldForge Creation', instructions: system + (batches ? '\n'+batchInstructions : '') + readInstructions,
+    model: adapter, maxOutput: 85_000, maxCalls: 1, parallelReads: new Set(reads.map(read=>read.name)),
     beforeRequest: () => {
-      if (reading) reading.charge(); else verify();
+      if (reading) reading.beginTurn(); else verify();
       preview?.('');
       batches?.stage(correcting ? '正在自动纠正候选结构' : context ? '正在生成世界结构' : '正在准备读取草案和资料');
       correcting = false;
@@ -52,7 +56,7 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     }),
     toolUseBehavior: () => validated
       ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
-    tools: [...reading?.tools() ?? [], tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
+    tools: [...reads, tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
       parameters: z.object({}).strict(), errorFunction: (_run, error) => feedback(error),
       async execute() {
         verify();

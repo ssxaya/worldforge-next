@@ -11,7 +11,13 @@ const number = z.int().nonnegative();
 const keyword = z.string().trim().min(1).max(100);
 const key = (file: { hash: string; format: string }) => file.hash + file.format;
 const label = ({ sourceIndex, path, version, start, end }: Scope) => ({ sourceIndex, path, version, start, end });
+export const readsPerTurn = 4;
 export class SpaceReading {
+  private reads = 0;
+  beginTurn() {
+    this.charge();
+    this.reads = 0;
+  }
   private files: Scope[] = [];
   private byHash = new Map<string, Scope[]>();
   private vector?: SpaceVector;
@@ -167,6 +173,13 @@ export class SpaceReading {
         }}),
       tool({ name:'get_summary',description:'Return headings and opening excerpts from one authorized source.',
         parameters:z.object({sourceIndex:number}),execute:({sourceIndex}) => { this.check(); return this.summary(this.file(sourceIndex)); }}),
-    ];
+    ].map(read => ({
+      ...read,
+      // Runner retains each call ID and sends a paired result even for deferred reads.
+      invoke: (...args: Parameters<typeof read.invoke>) => {
+        if (++this.reads > readsPerTurn) return Promise.resolve('本轮最多读取 '+readsPerTurn+' 份资料或片段，本项未执行，请下一轮重新请求。');
+        return read.invoke(...args);
+      },
+    }));
   }
 }
