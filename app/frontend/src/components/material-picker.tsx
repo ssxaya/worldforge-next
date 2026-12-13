@@ -1,10 +1,18 @@
 import { useRef, useState } from 'react';
-import { FolderPlus, Paperclip, X } from 'lucide-react';
+import { FileText, FolderPlus, Paperclip, X } from 'lucide-react';
 import { fileName, rejected } from '../space-upload.ts';
 import { Button } from './ui/button.tsx';
 import type { Resource } from '../../../contracts/workspace.ts';
 
-export function MaterialPicker({ files, change, locked }: { files: File[]; change(files: File[]): void; locked?: boolean }) {
+export function FileBadge({ path, note }: { path: string; note?: string }) {
+  const name = path.split('/').at(-1) || path;
+  return <span className="material-badge" title={path}>
+    <FileText aria-hidden="true" />
+    <span><strong>{name}</strong><small>{[path.slice(0, -name.length), note].filter(Boolean).join(' · ')}</small></span>
+  </span>;
+}
+
+export function MaterialPicker({ files, change, locked, draft }: { draft?: boolean; files: File[]; change(files: File[]): void; locked?: boolean }) {
   const picker = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const [errors, report] = useState<string[]>([]);
@@ -31,16 +39,19 @@ export function MaterialPicker({ files, change, locked }: { files: File[]; chang
       <input hidden aria-label="添加 TXT 或 Markdown 旧稿、DOCX 或 PDF" type="file" ref={picker} multiple accept=".txt,.md,.markdown,.pdf,.docx" disabled={locked} onChange={e => add(e.target)} />
       <input hidden aria-label="导入整个文件夹" type="file" ref={node => { folder.current = node; if (node) node.webkitdirectory = true; }} multiple disabled={locked} onChange={e => add(e.target)} />
     </div>
-    <p>TXT、Markdown、DOCX、文字 PDF · 每份最多 100 MB</p>
+    {!draft && <p>TXT、Markdown、DOCX、文字 PDF · 每份最多 100 MB</p>}
     {errors.length > 0 && <details><summary>跳过 {errors.length} 份，查看原因</summary>{errors.map((message,i) => <p key={i}>{message}</p>)}</details>}
     {files.length > 0 && <>
-      <p>将保存到空间 · {files.length} 份 · {(files.reduce((n,f) => n + f.size, 0)/1e6).toFixed(2)} MB</p>
-      <p>同路径内容有变化时保留旧版，相同内容跳过。</p>
-      <ul aria-label="待保存的材料">{files.slice(0,50).map(file => <li key={fileName(file)}>{fileName(file)}
-        <Button type="button" size="icon-xs" variant="ghost" aria-label={'移除 ' + file.name} disabled={locked}
+      {!draft && <>
+        <p>将保存到空间 · {files.length} 份 · {(files.reduce((n,f) => n + f.size, 0)/1e6).toFixed(2)} MB</p>
+        <p>同路径内容有变化时保留旧版，相同内容跳过。</p>
+      </>}
+      <ul className={draft ? 'material-attachments' : undefined} aria-label="待保存的材料">{files.slice(0,50).map(file => <li key={fileName(file)}>
+        {draft ? <FileBadge path={fileName(file)} note={file.size < 1024 ** 2 ? Math.ceil(file.size/1024) + ' KB' : (file.size/1024 ** 2).toFixed(1) + ' MB'} /> : fileName(file)}
+        <Button type="button" size="icon-xs" variant="ghost" aria-label={'移除 ' + fileName(file)} disabled={locked}
           onClick={() => change(files.filter(f => f !== file))}><X /></Button></li>)}</ul>
       {files.length > 50 && <p>仅列出前 50 份</p>}
-      <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => change([])}>清空待上传文件</Button>
+      {(!draft || files.length > 1) && <Button className="justify-self-end" type="button" size="xs" variant="ghost" disabled={locked} onClick={() => change([])}>清空待上传文件</Button>}
     </>}
   </div>;
 }

@@ -49,7 +49,8 @@ test('import a folder into space, verify deduplication, version downloads and dr
   await panel.getByText('从当前空间选择',{exact:false}).press('Enter');
   await panel.getByLabel('筛选空间文件').fill('群岛/');
   await panel.getByRole('button',{name:'选中匹配的 2 份'}).click();
-  await panel.getByLabel('整理方式').selectOption('complete');
+  await panel.getByRole('combobox', { name: '整理方式' }).click();
+  await page.getByRole('option', { name: '完整整理' }).click();
   await expect(panel.getByText('本轮使用 2 份材料')).toBeVisible();
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth+1)).toBeTruthy();
   await page.screenshot({path:info.outputPath('space-selection.png')});

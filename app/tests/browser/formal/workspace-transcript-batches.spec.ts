@@ -38,7 +38,8 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await materials.getByLabel('添加 TXT 或 Markdown 旧稿').setInputFiles([1,2,3].map(n => ({
       name: '卷' + n + '.txt', mimeType: 'text/plain', buffer: Buffer.from('潮塔' + n),
     })));
-    await materials.getByLabel('整理方式').selectOption('complete');
+    await materials.getByRole('combobox', { name: '整理方式' }).click();
+    await page.getByRole('option', { name: '完整整理' }).click();
     await materials.getByLabel('每次启动或继续最多调用').fill('3');
     await materials.getByRole('button', { name: '继续构思' }).click();
     await page.getByRole('dialog', { name: '开始构思' }).getByRole('button', { name: '仅生成建议' }).click();

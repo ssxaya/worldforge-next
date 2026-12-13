@@ -12,13 +12,14 @@ import { pathFor, type View } from '../world.ts';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { Textarea } from './ui/textarea.tsx';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx';
 import { fileLabel, ReadStatus } from './live-workspace.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
 import { DraftSuggestions } from './live-collaboration.tsx';
 import { DraftStructure } from './draft-structure.tsx';
-import { MaterialPicker, SpaceSelection } from './material-picker.tsx';
+import { SettingsSelect } from './settings-select.tsx';
+import { FileBadge, MaterialPicker, SpaceSelection } from './material-picker.tsx';
 import { fileName, uploadFiles } from '../space-upload.ts';
 import { materialPattern, maxFiles, type MaterialMode } from '../../../contracts/space-materials.ts';
 import type { CreationRequest } from '../../../contracts/creation-chat.ts';
@@ -267,26 +268,29 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     </DraftStructure>
     {world && !archived && <DraftSuggestions worldId={world.id} onAdopt={openAssistant} />}
     <Dialog open={active && launchStep === 'materials'} onOpenChange={open => { if (!open) changeLaunchStep(); }}>
-      <DialogContent className="ideation-prep" onCloseAutoFocus={event => { event.preventDefault(); restoreLaunchFocus(); }}>
-        <DialogHeader><DialogTitle>构思材料</DialogTitle><DialogDescription>可以补充灵感，也可以带上旧稿一起构思。</DialogDescription></DialogHeader>
+      <DialogContent className="ideation-prep" aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); restoreLaunchFocus(); }}>
+        <DialogHeader><DialogTitle>构思材料</DialogTitle></DialogHeader>
         <div className="draft-materials">
           <label htmlFor={fieldId + '-idea'}>灵感描述</label>
           <Textarea id={fieldId + '-idea'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
             onChange={event => setNotes(event.target.value)} />
-          <MaterialPicker files={files} change={setFiles} locked={locked} />
+          <MaterialPicker draft files={files} change={setFiles} locked={locked} />
           <SpaceSelection files={available} selected={new Set(referenced.map(q => q.resourceId))} toggle={(ids, on) =>
             setSelection(prev => { const next = new Map(prev); ids.forEach(id => next.set(id, on)); return next; })} />
-          {referenced.length > 0 && <ul aria-label="已保存的材料">{referenced.slice(0,20).map((file, index) => <li key={index}>{materialName(file.path)}{'start' in file && file.start !== undefined ? ' · 选段' : ''}</li>)}</ul>}
-          {count > 0 && <fieldset className="material-picker">
-            <legend>本轮使用 {count} 份材料</legend>
-            {total > 0 && <p>原件{sizes.includes(undefined) ? '至少' : '合计'} {(total/1e6).toFixed(2)} MB</p>}
-            <label>整理方式 <select value={options.mode} onChange={e => setOptions({ ...options, mode: e.target.value as MaterialMode['mode'] })}>
-              <option value="quick">快速构思</option><option value="complete">完整整理</option></select></label>
-            <p>{complete ? '分批把所选原文交给模型，逐批提取条目和关系，由你审阅后采纳。' : '从摘要和相关段落开始，按需查证原文。'}</p>
-            <label>每次启动或继续最多调用 <input type="number" min="3" max="10000" value={options.budget || ''} onChange={e => setOptions({ ...options, budget: Number(e.target.value) })} /> 次</label>
+          {referenced.length > 0 && <ul className="material-attachments" aria-label="已保存的材料">{referenced.slice(0,20).map((file, index) => <li key={index}><FileBadge path={file.path} note={'start' in file && file.start !== undefined ? '选段' : '空间'} /></li>)}</ul>}
+          {count > 0 && <fieldset className="material-options" disabled={locked}>
+            <legend className="sr-only">整理设置</legend>
+            <div className="material-total"><span>本轮使用 {count} 份材料</span>
+              {total > 0 && <small>{sizes.includes(undefined) ? '至少 ' : ''}{total < 1000 ? total + ' B' : total < 1e6 ? Math.ceil(total/1000) + ' KB' : (total/1e6).toFixed(2) + ' MB'}</small>}
+            </div>
+            <SettingsSelect label="整理方式" value={options.mode} options={[{ value: 'quick', label: '快速构思' }, { value: 'complete', label: '完整整理' }]}
+              onChange={mode => setOptions({ ...options, mode: mode as MaterialMode['mode'] })} />
+            <label className="material-limit">调用上限
+              <span><input aria-label="每次启动或继续最多调用" type="number" min="3" max="10000" value={options.budget || ''} onChange={e => setOptions({ ...options, budget: Number(e.target.value) })} />次</span>
+            </label>
+            {(!Number.isInteger(options.budget) || options.budget < 3 || options.budget > 10000) && <p role="alert">请输入 3 到 10,000 之间的整数。</p>}
             {model.data?.vectorService && <label><input type="checkbox" checked={options.embeddings === model.data.vectorService} onChange={e => setOptions({ ...options, embeddings: e.target.checked ? model.data?.vectorService : undefined })} /> 另将选中全文和检索词发送给 {model.data.vectorService}，启用语义检索。选段仅用文字检索。</label>}
-            {complete && <p>每份材料至少调用一次，长文每约 12,000 字符分一批，最后还需汇总。达到上限会暂停。</p>}
-            <p>默认只在本机建立文字索引。模型和向量服务可能计费。</p>
+
           </fieldset>}
         </div>
         <ReadStatus {...model} /><ReadStatus {...sources} />
@@ -317,7 +321,3 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     {notice.startsWith('已读取新版本') && <details className="live-box"><summary>查看服务器版本</summary><p>{saved.name}</p><p className="live-notes">{saved.notes}</p></details>}
   </section>;
 });
-
-function materialName(path: string) {
-  return path.split('/').at(-1) ?? path;
-}
