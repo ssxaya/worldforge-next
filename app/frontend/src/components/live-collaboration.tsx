@@ -171,7 +171,8 @@ export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: 
 export function DraftSuggestions({ worldId, onAdopt }: { worldId: string; onAdopt?(): void }) {
   const { view } = useLiveCollaboration();
   const tasks = view?.tasks.filter(item => item.conversation?.worldId === worldId) ?? [];
-  const proposals = tasks.filter(item => item.conversation?.mode === 'suggest' && item.status === 'completed' &&
+  const proposals = tasks.filter(item => !item.adoption && item.conversation && (item.conversation.mode === 'suggest' ||
+    item.conversation.reply?.reviewNotes?.length) && item.status === 'completed' &&
     (item.conversation.reply?.blueprint || item.conversation.reply?.structure));
   if (!proposals.length) return null;
   return <section className="draft-progress" aria-label="AI 建议">

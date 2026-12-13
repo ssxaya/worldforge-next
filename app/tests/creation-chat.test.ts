@@ -163,7 +163,7 @@ test('long manuscript resumes from its saved chunk and a fabricated citation can
         yield { type: 'tool', id: 'p', name: 'suggest_blueprint', arguments: JSON.stringify({
           message: '准备完成', blueprint: '塔', assessment: { established: ['塔'], deferred: [] },
           structure: { entries: [{ key: 'tower', title: '塔', concept: '地点', basis: { kind: 'source', sourceIndex: 0,
-            excerpt: submissions <= 2 ? '并不存在的原句' : '末页印章' } }], relations: [] },
+            excerpt: submissions === 1 ? '并不存在的原句' : '末页印章' } }], relations: [] },
         }) };
       }
       yield { type: 'done', reason: 'stop' };
@@ -176,10 +176,13 @@ test('long manuscript resumes from its saved chunk and a fabricated citation can
     assert.equal(tooLong.retryable, true);
     assert.match(tooLong.error!, /笔记/);
     f.control('task.resume', tooLong);
-    const failed = await f.wait(task.id, t => t.status === 'failed' && t.retryable === false);
-    assert.match(failed.error!, /原句/);
+    const review = await f.wait(task.id, t => t.status === 'completed');
+    assert.match(review.conversation!.reply!.reviewNotes![0]!, /未核实/);
+    assert.equal(review.conversation!.reply!.structure!.entries[0]!.basis?.kind,'candidate');
+    assert.equal(review.receipt,undefined);
+    assert.equal(review.command,undefined);
     assert.deepEqual(offsets, [0, 24000, 24000, 24000, 48000, 72000]);
-    assert.equal(submissions, 2);
+    assert.equal(submissions, 1);
     assert.equal(f.repo.read().objects.length, 1);
     const valid = f.prepare('apply', task.request.quotes);
     f.service.action({ ...valid, request: { ...valid.request, phase: 'foundation' } });
@@ -717,6 +720,37 @@ test('indexed creation resumes a legacy parallel-read failure and pairs simultan
     await f.wait(newest.id,t=>t.status==='completed');
     assert.equal(turn,6);
   } finally {await f.close();}
+});
+
+test('consecutive malformed batches return reviewable partial work and cannot auto-apply', async()=>{
+  const f=fixture();
+  try {
+    const task=f.prepare('apply');
+    let requests=0;
+    f.model.adapter=()=>nativeModel({async *stream(){
+      requests++;
+      if(requests===1) yield {type:'tool',id:'read',name:'read_world',arguments:'{}'};
+      else yield {type:'tool',id:'batch',name:'suggest_blueprint',arguments:JSON.stringify({
+        message:'候选',blueprint:'北境',assessment:{established:['北门'],deferred:[]},
+        structure:{entries:[{key:'gate',title:'北门',concept:'地点',basis:{kind:'candidate'}},
+          {key:'invalid',title:''}],relations:[{source:'invalid',target:'gate',title:'驻守',basis:{kind:'candidate'}}]},
+      })};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...task,request:{...task.request,phase:'foundation'}});
+    const result=await f.wait(task.id,t=>['completed','failed'].includes(t.status));
+    assert.equal(result.status,'completed',result.error);
+    assert.equal(requests,3);
+    assert.equal(f.repo.read().objects.length,1);
+    const reply=result.conversation!.reply!;
+    assert.ok(reply.reviewNotes?.length);
+    assert.equal(reply.structure?.relations.length,0);
+    const adoption={type:'task.adopt' as const,id:crypto.randomUUID(),proposalId:task.id,structure:reply.structure};
+    f.service.action(adoption);
+    await f.wait(adoption.id,t=>t.status==='completed');
+    f.service.action(adoption);
+    assert.equal(f.repo.read().objects.length,2);
+  }finally{await f.close();}
 });
 
 test('indexed creation rejects a read mixed with a blueprint before either can execute',async()=>{

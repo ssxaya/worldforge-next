@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.16.1",
+    "version": "1.17.0",
     "description": "支持手工世界、Wiki、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -2513,6 +2513,14 @@
                                         "options"
                                       ],
                                       "additionalProperties": false
+                                    }
+                                  },
+                                  "reviewNotes": {
+                                    "maxItems": 300,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 600
                                     }
                                   },
                                   "batchCount": {
@@ -6858,6 +6866,14 @@
                                         "options"
                                       ],
                                       "additionalProperties": false
+                                    }
+                                  },
+                                  "reviewNotes": {
+                                    "maxItems": 300,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 600
                                     }
                                   },
                                   "batchCount": {

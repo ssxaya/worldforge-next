@@ -14,7 +14,8 @@ const empty: CreationStructure = { entries: [], relations: [] };
 
 function Basis({ value, quotes }: { value?: CreationBasis; quotes: SourceQuote[] }) {
   if (!value) return null;
-  if (value.kind === 'candidate') return <small>创作候选</small>;
+  if (value.kind === 'candidate') return value.excerpt
+    ? <small>引文未核实 · 模型提供的文字「{value.excerpt}」</small> : <small>创作候选</small>;
   const label = value.kind === 'source' ? `引用资料 ${(value.sourceIndex ?? 0) + 1}` : value.kind === 'idea' ? '本轮想法' : '当前蓝图';
   const quote = value.kind === 'source' && value.sourceIndex !== undefined ? quotes[value.sourceIndex] : undefined;
   if (quote) {
@@ -75,6 +76,7 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
       {blueprint && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setBlueprint('')}>移除蓝图建议</Button>}
       {structure.entries.map((entry, i) => <fieldset key={entry.key} className="live-box" disabled={locked}>
         <legend>{entry.existingId ? '复用已有条目' : '拟新增条目'} {i + 1}</legend>
+        {entry.basis?.kind==='candidate' && entry.basis.excerpt && <Basis value={entry.basis} quotes={[]} />}
         <label>条目名称<Input required readOnly={Boolean(entry.existingId)} value={entry.title} maxLength={120} onChange={event => updateEntry(i, { ...entry, title: event.target.value })} /></label>
         {entry.concept && <label>概念类型<Input required value={entry.concept} maxLength={80} onChange={event => updateEntry(i, { ...entry, concept: event.target.value })} /></label>}
         {!entry.existingId && <label>正文<Textarea value={entry.body ?? ''} maxLength={4000} onChange={event => updateEntry(i, { ...entry, body: event.target.value })} /></label>}
@@ -89,6 +91,7 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
       </fieldset>)}
       {structure.relations.map((relation, i) => <fieldset className="live-box" key={i} disabled={locked}>
         <legend>拟新增关系 {i + 1}</legend>
+        {relation.basis?.kind==='candidate' && relation.basis.excerpt && <Basis value={relation.basis} quotes={[]} />}
         <label>关系名称<Input required value={relation.title} maxLength={120} onChange={event => updateRelation(i, { ...relation, title: event.target.value })} /></label>
         {(['source', 'target'] as const).map(key => <label key={key}>{key === 'source' ? '起点' : '终点'}<select value={relation[key]} onChange={event => updateRelation(i, { ...relation, [key]: event.target.value })}>
           {structure.entries.map(entry => <option key={entry.key} value={entry.key}>{entry.title}</option>)}
@@ -140,6 +143,11 @@ export function CreationProposal({ task, editable = false, onAdopt }: { task: Ag
   if (!conversation || !reply) return null;
   const adopted = view?.tasks.findLast(item => item.adoption?.proposalId === task.id && item.adoption.batch === undefined && !['cancelled', 'conflict', 'failed'].includes(item.status));
   return <>
+    {!!reply.reviewNotes?.length && !adopted?.receipt && <section className="live-box" aria-label="待核实候选">
+      <h3>请核对候选内容</h3>
+      <p>这些建议尚未写入。你可以在下方编辑或移除条目和关系，再申请采纳。</p>
+      <ul>{reply.reviewNotes.map((note,i)=><li key={i}>{note}</li>)}</ul>
+    </section>}
     {conversation.phase && reply.blueprint && <section aria-label="世界雏形"><h3>世界雏形</h3><p className="live-notes">{reply.blueprint}</p></section>}
     {reply.assessment && <section aria-label="雏形完成情况"><h4>已形成的结构</h4><ul>{reply.assessment.established.map((text, i) => <li key={i}>{text}</li>)}</ul>
       {reply.assessment.deferred.length > 0 && <><h4>可稍后完善</h4><ul>{reply.assessment.deferred.map((text, i) => <li key={i}>{text}</li>)}</ul></>}

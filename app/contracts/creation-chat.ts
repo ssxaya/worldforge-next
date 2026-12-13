@@ -19,6 +19,8 @@ export interface CreationRequest {
 }
 
 export interface CreationReply {
+  /** Server-only reasons why this result requires explicit review before adoption. */
+  reviewNotes?: string[];
   message: string;
   blueprint?: string;
   structure?: CreationStructure;

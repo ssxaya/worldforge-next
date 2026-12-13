@@ -201,7 +201,7 @@ export class Collaboration {
           }
           const proposal = this.task(adoption.proposalId);
           const conversation = proposal.conversation;
-          if (proposal.status !== 'completed' || !conversation?.reply || conversation.mode !== 'suggest' ||
+          if (proposal.status !== 'completed' || !conversation?.reply || (conversation.mode !== 'suggest' && (!conversation.reply.reviewNotes?.length || proposal.adoption || proposal.command || proposal.receipt)) ||
               (!conversation.reply.blueprint && !conversation.reply.structure)) {
             fail('TASK_STATE', '只能采纳已完成且尚未应用的蓝图建议。');
           }
@@ -473,8 +473,8 @@ export class Collaboration {
       try {
         this.workspace.queries.assertEditableWorld(request.worldId);
         checkBaseline();
-        if (request.mode === 'apply' && reply.blueprint && !context.canEdit) throw new AppError('MODEL_SOURCE_FORMAT', '当前蓝图必须保留原件，可以改用仅建议。', 422);
-        if (request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply, task.reads);
+        if (!reply.reviewNotes?.length && request.mode === 'apply' && reply.blueprint && !context.canEdit) throw new AppError('MODEL_SOURCE_FORMAT', '当前蓝图必须保留原件，可以改用仅建议。', 422);
+        if (!reply.reviewNotes?.length && request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply, task.reads);
       } catch (error) {
         if (error instanceof AppError && error.status < 500) {
           this.putTask(task.id, { conversation: { ...request, reply }, status: error.code === 'VERSION_CONFLICT' ? 'conflict' : 'failed',

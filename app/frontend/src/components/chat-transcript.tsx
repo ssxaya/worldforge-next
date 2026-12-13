@@ -111,7 +111,7 @@ function ProposalStatus({ task, attempts, worldId, navigate }: Navigation & { ta
   for (const part of written) waiting.delete(part);
   const overall = attempts.filter(item => item.adoption?.batch === undefined);
   const adopted = overall.find(item => item.receipt) ?? overall.at(-1);
-  const suggestion = task.conversation?.mode === 'suggest' && reply?.basedOnRevision !== undefined &&
+  const suggestion = !task.adoption && (task.conversation?.mode === 'suggest' || reply?.reviewNotes?.length) && reply?.basedOnRevision !== undefined &&
     (reply.blueprint || reply.structure?.entries.length);
   return <div className="chat-results">
     {task.receipt && <p>{writeStatus(task)}</p>}

@@ -5,6 +5,7 @@ import { AppError } from '../core/errors.ts';
 import type { WorkspaceRepository } from './workspace.ts';
 import type { CreationConversation } from '../../contracts/creation-chat.ts';
 import { SpaceVector, type Scope, type Hit } from './space-vector.ts';
+import { CitationMismatch } from './creation-batches.ts';
 import { extractBatches } from './space-batches.ts';
 
 const number = z.int().nonnegative();
@@ -121,7 +122,7 @@ export class SpaceReading {
       const offset = this.index.read(file,at,Math.min(file.end,at+65536+excerpt.length)).indexOf(excerpt);
       if (offset >= 0) return at + offset;
     }
-    throw new Error('请引用获准范围内可核对的原句。');
+    throw new CitationMismatch('请引用获准范围内可核对的原句。');
   }
   private hits(query: string, exact: boolean) {
     const hits: Hit[] = [];
