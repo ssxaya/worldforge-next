@@ -1,3 +1,4 @@
+import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
 import { readBatch } from './space-batches.ts';
 import { AgentLog } from './agent-log.ts';
@@ -33,6 +34,7 @@ export class Collaboration {
   constructor(private db: Database.Database, private workspace: WorkspaceRepository, private onPhase?: (id: string, phase: string) => Promise<void>, readonly model = new CreationModel()) {
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS agent_meta(id INTEGER PRIMARY KEY CHECK(id=1), eventId INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS agent_proposal_parts(task TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_reading_notes(taskId TEXT NOT NULL, sourceIndex INTEGER NOT NULL, offset INTEGER NOT NULL, notes TEXT NOT NULL, PRIMARY KEY(taskId,sourceIndex));
         CREATE TABLE IF NOT EXISTS agent_policies(id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -438,6 +440,7 @@ export class Collaboration {
       const reading = indexed ? new SpaceReading(this.db,this.workspace,task.id,request,controller.signal,
         () => { checkAccess(); checkBaseline(); },step => this.putTask(task.id,{ step })) : undefined;
       await reading?.prepare(adapter);
+      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step})) : undefined;
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();
@@ -451,7 +454,7 @@ export class Collaboration {
             this.putTask(task.id, { step });
           })(),
         }, () => { checkAccess(); checkBaseline(); });
-      }, previous, controller.signal, () => context.content, reading?.check ?? checkAccess, showPreview, reading), basedOnRevision: context.revision,
+      }, previous, controller.signal, () => context.content, reading?.check ?? (batches ? ()=>{checkAccess(); checkBaseline();} : checkAccess), showPreview, reading, batches), basedOnRevision: context.revision,
         ...(reading?.result ? { batchCount:reading.result.count, coverage:reading.result.total, candidateCount:reading.result.candidates } : {}) };
       if (reading) reading.check(); else checkAccess();
       let command: AgentTask['command'];
@@ -468,6 +471,7 @@ export class Collaboration {
         throw error;
       }
       this.putTask(task.id, { conversation: { ...request, reply }, partialReply: undefined, command, step: command ? '蓝图建议已准备，核对写入授权' : '回复已保存' });
+      if (batches) this.db.prepare('DELETE FROM agent_proposal_parts WHERE task=?').run(task.id);
     } catch (error) {
       if (controller.signal.reason instanceof AppError) throw controller.signal.reason;
       if (error instanceof AppError && error.code === 'MODEL_TIMEOUT') {

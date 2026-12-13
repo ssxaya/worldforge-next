@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.15.0",
+    "version": "1.16.0",
     "description": "支持手工世界、Wiki、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -2267,7 +2267,7 @@
                                     "type": "object",
                                     "properties": {
                                       "entries": {
-                                        "maxItems": 12,
+                                        "maxItems": 120,
                                         "type": "array",
                                         "items": {
                                           "type": "object",
@@ -2368,7 +2368,7 @@
                                         }
                                       },
                                       "relations": {
-                                        "maxItems": 16,
+                                        "maxItems": 160,
                                         "type": "array",
                                         "items": {
                                           "type": "object",
@@ -3230,7 +3230,7 @@
                                 "type": "object",
                                 "properties": {
                                   "entries": {
-                                    "maxItems": 12,
+                                    "maxItems": 120,
                                     "type": "array",
                                     "items": {
                                       "type": "object",
@@ -3331,7 +3331,7 @@
                                     }
                                   },
                                   "relations": {
-                                    "maxItems": 16,
+                                    "maxItems": 160,
                                     "type": "array",
                                     "items": {
                                       "type": "object",
@@ -4868,7 +4868,7 @@
                         "type": "object",
                         "properties": {
                           "entries": {
-                            "maxItems": 12,
+                            "maxItems": 120,
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -4969,7 +4969,7 @@
                             }
                           },
                           "relations": {
-                            "maxItems": 16,
+                            "maxItems": 160,
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -6612,7 +6612,7 @@
                                     "type": "object",
                                     "properties": {
                                       "entries": {
-                                        "maxItems": 12,
+                                        "maxItems": 120,
                                         "type": "array",
                                         "items": {
                                           "type": "object",
@@ -6713,7 +6713,7 @@
                                         }
                                       },
                                       "relations": {
-                                        "maxItems": 16,
+                                        "maxItems": 160,
                                         "type": "array",
                                         "items": {
                                           "type": "object",
@@ -7575,7 +7575,7 @@
                                 "type": "object",
                                 "properties": {
                                   "entries": {
-                                    "maxItems": 12,
+                                    "maxItems": 120,
                                     "type": "array",
                                     "items": {
                                       "type": "object",
@@ -7676,7 +7676,7 @@
                                     }
                                   },
                                   "relations": {
-                                    "maxItems": 16,
+                                    "maxItems": 160,
                                     "type": "array",
                                     "items": {
                                       "type": "object",

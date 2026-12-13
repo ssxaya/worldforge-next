@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { AppError } from '../core/errors.ts';
 import { runAgent, type TaskAgent } from './agent-runtime.ts';
+import { batchInstructions, proposalParameters, type CreationBatches } from './creation-batches.ts';
 import { modelReplySchema } from './collaboration-schema.ts';
 
 function leadingSuggestionMessage(args: string) {
@@ -13,10 +14,11 @@ function leadingSuggestionMessage(args: string) {
 }
 
 export async function askCreationAgent<Context>(adapter: Model, system: string, input: AgentInputItem[],
-  signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context) => void,
-  phased: boolean, checkAccess: () => void, preview?: (text: string) => void, reading?: SpaceReading) {
+  signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context, partial?:boolean) => void,
+  phased: boolean, checkAccess: () => void, preview?: (text: string) => void, reading?: SpaceReading, batches?:CreationBatches) {
   let context: Context | undefined, validated: CreationReply | undefined, interrupted: unknown;
   let correction = false;
+  let correcting = false;
   function verify() {
     try { checkAccess(); }
     catch (error) { interrupted = error; throw error; }
@@ -27,17 +29,23 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     const reason = error instanceof Error && !(error instanceof z.ZodError || error instanceof SyntaxError)
       ? error.message : '模型返回的蓝图格式无效。';
     if (!phased || correction) {
-      interrupted = new AppError('MODEL_OUTPUT', reason, 422);
+      interrupted = new AppError('MODEL_OUTPUT', reason, batches?.count ? 502 : 422);
       throw interrupted;
     }
     correction = true;
-    return reason;
+    correcting = true;
+    return reason === 'Invalid JSON input for tool' ? '工具参数不是有效 JSON，请修正语法并重新提交。' : reason;
   }
 
   const agent: TaskAgent = {
-    name: 'WorldForge Creation', instructions: system,
+    name: 'WorldForge Creation', instructions: system + (batches ? '\n'+batchInstructions : ''),
     model: adapter, maxOutput: 85_000, maxCalls: 1,
-    beforeRequest: () => { if (reading) reading.charge(); else verify(); preview?.(''); },
+    beforeRequest: () => {
+      if (reading) reading.charge(); else verify();
+      preview?.('');
+      batches?.stage(correcting ? '正在自动纠正候选结构' : context ? '正在生成世界结构' : '正在准备读取草案和资料');
+      correcting = false;
+    },
     preview: preview && ((text, tool) => {
       const message = tool?.name === 'suggest_blueprint' ? leadingSuggestionMessage(tool.args) : undefined;
       if (message || text) preview(message || text);
@@ -48,16 +56,24 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
       parameters: z.object({}).strict(), errorFunction: (_run, error) => feedback(error),
       async execute() {
         verify();
+        batches?.stage('正在读取草案和授权资料');
         try { context ??= await read(); }
         catch (error) { interrupted = error; throw error; }
-        return JSON.stringify(context);
+        return JSON.stringify(batches?.summary ? {...context,savedProposal:batches.summary} : context);
       },
     }), tool({ name: 'suggest_blueprint', description: 'Return the short user-facing message as the first JSON property, followed by any proposed blueprint, Wiki entries, fields, relations and questions for validation.',
-      parameters: modelReplySchema,
+      strict:false, parameters: proposalParameters(phased),
       errorFunction: (_run, error) => feedback(error),
       execute(input) {
         verify();
         if (!context) throw new Error('请先读取当前世界，再提交蓝图。');
+        if (batches) {
+          batches.stage('正在校验条目、关系和原文依据');
+          const result = batches.submit(input,(candidate,partial)=>validate(candidate,context!,partial));
+          if (!result.reply) { correction = false; return result.feedback; }
+          validated = result.reply;
+          return '建议已通过格式与出处校验。';
+        }
         const reply = modelReplySchema.parse(input);
         validate(reply, context);
         validated = reply;
@@ -66,7 +82,7 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     })],
   };
   try {
-    let result = await runAgent(agent, input, reading ? 20 : 5, signal);
+    let result = await runAgent(agent, input, batches ? 30 : reading ? 20 : 5, signal);
     if (phased && !validated && !correction) {
       correction = true;
       result = await runAgent(agent, [...result.history, { role: 'user', content: '请用 suggest_blueprint 返回这一轮的草案成果。' }], 3, signal);
@@ -76,6 +92,10 @@ export async function askCreationAgent<Context>(adapter: Model, system: string, 
     return modelReplySchema.parse({ message: result.finalOutput });
   } catch (error) {
     if (interrupted) throw interrupted;
+    if (batches?.count && (error instanceof MaxTurnsExceededError || error instanceof ModelBehaviorError ||
+        error instanceof AppError && error.code==='MODEL_OUTPUT')) {
+      throw new AppError('MODEL_OUTPUT','已保存 '+batches.count+' 个条目，请继续原任务补齐其余内容。',502);
+    }
     if (signal.aborted) throw new AppError('MODEL_ABORTED', '模型请求已停止。', 502);
     if (error instanceof ModelBehaviorError || error instanceof MaxTurnsExceededError) throw new AppError('MODEL_OUTPUT', '模型未能返回有效的草案建议。', 422);
     throw error;

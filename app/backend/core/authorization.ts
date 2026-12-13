@@ -23,8 +23,13 @@ export const creationStructureSchema = z.object({
   relations: z.array(z.object({ title: z.string().trim().min(1).max(120), source: candidateKey, target: candidateKey, basis: basis.optional() }).strict()).max(16),
   openQuestions: z.array(z.string().trim().min(1).max(300)).max(12).optional(),
 }).strict();
+// The SDK submits small batches. Only the combined, reviewed proposal crosses the adoption API.
+export const proposalStructureSchema = creationStructureSchema.extend({
+  entries: z.array(creationStructureSchema.shape.entries.element).max(120),
+  relations: z.array(creationStructureSchema.shape.relations.element).max(160),
+});
 export const creationAdoptionSchema = z.object({
-  batch: z.int().nonnegative().optional(), proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: creationStructureSchema.optional(),
+  batch: z.int().nonnegative().optional(), proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: proposalStructureSchema.optional(),
 }).strict();
 export const sourceQuoteSchema = z.object({
   worldId: z.string().uuid(), resourceId: z.string().uuid(), version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

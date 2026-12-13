@@ -601,3 +601,80 @@ test('complete space extraction uses SDK tools, respects selection and resumes b
     assert.equal(repo.read().objects.length,2);
   } finally { await f.close(); }
 });
+
+test('foundation keeps valid candidates across a malformed batch, restart and cross-batch adoption', async () => {
+  const f = fixture();
+  try {
+    const task = f.prepare('suggest');
+    const basis = { kind:'candidate' };
+    const entries = Array.from({length:32}, (_,i) => ({ key:'n'+i, title:'城镇'+i, concept:'城市', basis }));
+    const relations = Array.from({length:30}, (_,i) => ({ source:'n'+i, target:'n'+(i+1), title:'相邻', basis }));
+    const fields = Array.from({length:8}, (_,i) => ({ name:'特征'+i, value:'海港' }));
+    const header = { message:'已整理', blueprint:'列岛', assessment:{ established:['列岛'], deferred:[] } };
+    let round = 0;
+    const requests: ModelRequest[] = [];
+    f.model.adapter = () => nativeModel({ async *stream(request) {
+      requests.push(request);
+      if (!request.messages.some(m => m.role === 'tool')) {
+        yield {type:'tool', id:'r', name:'read_world', arguments:'{}'};
+      } else {
+        round++;
+        if (round === 2) throw new AppError('MODEL_NETWORK','断开',502);
+        const payload = round === 1
+          ? { ...header, structure:{entries:entries.map((e,i) => i===4 ? {...e,fields} : e), relations} }
+          : { message:'已修正', structure:{entries:[{...entries[4],fields:fields.slice(0,6)}],relations:[]} };
+        yield {type:'tool', id:'b', name:'suggest_blueprint', arguments:JSON.stringify(payload)};
+      }
+      yield {type:'done', reason:'stop'};
+    }});
+    f.service.action({...task, request:{...task.request,phase:'foundation'}});
+    const failed = await f.wait(task.id,t=>t.status==='failed');
+    assert.equal(failed.retryable,true);
+    const params = requests[0]!.tools!.find(t=>t.name==='suggest_blueprint')!.parameters;
+    assert.match(JSON.stringify(params),/"maxItems":12/);
+    const feedback = requests.at(-1)!.messages.at(-1)!.content;
+    assert.match(feedback,/entries.*32.*12/);
+    assert.match(feedback,/relations.*30.*16/);
+    assert.match(feedback,/entries\[4\].fields.*8.*6/);
+    assert.equal(f.repo.read().objects.length,1);
+    await f.restart();
+    f.control('task.resume',f.service.task(task.id));
+    const result = await f.wait(task.id,t=>t.status==='completed');
+    assert.match(requests.at(-1)!.messages.at(-1)!.content,/n31/);
+    const {blueprint,structure} = result.conversation!.reply!;
+    assert.equal(blueprint,header.blueprint);
+    assert.equal(structure?.entries.length,32);
+    assert.equal(structure.relations.length,30);
+    assert.equal(f.repo.read().objects.length,1);
+    const adopt = {type:'task.adopt' as const, id:crypto.randomUUID(), proposalId:task.id,blueprint,structure};
+    f.service.action(adopt);
+    await f.wait(adopt.id,t=>t.status==='completed');
+    f.service.action(adopt);
+    assert.equal(f.repo.read().objects.length,63);
+  } finally {await f.close();}
+});
+
+test('foundation accepts successive batches and links earlier keys without duplicate writes',async()=>{
+  const f=fixture();
+  try {
+    const task=f.prepare('suggest');
+    const basis={kind:'candidate'};
+    const a={key:'a',title:'海岛',concept:'地点',basis};
+    const b={key:'b',title:'渡船',concept:'物品',basis};
+    let n=0;
+    f.model.adapter=()=>nativeModel({async *stream(){
+      n++;
+      if(n===1) yield {type:'tool',id:'r',name:'read_world',arguments:'{}'};
+      else yield {type:'tool',id:'b'+n,name:'suggest_blueprint',arguments:JSON.stringify(n===2
+        ? {message:'第一批',more:true,structure:{entries:[a],relations:[]}}
+        : {message:'完成',blueprint:'海上',assessment:{established:['航线'],deferred:[]},structure:{entries:[b],relations:[{source:'b',target:'a',title:'前往',basis}]}})};
+      yield {type:'done',reason:'stop'};
+    }});
+    f.service.action({...task,request:{...task.request,phase:'foundation'}});
+    const result=await f.wait(task.id,t=>['failed','completed'].includes(t.status));
+    assert.equal(result.status,'completed',result.error);
+    assert.equal(result.conversation?.reply?.structure?.entries.length,2);
+    assert.equal(result.conversation?.reply?.structure?.relations.length,1);
+    assert.equal(n,3);
+  } finally {await f.close();}
+});
