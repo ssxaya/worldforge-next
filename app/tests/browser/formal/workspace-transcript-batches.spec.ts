@@ -54,10 +54,11 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await resume.click();
     const batches = page.getByRole('region', { name: '分批整理结果' });
     await expect(batches).toContainText('完整整理 · 3 批');
+    const editor = page.getByRole('dialog', { name: /编辑并采纳建议/ });
     const propose = async (name: string) => {
       await batches.getByText('编辑并采纳建议').click();
-      await batches.getByLabel('条目名称').fill(name);
-      await batches.getByRole('button', { name: '采纳并申请写入' }).click();
+      await editor.getByLabel('条目名称').fill(name);
+      await editor.getByRole('button', { name: '采纳并申请写入' }).click();
       await expect(dock.getByRole('heading', { name: '等待授权' })).toBeVisible();
     };
     await expect(dock.locator('.user-message')).toHaveCount(1);
@@ -75,8 +76,8 @@ test('complete extraction keeps one turn and independent batch receipts across r
     expect(tasks.slice(1).every(t => t.adoption?.proposalId === tasks[0]!.id)).toBe(true);
     await batches.getByRole('button', { name: '下一批' }).click();
     await batches.getByText('编辑并采纳建议').click();
-    await batches.getByLabel('条目名称').fill('待确认的塔');
-    await expect(batches.getByRole('button', { name: '采纳并申请写入' })).toBeDisabled();
+    await editor.getByLabel('条目名称').fill('待确认的塔');
+    await expect(editor.getByRole('button', { name: '采纳并申请写入' })).toBeDisabled();
     await page.reload();
     await page.getByRole('button', { name: 'AI', exact: true }).click();
     await expect(dock.getByRole('heading', { name: '等待授权' })).toBeVisible();

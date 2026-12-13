@@ -46,8 +46,11 @@ test('partial apply result is editable, with no verified link for a paraphrase',
   await expect(panel.locator('a')).toHaveCount(0);
   await page.setViewportSize({width:390,height:820});
   await panel.getByText('编辑并采纳建议',{exact:true}).press('Enter');
-  await panel.getByLabel('条目名称').fill('新港');
-  await expect(panel.getByLabel('条目名称')).toHaveValue('新港');
-  await expect(panel.getByRole('button',{name:'采纳并申请写入'})).toBeEnabled();
+  const editor = page.getByRole('dialog', { name: /编辑并采纳建议/ });
+  await editor.getByLabel('条目名称').fill('新港');
+  await expect(editor.getByLabel('条目名称')).toHaveValue('新港');
+  await expect(editor.getByRole('button',{name:'采纳并申请写入'})).toBeEnabled();
+  expect(await editor.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  await page.keyboard.press('Escape');
   expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
 });

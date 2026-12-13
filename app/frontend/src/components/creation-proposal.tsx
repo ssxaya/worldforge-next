@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react';
+import { BookOpen, ChevronDown, ChevronUp, FileText, Network } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog.tsx';
+import { SettingsSelect } from './settings-select.tsx';
+import { useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ApiClientError } from '../../../client/index.ts';
 import type { AgentAction, AgentTask } from '../../../contracts/collaboration.ts';
 import type { CreationBasis, CreationStructure, SourceQuote } from '../../../contracts/creation-chat.ts';
@@ -40,17 +43,57 @@ function ProposedStructure({ structure, quotes }: { structure: CreationStructure
   </>;
 }
 
+function SuggestionPreview({ children }: { children: ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const [long, setLong] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const node = body.current!;
+    const observer = new ResizeObserver(() => setLong(node.scrollHeight > 232));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="suggestion-preview">
+    <div id={id} className="suggestion-clip" data-collapsed={long && !expanded || undefined}
+      onFocusCapture={() => setExpanded(true)}>
+      <div ref={body} className="suggestion-summary">{children}</div>
+    </div>
+    {long && <Button size="xs" type="button" variant="ghost" aria-controls={id} aria-expanded={expanded}
+      onClick={event => {
+        if (expanded) event.currentTarget.parentElement?.scrollIntoView({ block: 'start' });
+        setExpanded(!expanded);
+      }}>{expanded ? <ChevronUp /> : <ChevronDown />}{expanded ? '收起' : '查看更多'}</Button>}
+  </div>;
+}
+
 function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: number; onAdopt?(): void }) {
   const reply = task.conversation!.reply!;
   const { act, view } = useLiveCollaboration();
   const awaitingWrite = !!reply.batchCount || batch !== undefined
     ? view?.tasks.some(item => item.adoption?.proposalId === task.id && !item.receipt &&
       !['failed', 'conflict', 'cancelled'].includes(item.status)) : false;
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const pane = useRef<HTMLDivElement>(null);
   const [blueprint, setBlueprint] = useState(reply.blueprint ?? '');
   const [structure, setStructure] = useState(reply.structure ?? empty);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<Extract<AgentAction, { type: 'task.adopt' }> | undefined>(undefined);
+  const showBlueprint = batch === undefined && !task.conversation?.workbench;
+  const sections = [
+    ...(showBlueprint ? [{ name: '建议蓝图', icon: BookOpen }] : []),
+    ...structure.entries.map((entry, i) => ({ name: entry.title || '条目 ' + (i + 1), icon: FileText })),
+    ...structure.relations.map((relation, i) => ({ name: relation.title || '关系 ' + (i + 1), icon: Network })),
+  ];
+  function jump(index: number) {
+    const target = pane.current?.children.item(index);
+    if (!(target instanceof HTMLElement)) return;
+    target.scrollIntoView({ block: 'start' });
+    target.querySelector<HTMLElement>('input,textarea,button')?.focus({ preventScroll: true });
+    setActive(index);
+  }
   const locked = busy || Boolean(pending.current);
   const hasChanges = Boolean(blueprint.trim() || structure.entries.length);
   const updateEntry = (index: number, entry: CreationStructure['entries'][number]) => setStructure(old => ({
@@ -63,17 +106,30 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
     if (busy || awaitingWrite) return;
     pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, batch, blueprint: blueprint.trim() || undefined, structure };
     setBusy(true); setError('');
-    try { await act(pending.current); pending.current = undefined; onAdopt?.(); }
+    try { await act(pending.current); pending.current = undefined; setOpen(false); onAdopt?.(); }
     catch (cause) {
       if (cause instanceof ApiClientError && cause.status < 500) pending.current = undefined;
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
-  return <details className="live-box">
-    <summary>编辑并采纳建议</summary>
-    <form className="grid gap-3" onSubmit={event => { event.preventDefault(); void apply(); }}>
-      {batch === undefined && !task.conversation?.workbench && <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>}
-      {blueprint && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setBlueprint('')}>移除蓝图建议</Button>}
+  return <Dialog open={open} onOpenChange={next => { if (!busy) { setOpen(next); setActive(0); } }}>
+    <DialogTrigger asChild><Button className="justify-self-start" variant="outline" size="sm">编辑并采纳建议</Button></DialogTrigger>
+    <DialogContent className="proposal-dialog" aria-describedby={undefined} showCloseButton={!busy}>
+      <DialogHeader><DialogTitle>编辑并采纳建议{batch !== undefined && ' · 第 ' + (batch + 1) + ' 批'}</DialogTitle></DialogHeader>
+      <form className="proposal-layout" onSubmit={event => { event.preventDefault(); void apply(); }}>
+        <nav aria-label="建议目录">
+          {sections.map(({ name, icon: Icon }, i) => <Button key={i} type="button" variant="ghost" size="sm"
+            title={name} aria-current={i === Math.min(active, sections.length - 1) ? 'true' : undefined}
+            onClick={() => jump(i)}><Icon /><span>{name}</span></Button>)}
+        </nav>
+        <div className="proposal-pane" ref={pane} onFocusCapture={event => {
+          const index = Array.from(event.currentTarget.children).findIndex(child => child.contains(event.target));
+          if (index >= 0) setActive(index);
+        }}>
+      {showBlueprint && <div className="proposal-blueprint">
+        <label>建议蓝图<Textarea value={blueprint} disabled={locked} maxLength={64000} onChange={event => setBlueprint(event.target.value)} /></label>
+        {blueprint && <Button type="button" variant="ghost" size="sm" disabled={locked} onClick={() => setBlueprint('')}>移除蓝图建议</Button>}
+      </div>}
       {structure.entries.map((entry, i) => <fieldset key={entry.key} className="live-box" disabled={locked}>
         <legend>{entry.existingId ? '复用已有条目' : '拟新增条目'} {i + 1}</legend>
         {entry.basis?.kind==='candidate' && entry.basis.excerpt && <Basis value={entry.basis} quotes={[]} />}
@@ -93,16 +149,22 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
         <legend>拟新增关系 {i + 1}</legend>
         {relation.basis?.kind==='candidate' && relation.basis.excerpt && <Basis value={relation.basis} quotes={[]} />}
         <label>关系名称<Input required value={relation.title} maxLength={120} onChange={event => updateRelation(i, { ...relation, title: event.target.value })} /></label>
-        {(['source', 'target'] as const).map(key => <label key={key}>{key === 'source' ? '起点' : '终点'}<select value={relation[key]} onChange={event => updateRelation(i, { ...relation, [key]: event.target.value })}>
-          {structure.entries.map(entry => <option key={entry.key} value={entry.key}>{entry.title}</option>)}
-        </select></label>)}
+        {(['source', 'target'] as const).map(key => <SettingsSelect key={key} label={key === 'source' ? '起点' : '终点'}
+          disabled={locked} value={relation[key]} onChange={value => updateRelation(i, { ...relation, [key]: value })}
+          options={structure.entries.map(entry => ({ value: entry.key, label: entry.title }))} />)}
         <Button type="button" variant="ghost" size="sm" onClick={() => setStructure(old => ({ ...old, relations: old.relations.filter((_, index) => index !== i) }))}>移除此关系建议</Button>
       </fieldset>)}
+        {!sections.length && <p>已移除全部建议。</p>}
+        </div>
+        <footer>
       {error && <p role="alert">{error}</p>}
       {awaitingWrite && <p>上一笔采纳仍在等待写入，收到回执后可继续提交。</p>}
-      <Button type="submit" disabled={busy || awaitingWrite || !hasChanges}>{pending.current ? '核对并重试原申请' : '采纳并申请写入'}</Button>
-    </form>
-  </details>;
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>暂时关闭</Button>
+      <Button type="submit" size="sm" disabled={busy || awaitingWrite || !hasChanges}>{pending.current ? '核对并重试原申请' : '采纳并申请写入'}</Button>
+        </footer>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }
 
 function Batches({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
@@ -127,8 +189,8 @@ function Batches({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
     </div>
     {error && <Button variant="ghost" onClick={retry}>{error} · 重试</Button>}
     {data && <>
-      <p>{data.path} · {data.start+1}–{data.end}</p><p>{data.notes}</p>
-      <ProposedStructure structure={data.structure} quotes={conversation.quotes} />
+      <p>{data.path} · {data.start+1}–{data.end}</p><SuggestionPreview key={part}><p>{data.notes}</p>
+      <ProposedStructure structure={data.structure} quotes={conversation.quotes} /></SuggestionPreview>
       {adopted ? <a href={pathFor(conversation.worldId,'tasks',adopted.id)}>{adopted.receipt ? '本批已采纳' : '查看写入进度'}</a>
         : data.structure.entries.length > 0 && <ProposalEditor key={part} batch={part} task={{...task,conversation:{...conversation,
           reply:{message:data.notes,structure:data.structure,basedOnRevision:reply.basedOnRevision}}}} onAdopt={onAdopt} />}
@@ -148,6 +210,7 @@ export function CreationProposal({ task, editable = false, onAdopt }: { task: Ag
       <p>这些建议尚未写入。你可以在下方编辑或移除条目和关系，再申请采纳。</p>
       <ul>{reply.reviewNotes.map((note,i)=><li key={i}>{note}</li>)}</ul>
     </section>}
+    <SuggestionPreview>
     {conversation.phase && reply.blueprint && <section aria-label="世界雏形"><h3>世界雏形</h3><p className="live-notes">{reply.blueprint}</p></section>}
     {reply.assessment && <section aria-label="雏形完成情况"><h4>已形成的结构</h4><ul>{reply.assessment.established.map((text, i) => <li key={i}>{text}</li>)}</ul>
       {reply.assessment.deferred.length > 0 && <><h4>可稍后完善</h4><ul>{reply.assessment.deferred.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
@@ -156,8 +219,9 @@ export function CreationProposal({ task, editable = false, onAdopt }: { task: Ag
       <a href={pathFor(quote.worldId, 'space', quote.resourceId, quote.version, quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined)}>引用资料 {i + 1} · v{quote.version}</a>
     </li>)}</ul>}
     {conversation.quotes.length > 20 && <p>共 {conversation.quotes.length} 份材料，列出前 20 份。可通过条目依据查看对应原文。</p>}
-    {editable && !!reply.batchCount && <Batches task={task} onAdopt={onAdopt} />}
     {reply.structure && !adopted?.receipt && <ProposedStructure structure={reply.structure} quotes={conversation.quotes} />}
+    </SuggestionPreview>
+    {editable && !!reply.batchCount && <Batches task={task} onAdopt={onAdopt} />}
     {adopted && <p className="wiki-note">{adopted.receipt ? '建议已采纳' : '已申请写入，可在右侧处理授权。'}</p>}
     {adopted && <a href={pathFor(conversation.worldId, 'tasks', adopted.id)}>查看采纳任务</a>}
     {editable && !adopted && reply.basedOnRevision !== undefined && (reply.blueprint || !!reply.structure?.entries.length) && <ProposalEditor key={task.id} task={task} onAdopt={onAdopt} />}
