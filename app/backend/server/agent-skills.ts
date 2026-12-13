@@ -23,7 +23,7 @@ export const skills = {
 export type SkillId = keyof typeof skills;
 
 export function taskSkills(mode: 'creation' | 'world', canCheck: boolean,
-  saved: { name: string; version: number }[] = [], onLoad?: (name: SkillId) => void) {
+  saved: { name: string; version: number }[] = [], onLoad?: (name: SkillId) => void, ready: () => boolean = () => true) {
   const loaded = new Set<SkillId>();
   if (mode === 'creation') loaded.add('world-ideation');
   const check = skills['source-check'];
@@ -36,12 +36,15 @@ export function taskSkills(mode: 'creation' | 'world', canCheck: boolean,
   if (fixed && canCheck && mode === 'world') loaded.add(check.name);
   const initial = [...loaded].map(id => skills[id].body);
   const dynamic = canCheck && !fixed;
-  if (dynamic && !loaded.has(check.name)) initial.push('需要核对时，单独调用 load_skill，name 为 source-check。' + check.description);
+  if (dynamic && !loaded.has(check.name)) initial.push(check.description + (mode === 'world'
+    ? '先读取至少两份不同资料。用户要求提议检查时，必须调用工具创建可点击的检查提议，文字回复不能替代。取得证据后单独调用 load_skill({"name":"source-check"})，再用 propose_check 返回提议。'
+    : '需要核对时，单独调用 load_skill，name 为 source-check。'));
   return {
     loaded,
     instructions: initial.join('\n'),
     tools: () => dynamic ? [tool({
-      name: 'load_skill', description: '单独加载内置方法 source-check。只能按名称选择，不能扩大授权范围。',
+      name: 'load_skill', description: '加载 source-check 核对原文。要向用户提议一致性检查，必须先单独调用本工具。只能按名称选择，不能扩大授权范围。',
+      isEnabled: ready,
       parameters: z.object({ name: z.string().min(1).max(64) }).strict(),
       errorFunction: (_context, error) => {
         if (error instanceof AppError) throw error;

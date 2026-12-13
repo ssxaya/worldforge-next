@@ -70,7 +70,7 @@ test('concurrent worlds with identically named entries keep tools and evidence s
       });
       const result = await askWorldAgent(model.adapter(), reader, { search: () => true, read: () => true, beforeRequest() {} },
         '法师塔', new AbortController().signal, undefined, { proposeCheck: first });
-      const expected = ['search_world', 'read_version', ...(first ? ['load_skill'] : [])];
+      const expected = ['search_world', 'read_version'];
       assert.deepEqual(calls, [expected, expected]);
       assert.deepEqual(result.evidence.map(e => [e.worldId, e.resourceId, e.excerpt]), [[worldId, first ? f.approved : f.foreign, first ? claim : foreignText]]);
     }));
@@ -80,10 +80,13 @@ test('concurrent worlds with identically named entries keep tools and evidence s
 test('protection or a version change after loading stops cached evidence before the next request', async () => {
   for (const protect of [true, false]) {
     const f = await fixture();
+    const extra = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: extra, worldId: f.worldId, path: '资料/新稿.md',
+      mime: 'text/markdown', content: encodeText('另一份资助记录') }]));
     let calls = 0;
     const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async () => {
-      if (++calls === 1) return toolCall('load', 'load_skill', { name: 'source-check' });
-      if (calls === 2) return toolCall('lookup', 'search_world', { query: '资助' });
+      if (++calls === 1) return toolCall('lookup', 'search_world', { query: '资助' });
+      if (calls === 2) return toolCall('load', 'load_skill', { name: 'source-check' });
       if (protect) service.action({ type: 'protection.set', target: { kind: 'resource', id: f.approved }, enabled: true, expectedVersion: 0 });
       else {
         const state = f.repo.read();
@@ -141,19 +144,19 @@ test('dynamic skill activation is isolated, resumable, charged and gated on veri
     offered.push(body.tools.map((t: {function:{name:string}}) => t.function.name));
     assert.doesNotMatch(body.messages[0].content, /admin_write/);
     switch (++step) {
-      case 1: return toolCall('a', 'load_skill', { name: '../SKILL.md' });
+      case 1: return toolCall('d', 'search_world', { query: '协会' });
       case 2:
+        assert.match(body.messages.at(-1).content, /admin_write/);
+        return toolCall('a', 'load_skill', { name: '../SKILL.md' });
+      case 3:
         assert.match(body.messages.at(-1).content, /不在/);
         return toolCall('b', 'load_skill', { name: 'source-check' });
-      case 3:
+      case 4:
         assert.match(body.messages.at(-1).content, /逐份对照/);
         return toolCall('c', 'load_skill', { name: 'source-check' });
-      case 4:
+      case 5:
         assert.match(body.messages.at(-1).content, /已加载/);
         assert.equal(JSON.stringify(body).split('逐份对照').length, 2);
-        return toolCall('d', 'search_world', { query: '协会' });
-      case 5:
-        assert.match(body.messages.at(-1).content, /admin_write/);
         return new Response('', { status: 503 });
       case 6:
         assert.match(body.messages[0].content, /逐份对照/);
@@ -184,8 +187,9 @@ test('dynamic skill activation is isolated, resumable, charged and gated on veri
     assert.equal(completed.worldAgent?.executor, 'agents-sdk-v1');
     assert.equal(completed.worldAgent.toolProgress?.calls, 6);
     assert.equal(completed.worldAgent.reply?.check?.sources.length, 2);
-    assert.deepEqual(offered.map(names => names.includes('propose_check')), [false, false, false, false, true, true, true, true]);
+    assert.deepEqual(offered.map(names => names.includes('propose_check')), [false, false, false, true, true, true, true, true]);
     assert.ok(offered.every(names => !names.includes('admin_write')));
+    assert.ok(!offered[0]!.includes('load_skill') && offered[1]!.includes('load_skill'));
     assert.equal(service.tasks().length, 1);
     const next = crypto.randomUUID(), other = crypto.randomUUID();
     service.action({ type: 'session.create', id: other, name: '新会话' });
@@ -198,13 +202,15 @@ test('dynamic skill activation is isolated, resumable, charged and gated on veri
 test('one response cannot combine skill loading with other calls or forge a disabled tool', async () => {
   const f = await fixture();
   try {
+    const priorEvidence = await Promise.all([f.approved, f.protectedId].map(async resourceId =>
+      (await f.reader.read({ resourceId, version: 1 }, 0, 40))!));
     for (const names of [['load_skill','search_world'], ['load_skill','propose_check'], ['propose_check'], ['search_world','search_world']]) {
       let invoked = false;
       const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async () =>
         frame({ tool_calls: names.map((name, index) => ({ index, id: names[0] === 'search_world' ? 'duplicate' : 'x' + index,
           function: { name, arguments: '{}' } })) }, 'tool_calls'));
       await assert.rejects(askWorldAgent(model.adapter(), f.reader, { search: () => true, read: () => true, beforeRequest() {} },
-        '检查', new AbortController().signal, undefined, { proposeCheck: true, onProgress: () => { invoked = true; } }), AppError);
+        '检查', new AbortController().signal, undefined, { proposeCheck: true, priorEvidence, onProgress: () => { invoked = true; } }), AppError);
       assert.equal(invoked, false);
     }
   } finally { await f.close(); }
