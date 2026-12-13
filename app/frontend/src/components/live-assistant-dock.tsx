@@ -3,11 +3,13 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react"
 import {
   ArrowUp,
+  ArrowDown,
   FileText,
   Paperclip,
   Square,
@@ -33,6 +35,44 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 export type { Quote };
 
 const ChatTranscript = lazy(() => import('./chat-transcript.tsx'));
+
+// Radix owns the only vertical viewport, including the live status below the thread.
+function ConversationScroll({ children }: { children: React.ReactNode }) {
+  const body = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLElement | null>(null);
+  const [reading, setReading] = useState(false);
+  useLayoutEffect(() => {
+    const content = body.current!;
+    const scroll = content.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.current = scroll;
+    let following = true;
+    function onScroll() {
+      following = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 12;
+      setReading(!following);
+    }
+    const observer = new ResizeObserver(() => {
+      if (following) scroll.scrollTop = scroll.scrollHeight;
+      else if (scroll.scrollHeight <= scroll.clientHeight + 12) onScroll();
+    });
+    observer.observe(content);
+    observer.observe(scroll);
+    scroll.addEventListener('scroll', onScroll);
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener('scroll', onScroll);
+    };
+  }, []);
+  return <div className="conversation-panel">
+    <ScrollArea className="assistant-scroll">
+      <div ref={body} className="conversation">{children}</div>
+    </ScrollArea>
+    {reading && <Button type="button" variant="secondary" size="sm" className="chat-latest" onClick={() => {
+      const scroll = viewport.current!;
+      scroll.scrollTop = scroll.scrollHeight;
+      scroll.focus({ preventScroll: true });
+    }}><ArrowDown />回到最新消息</Button>}
+  </div>;
+}
 
 export function LiveAssistantDock({
   floating,
@@ -117,18 +157,29 @@ export function LiveAssistantDock({
     } : undefined);
   }
   const composer = useRef<HTMLTextAreaElement>(null);
+  function followUp(text: string) {
+    if (locked || !composer.current) return;
+    const prefix = draft.message ? draft.message + '\n\n' : '';
+    const excerpt = Array.from(text.slice(0, 480)).slice(0, 240).join('');
+    const next = prefix + '关于「' + excerpt + (excerpt.length < text.length ? '…' : '') + '」，我想追问：';
+    if (next.length > composer.current.maxLength) {
+      edit({ error: '输入框剩余空间不足，请先缩短草稿再追问。' });
+    } else {
+      edit({ message: next, error: '' });
+    }
+    composer.current.focus();
+  }
   function openRoute(route: string) {
     navigate(route);
     if (!floating && matchMedia('(max-width: 840px)').matches) close();
   }
   return <AssistantFrame floating={floating} toggleFloating={toggleFloating} close={close}>
-      <ScrollArea className="assistant-scroll">
-        <div className="conversation">
+      <ConversationScroll key={worldId + ':' + sessionId}>
           <CollaborationStatus />
           {!worldId && <p>打开已保存的世界或草案后，可以开始共创。</p>}
           {worldId && <>
             {tasks.length > 0 && <Suspense fallback={<p role="status">正在打开对话…</p>}><ChatTranscript key={worldId + ':' + sessionId}
-              tasks={tasks} currentTask={latest?.id} worldId={worldId} files={files} entries={entries} navigate={openRoute}
+              followUp={locked ? undefined : followUp} tasks={tasks} currentTask={latest?.id} worldId={worldId} files={files} entries={entries} navigate={openRoute}
               modelRevision={model.data?.configured ? model.data.revision : undefined} /></Suspense>}
             {draft.busy && <p role="status">{worldAgent ? '正在发送…' : '正在启动构思…'}</p>}
             {latest && !pendingChoices && latest.status !== "completed" && <div className="assistant-task-state" data-task-id={latest.id}>
@@ -146,8 +197,7 @@ export function LiveAssistantDock({
               {latest.status === "paused" && <Button size="sm" variant="ghost" disabled={controlBusy} onClick={() => void control("task.cancel")}>结束本轮</Button>}
             </div>}
           </>}
-        </div>
-      </ScrollArea>
+      </ConversationScroll>
       <footer className="assistant-footer">
         {pendingChoices ? <TaskPermission key={latest.id} task={latest} inChat /> :
           !worldAgent && replyTask && questions.length > 0 && <QuestionCard key={replyTask.id} questions={questions}

@@ -10,6 +10,11 @@ test('formal graph references launch a check shared by assistant, space and task
   const finish = new Promise<void>(resolve => { release = resolve; });
   const longPath = '档案/' + 'TowerRecord'.repeat(15) + '.md';
   const old = '魔法协会只负责资助法师塔。' + 'FoundingCharter'.repeat(11), newer = '魔法协会负责管理法师塔。';
+  const code = 'const name = "' + '潮塔'.repeat(32) + '";';
+  const markdown = ['## 新稿明确写了管理。', '- 魔法协会', '- 法师塔', '',
+    '| 地点 | 年份 | 职责 | 资金 | 备注 |', '| --- | --- | --- | --- | --- |', '| 潮塔 | 1221 | 管理 | 待查 | 未署名 |', '',
+    '~~~js', code, '~~~', '', '![示意图](https://example.org/chart.png) [来源](https://example.org/doc)',
+    '', '[忽略](javascript:alert(1)) <img src="/unexpected">', '', 'https://example.org/' + 'a'.repeat(280)].join('\n');
   let interpretationCount = 0;
   const provider = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -28,7 +33,7 @@ test('formal graph references launch a check shared by assistant, space and task
       const followUp = input.messages.some((m: {role: string; content: string}) => m.role === 'user' && m.content.includes('只查新稿'));
       if (followUp) {
         calls = tools.length === 0;
-        delta = calls ? search('search', 'search_world', { query: '负责管理' }) : { content: '新稿明确写了管理。' };
+        delta = calls ? search('search', 'search_world', { query: '负责管理' }) : { content: markdown };
       } else {
         calls = tools.length < 2;
         delta = tools.length === 0 ? search('search', 'search_world', { query: '魔法协会' }) : tools.length === 1
@@ -85,7 +90,51 @@ test('formal graph references launch a check shared by assistant, space and task
     await expect(results.nth(1).getByRole('list', { name: '原文证据' })).toContainText(newer);
     await expect(results.nth(1)).not.toContainText(old);
     await expect(results.nth(1).getByRole('button', { name: '同意并开始检查' })).toHaveCount(0);
-    await results.nth(1).getByRole('link', { name: /新稿.md/ }).click();
+    const answer = results.nth(1);
+    const dock = page.locator('.assistant-dock');
+    const viewport = dock.locator('[data-slot="scroll-area-viewport"]').first();
+    await expect(answer.getByRole('table')).toBeVisible();
+    await expect(answer.locator('img, a[href^="javascript"]')).toHaveCount(0);
+    await expect(answer.getByRole('link', { name: '来源' })).toHaveAttribute('rel', 'noopener noreferrer');
+    await expect.poll(() => viewport.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (value: string) => { document.body.dataset.copied = value; },
+    } }));
+    await answer.getByRole('button', { name: '复制回复' }).click();
+    await expect(page.locator('body')).toHaveAttribute('data-copied', markdown);
+    await answer.getByRole('button', { name: '复制代码' }).click();
+    expect((await page.locator('body').getAttribute('data-copied'))?.trim()).toBe(code);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    await answer.getByRole('button', { name: '复制回复' }).click();
+    await expect(answer.getByText(/复制失败/)).toBeVisible();
+    const input = page.getByLabel('向 AI 提问');
+    await input.fill('先保留我的问题');
+    const menu = results.first().getByRole('button', { name: '更多回复操作' });
+    await menu.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeFocused();
+    await menu.press('Enter');
+    await page.getByRole('menuitem', { name: '继续追问' }).press('Enter');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(/^先保留我的问题[\s\S]+旧稿只写资助，新稿写管理。/);
+    await expect(results).toHaveCount(2);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const width of [1141, 1140, 960, 841, 840, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await dock.locator('.composer-actions button').evaluateAll(buttons => buttons.every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+      }))).toBe(true);
+      expect(await viewport.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+    }
+    await answer.getByRole('table').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath('reply-mobile.png') });
+    await dock.getByRole('button', { name: '浮动 AI 面板' }).click();
+    await expect(input).toHaveValue(/^先保留我的问题/);
+    expect(await dock.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await dock.getByRole('button', { name: '停靠 AI 面板' }).click();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await answer.getByRole('link', { name: /新稿.md/ }).click();
     await expect(page).toHaveURL(/\/space\/.+\/v1-/);
     const accepted = page.getByRole('button', { name: '同意并开始检查' });
     await accepted.dblclick();
@@ -99,12 +148,21 @@ test('formal graph references launch a check shared by assistant, space and task
     await expect(page.getByRole('tabpanel').locator(`[data-task-id="${id}"]`)).toContainText('正在比较已获准的原文');
     await page.evaluate(hash => { location.hash = hash; }, pageFor(world, 'tasks', 'queue').slice(1));
     await expect(page.getByRole('tabpanel').locator(`[data-task-id="${id}"]`)).toContainText('正在比较已获准的原文');
+    await viewport.evaluate(el => { el.scrollTop = 0; });
+    const latest = dock.getByRole('button', { name: '回到最新消息' });
+    await expect(latest).toBeVisible();
     release();
     await expect(page.getByRole('tabpanel').locator(`[data-task-id="${id}"]`)).toContainText('检查结果已保存');
     await expect(page.locator(`.assistant-task-state[data-task-id="${id}"]`).filter({ hasText: '检查已完成' })).toBeVisible();
     expect(interpretationCount).toBe(1);
+    await expect(latest).toBeVisible();
+    expect(await viewport.evaluate(el => el.scrollTop)).toBe(0);
+    await latest.click();
+    await expect(latest).toBeHidden();
+    await expect.poll(() => viewport.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
 
     await page.getByRole('button', { name: '收起 AI' }).click();
+    await expect(page.getByRole('button', { name: 'AI', exact: true })).toBeFocused();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(pageFor(world, 'space', 'checks'));

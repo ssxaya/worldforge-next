@@ -7,6 +7,7 @@ import { pathFor } from '../world.ts';
 import { statuses } from './live-collaboration.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
 import { CreationProposal } from './creation-proposal.tsx';
+import { ReplyActions, ReplyText } from './chat-reading.tsx';
 import { Button } from './ui/button.tsx';
 
 const convert = (message: ThreadMessageLike) => message;
@@ -18,6 +19,7 @@ type TranscriptProps = Navigation & {
   entries: DirectoryEntry[];
   modelRevision?: number;
   currentTask?: string;
+  followUp?: (text: string) => void;
 };
 
 // Input is already restricted to one world and session. Only adoption tasks
@@ -127,7 +129,7 @@ function ProposalStatus({ task, attempts, worldId, navigate }: Navigation & { ta
   </div>;
 }
 
-export default function ChatTranscript({ tasks, files, entries, worldId, modelRevision, navigate, currentTask }: TranscriptProps) {
+export default function ChatTranscript({ tasks, files, entries, worldId, modelRevision, navigate, currentTask, followUp }: TranscriptProps) {
   const { messages, owners, attempts } = useMemo(() => transcript(tasks), [tasks]);
   const paths = useMemo(() => new Map(files.filter(f => f.worldId === worldId).map(f => [f.id, f.path])), [files, worldId]);
   const titles = useMemo(() => new Map(entries.filter(e => e.worldId === worldId).map(e => [e.id, e.title])), [entries, worldId]);
@@ -145,10 +147,11 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
         const agent = task.worldAgent;
         const query = agent?.executor === 'agents-sdk-v1' ? agent : undefined;
         const reply = task.adoption ? undefined : query?.reply?.message ?? task.conversation?.reply?.message ?? (query && task.partialReply);
+        const complete = query?.reply?.message ?? task.conversation?.reply?.message;
         const completedCheck = agent?.executor === 'typescript-check-v1' && task.status === 'completed';
         return <section className="chat-result" data-result-for={task.id}>
           {reply && <MessagePrimitive.Root className="chat-message assistant-message">
-            <strong>AI</strong><div className="live-notes"><MessagePrimitive.Parts /></div>
+            <strong>AI</strong><div className="live-notes"><MessagePrimitive.Parts components={complete ? { Text: ReplyText } : {}} /></div>
           </MessagePrimitive.Root>}
           {query?.reply && <>
             <EvidenceList evidence={query.reply.evidence} navigate={navigate} />
@@ -164,6 +167,7 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
           <div className="chat-result-actions">
             {task.id !== currentTask && !task.adoption && task.status !== 'completed' && <span>{statuses[task.status]}</span>}
             <LocalLink href={pathFor(worldId, 'tasks', task.id)} navigate={navigate}>在任务页查看</LocalLink>
+            {reply && complete && <ReplyActions text={complete} followUp={followUp} />}
           </div>
         </section>;
       }}</ThreadPrimitive.Messages>
