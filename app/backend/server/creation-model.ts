@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { ModelCatalogStore } from './model-catalog.ts';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
-import { modelProviders, type ModelProvider, type ModelSettings, type ModelSettingsInput } from '../../contracts/creation-chat.ts';
+import { modelProviders, type ModelProvider, type ModelDiscoveryInput, type ModelSettings, type ModelSettingsInput } from '../../contracts/creation-chat.ts';
 import type { Model } from '@openai/agents-core';
 import { nativeModel } from './native-model.ts';
 import { runTextAgent } from './agent-runtime.ts';
@@ -9,15 +10,21 @@ import { openAIModel } from './openai-model.ts';
 import { ClaudeAdapter } from './claude-adapter.ts';
 import { GeminiAdapter } from './gemini-adapter.ts';
 
-export interface ModelConfig { provider?: ModelProvider; baseUrl: string; apiKey: string; model: string }
+export interface ModelConfig { effortMode?: 'auto' | 'default'; historyId?: string; provider?: ModelProvider; baseUrl: string; apiKey: string; model: string }
 
 export const modelProviderSchema = z.enum(Object.keys(modelProviders) as [ModelProvider, ...ModelProvider[]]);
 import { vectorService } from './space-vector.ts';
+const effortMode = z.enum(['auto', 'default']).optional();
 export const modelSettingsInput = z.object({
+  effortMode,
   provider: modelProviderSchema.optional(), baseUrl: z.string().trim().min(1).max(500).optional(), model: z.string().trim().min(1).max(200),
   apiKey: z.string().trim().min(1).max(4000).optional(), noApiKey: z.boolean().optional(), expectedRevision: z.number().int().nonnegative(),
 }).strict();
+export const modelDiscoveryInput = modelSettingsInput.omit({ model: true, effortMode: true }).extend({
+  refresh: z.boolean().optional(), cachedOnly: z.boolean().optional(),
+});
 export const modelSettingsSchema = z.object({
+  effortMode, historyId: z.string().optional(),
   provider: modelProviderSchema, baseUrl: z.string(), model: z.string(), configured: z.boolean(), usesApiKey: z.boolean(), vectorService: z.string().optional(), revision: z.number().int().nonnegative(), configurationWarning: z.string().optional(),
 });
 
@@ -40,6 +47,7 @@ export interface ModelCredentials {
 type ConfiguredModel = ModelConfig & { provider: ModelProvider };
 
 export class CreationModel {
+  readonly catalog = new ModelCatalogStore();
   private revision = 0;
   private config?: ConfiguredModel;
   private credentialError?: AppError;
@@ -61,13 +69,15 @@ export class CreationModel {
 
   read(): ModelSettings {
     return {
+      ...(this.config?.historyId ? { historyId: this.config.historyId } : {}),
+      ...(this.config?.effortMode ? { effortMode: this.config.effortMode } : {}),
       provider: this.config?.provider ?? 'custom', baseUrl: this.config?.baseUrl ?? '', model: this.config?.model ?? '',
       ...(vectorService() ? { vectorService: vectorService()!.label } : {}), configured: Boolean(this.config), usesApiKey: Boolean(this.config?.apiKey), revision: this.revision,
       ...(this.credentialError ? { configurationWarning: this.credentialError.message } : {}),
     };
   }
 
-  update(input: ModelSettingsInput) {
+  private connection(input: ModelDiscoveryInput) {
     if (this.revision !== input.expectedRevision) throw new AppError('VERSION_CONFLICT', '模型设置已更新，请重新读取。', 409);
     const provider = input.provider ?? 'custom';
     const presetUrl = modelProviders[provider].baseUrl;
@@ -76,13 +86,35 @@ export class CreationModel {
       throw new AppError('MODEL_CONFIG', '官方服务商使用固定地址。自定义地址请选择 OpenAI 兼容。', 422);
     }
     if (input.noApiKey && (provider !== 'custom' || input.apiKey)) throw new AppError('MODEL_CONFIG', '仅自定义服务支持无密钥连接。', 422);
-    if (provider === 'google' && !/^(models\/)?[\w.-]+$/.test(input.model)) throw new AppError('MODEL_CONFIG', 'Gemini 模型名称应填写模型 ID。', 422);
+
     const sameDestination = provider === this.config?.provider && baseUrl === this.config.baseUrl;
     const apiKey = input.noApiKey ? '' : input.apiKey ?? (sameDestination ? this.config?.apiKey || undefined : undefined);
     if (apiKey === undefined) throw new AppError('MODEL_CONFIG', '首次连接或更换地址、服务商时请填写模型密钥。', 422);
-    const config = { provider, baseUrl, model: input.model, apiKey };
+    return { provider, baseUrl, apiKey };
+  }
+
+  async discover(input: ModelDiscoveryInput, signal?: AbortSignal) {
+    const connection = this.connection(input);
+    const scope = this.sameAccount(connection) ? this.catalog.scope(connection, this.revision, this.config?.historyId) : undefined;
+    const data = await this.catalog.query(connection, this.fetcher, scope, input, signal);
+    if (this.revision !== input.expectedRevision) throw new AppError('VERSION_CONFLICT', '模型设置已更新，请重新读取。', 409);
+    return data;
+  }
+
+  private sameAccount(connection: Omit<ConfiguredModel, 'model'>) {
+    return this.config?.provider === connection.provider && this.config.baseUrl === connection.baseUrl && this.config.apiKey === connection.apiKey;
+  }
+
+  update(input: ModelSettingsInput) {
+    const connection = this.connection(input);
+    if (connection.provider === 'google' && !/^(models\/)?[\w.-]+$/.test(input.model)) throw new AppError('MODEL_CONFIG', 'Gemini 模型名称应填写模型 ID。', 422);
+    const same = this.sameAccount(connection);
+    const data = same ? this.catalog.read(this.catalog.scope(connection, this.revision, this.config?.historyId)) : undefined;
+    const config = { ...connection, model: input.model, historyId: (same && this.config?.historyId) || randomUUID(),
+      effortMode: input.effortMode ?? (same ? this.config?.effortMode : undefined) };
     const revision = this.revision + 1;
     this.credentials?.save({ config, revision });
+    this.catalog.replace(this.catalog.scope(connection, revision, config.historyId), data);
     this.config = config;
     this.credentialError = undefined;
     this.revision = revision;

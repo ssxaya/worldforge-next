@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
 import { Store } from './store.ts';
 import { Collaboration } from './collaboration.ts';
-import { CreationModel, modelSettingsInput } from './creation-model.ts';
+import { CreationModel, modelDiscoveryInput, modelSettingsInput } from './creation-model.ts';
 import { DemoTasks } from './tasks.ts';
 import { WorkspaceRepository } from './workspace.ts';
 import { readWorkspaceRoute } from './workspace-read-http.ts';
@@ -39,6 +39,7 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
   catch (error) { store.close(); throw error; }
   const tasks = new DemoTasks(store, options.tickMs);
   const collaboration = new Collaboration(store.db, workspace, undefined, options.model);
+  collaboration.model.catalog.attach(options.dataDir);
   const streams = new Set<ServerResponse>();
   let closing = false;
   const allowedOrigins = new Set(options.frontendOrigins ?? []);
@@ -90,6 +91,12 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       }
       if (url.pathname === API.modelSettings && req.method === 'GET') { json(res, 200, collaboration.model.read()); return; }
       if (url.pathname === API.modelSettings && req.method === 'PUT') { json(res, 200, collaboration.model.update(modelSettingsInput.parse(await body(req, 16_000)))); return; }
+      if (url.pathname === API.modelCatalog && req.method === 'POST') {
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        const input = modelDiscoveryInput.parse(await body(req, 16_000));
+        json(res, 200, await collaboration.model.discover(input, controller.signal)); return;
+      }
       if (url.pathname === API.modelProbe && req.method === 'POST') {
         z.strictObject({}).parse(await body(req, 1024));
         const controller = new AbortController();

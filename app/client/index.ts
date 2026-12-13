@@ -6,7 +6,7 @@ import type { Health, TaskAccepted } from '../contracts/api.ts';
 import type { ApiErrorBody, DemoDocument, Snapshot } from '../contracts/demo.ts';
 import type { ExampleResponse, Receipt, ResourceVersion, WorkspaceCommand, WorkspaceView } from '../contracts/workspace.ts';
 import type { EntryDetail, EntryHistory, FileVersions, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../contracts/workspace-read.ts';
-import type { ModelSettings, ModelSettingsInput } from '../contracts/creation-chat.ts';
+import type { ModelCatalog, ModelDiscoveryInput, ModelSettings, ModelSettingsInput } from '../contracts/creation-chat.ts';
 
 export class ApiClientError extends Error {
   constructor(message: string, public status: number, public code: string, public requestId?: string) { super(message); }
@@ -17,8 +17,8 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
   const base = baseUrl.replace(/\/$/, '');
   const url = (path: string) => base + path;
   const worldPath = (template: string, worldId: string) => template.replace('{worldId}', encodeURIComponent(worldId));
-  async function request<T>(path: string, method = 'GET', value?: unknown): Promise<T> {
-    const response = await fetcher(url(path), { method, headers: value === undefined ? undefined : { 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value) });
+  async function request<T>(path: string, method = 'GET', value?: unknown, signal?: AbortSignal): Promise<T> {
+    const response = await fetcher(url(path), { method, signal, headers: value === undefined ? undefined : { 'Content-Type': 'application/json' }, body: value === undefined ? undefined : JSON.stringify(value) });
     const result = await response.json().catch(() => undefined);
     if (!response.ok) {
       const error = (result as ApiErrorBody | undefined)?.error;
@@ -34,6 +34,7 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     spaceBatch: (taskId: string, part: number) => request<import('../contracts/space-materials.ts').MaterialBatch>(API.spaceBatch,'POST',{taskId,part}),
     spaceRead: (input: MaterialRead) => request<{ offset: number; total: number; content: string }>(API.spaceRead, 'POST', input),
     exportAgentLog: (mode: AgentLogExport['mode']) => request<AgentLogExport>(API.agentLog, 'POST', { mode }),
+    modelCatalog: (input: ModelDiscoveryInput, signal?: AbortSignal) => request<ModelCatalog>(API.modelCatalog, 'POST', input, signal),
     modelSettings: () => request<ModelSettings>(API.modelSettings),
     saveModelSettings: (settings: ModelSettingsInput) => request<ModelSettings>(API.modelSettings, 'PUT', settings),
     probeModel: () => request<{ connected: true }>(API.modelProbe, 'POST', {}),

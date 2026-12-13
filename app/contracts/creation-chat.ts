@@ -62,12 +62,22 @@ export const modelProviders = {
 
 export type ModelProvider = keyof typeof modelProviders;
 
+export type ModelDiscoveryInput = Omit<ModelSettingsInput, 'model' | 'effortMode'> & { refresh?: boolean; cachedOnly?: boolean };
+export interface ModelCatalog {
+  models: { id: string; name?: string; generation: 'supported' | 'unknown'; levels?: string[] }[];
+  fetchedAt: number;
+  stale: boolean;
+  warning?: string;
+}
+
 export interface ModelSettings {
   provider: ModelProvider;
   baseUrl: string;
   model: string;
   configured: boolean;
   usesApiKey: boolean;
+  effortMode?: 'auto' | 'default';
+  historyId?: string;
   vectorService?: string;
   revision: number;
   configurationWarning?: string;
@@ -79,5 +89,6 @@ export interface ModelSettingsInput {
   model: string;
   apiKey?: string;
   noApiKey?: boolean;
+  effortMode?: 'auto' | 'default';
   expectedRevision: number;
 }
