@@ -680,6 +680,8 @@ test('indexed creation resumes a legacy parallel-read failure and pairs simultan
     const provider = new CreationModel(undefined,config,async (_url,init)=>{
       const request = JSON.parse(String(init?.body));
       received.push(request.messages);
+      assert.deepEqual(request.tools.map((t: { function: { name: string } }) => t.function.name),
+        ['list_files','search_files','find_references','read_file','read_context','get_summary','read_world','suggest_blueprint']);
       const calls = [
         [{name:'read_world',arguments:'{}'}],
         [{name:'get_summary',arguments:'{"sourceIndex":0}'},{name:'list_files',arguments:'{"filter":"","offset":0}'}],

@@ -46,11 +46,36 @@ async function fixture() {
   const worldId = createWorld('法师塔');
   const approved = addFile(worldId, '旧稿', claim);
   const protectedId = addFile(worldId, '私密文件', protectedText);
-  const foreign = addFile(createWorld('其他世界'), '其他世界文件', foreignText);
+  const otherWorld = createWorld('其他世界');
+  const foreign = addFile(otherWorld, '其他世界文件', foreignText);
   const reader = new WorldEvidenceReader(repo, worldId);
-  return { approved, protectedId, foreign, reader, worldId, repo, store,
+  return { approved, protectedId, foreign, otherWorld, reader, worldId, repo, store,
     async close() { store.close(); await rm(dir, { recursive: true, maxRetries: 5, retryDelay: 50 }); } };
 }
+
+test('concurrent worlds with identically named entries keep tools and evidence separate', async () => {
+  const f = await fixture();
+  try {
+    for (const id of [f.worldId, f.otherWorld]) f.repo.execute(newObject(f.repo.read(), id, '法师塔', 'entry').command);
+    await Promise.all([true, false].map(async first => {
+      const worldId = first ? f.worldId : f.otherWorld;
+      const reader = new WorldEvidenceReader(f.repo, worldId);
+      const calls: string[][] = [];
+      const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
+        const body = JSON.parse(String(init?.body));
+        assert.ok(!JSON.stringify(body).includes(first ? foreignText : claim));
+        calls.push(body.tools.map((t: { function: { name: string } }) => t.function.name));
+        if (calls.length === 1) return toolCall('find', 'search_world', { query: first ? '资助' : '银戒' });
+        return frame({ content: '找到原文' }, 'stop');
+      });
+      const result = await askWorldAgent(model.adapter(), reader, { search: () => true, read: () => true, beforeRequest() {} },
+        '法师塔', new AbortController().signal, undefined, { proposeCheck: first });
+      const expected = ['search_world', 'read_version', ...(first ? ['propose_check'] : [])];
+      assert.deepEqual(calls, [expected, expected]);
+      assert.deepEqual(result.evidence.map(e => [e.worldId, e.resourceId, e.excerpt]), [[worldId, first ? f.approved : f.foreign, first ? claim : foreignText]]);
+    }));
+  } finally { await f.close(); }
+});
 
 test('SDK handles chat, actual SQLite evidence and refused reads through the existing streaming adapter', async () => {
   const f = await fixture();
@@ -162,7 +187,9 @@ test('resolved checks share one durable result and confirmed edits reconcile aft
   f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: second, worldId: f.worldId, path: '资料/新版.md', mime: 'text/markdown', content: encodeText(other) }]));
   const replace = '协会资助法师塔，塔主管理。';
   const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_url, init) => {
-    const user = JSON.parse(JSON.parse(String(init?.body)).messages.at(-1).content);
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.tools, undefined);
+    const user = JSON.parse(body.messages.at(-1).content);
     assert.equal(user.excerpts.length, 2);
     assert.equal(user.excerpts[0].excerpt, claim);
     return frame({ content: JSON.stringify({ conclusion: 'conflict', explanation: '职责不同。',
