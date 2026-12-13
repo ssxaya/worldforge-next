@@ -298,7 +298,18 @@
   padding: 12px;
   grid-template-columns: minmax(0, 1fr);
 }
-.chat-picker.material-picker ul { max-height: 30dvh; }
+.chat-picker.material-picker ul { max-height: min(24dvh, 180px); }
+.chat-import {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.chat-upload { font-size: 12px; overflow-wrap: anywhere; padding: 8px 10px; }
+.chat-upload [role="alert"] { margin-bottom: 6px; }
+.chat-upload [role="status"] { color: var(--body-copy); }
 .chat-picker label { display: flex; align-items: center; gap: 8px; min-height: 34px; cursor: pointer; }
 .chat-picker input { flex-shrink: 0; }
 .chat-picker label:has(:disabled) { color: var(--muted-foreground); cursor: default; }

@@ -13,6 +13,7 @@ import {
   ArrowDown,
   FileText,
   Paperclip,
+  Upload,
   Square,
   X,
 } from "lucide-react"
@@ -76,21 +77,33 @@ function ConversationScroll({ children }: { children: React.ReactNode }) {
   </div>;
 }
 
-function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace }: {
+type AttachFiles = (limit: number, files?: File[]) => void;
+
+function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, worldName, attachFiles }: {
+  worldName: string; attachFiles: AttachFiles;
   files: Resource[]; quotes: Quote[]; limit: number; locked: boolean;
   add(quote: Quote): void; remove(quote: Quote): void; openSpace(): void;
 }) {
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const { page, search, pagination, visible } = useSpacePage(files, 12);
   const selected = new Map(quotes.map(q => [q.resourceId, q]));
   const full = quotes.length >= limit;
-  return <Popover>
+  return <Popover open={open} onOpenChange={setOpen}>
+    <input hidden type="file" multiple ref={picker} aria-label="从电脑选择并引用" accept=".txt,.md,.markdown,.pdf,.docx"
+      disabled={locked || full} onChange={event => {
+        const chosen = Array.from(event.currentTarget.files ?? []);
+        event.currentTarget.value = '';
+        if (!chosen.length || locked || full) return;
+        setOpen(false);
+        attachFiles(limit, chosen);
+      }} />
     <PopoverTrigger asChild><Button className="assistant-attach" variant="ghost" size="icon-sm" aria-label="引用文件"
-      disabled={locked} title="从当前空间引用文件"><Paperclip /></Button></PopoverTrigger>
+      disabled={locked} title="从电脑或当前空间引用文件"><Paperclip /></Button></PopoverTrigger>
     <PopoverContent aria-label="从空间引用" className="material-picker chat-picker" align="start" collisionPadding={10}>
       <strong>{limit === 12 ? '普通问答' : '阶段构思'} · 已引用 {quotes.length} / {limit} 份资料</strong>
       {files.length ? <>
         {search}
-        {full && <p role="status">已达到上限，请先移除部分引用。</p>}
         {!visible.length && <p>没有匹配的资料</p>}
         <ul key={page}>{visible.map(file => {
           const existing = selected.get(file.id);
@@ -106,6 +119,14 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace }: {
         })}</ul>
         {pagination}
       </> : <p>当前空间没有可引用的资料</p>}
+      {full && <p role="status">已达到上限，请先移除部分引用。</p>}
+      <div className="chat-import">
+        <Button type="button" size="sm" variant="secondary" disabled={locked || full} onClick={() => picker.current?.click()}>
+          <Upload />从电脑添加文件
+        </Button>
+        <p>自动保存到「{worldName}」的空间 <span className="whitespace-nowrap">资料/导入/</span> 并引用。同名文件有变化时保留旧版。</p>
+        <p>TXT、Markdown、DOCX、文字 PDF · 每份最多 100 MB</p>
+      </div>
       {!files.length && <Button variant="outline" size="sm" onClick={openSpace}>前往空间查看资料</Button>}
     </PopoverContent>
   </Popover>;
@@ -116,6 +137,8 @@ export function LiveAssistantDock({
   toggleFloating,
   close,
   worldId,
+  worldName,
+  attachFiles,
   worldAgent,
   draft,
   edit,
@@ -132,6 +155,8 @@ export function LiveAssistantDock({
   toggleFloating: () => void
   close: () => void
   worldId: string
+  worldName: string
+  attachFiles: AttachFiles
   worldAgent: boolean
   draft: CreationDraft
   edit: (change: Partial<CreationDraft>) => void
@@ -169,7 +194,8 @@ export function LiveAssistantDock({
   const referenceCount = quotes.length + (worldAgent ? draft.objectQuotes.length : 0);
   const [visibleQuotes, setVisibleQuotes] = useState(20);
   useEffect(() => { setVisibleQuotes(20); }, [worldId, sessionId]);
-  const locked = draft.busy || Boolean(draft.pending);
+  const inputLocked = draft.busy || Boolean(draft.pending);
+  const locked = inputLocked || Boolean(draft.upload);
   const [resumeLimit, setResumeLimit] = useState<{id:string;value:number}>();
   const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : latest?.conversation?.materials?.budget;
   const [controlBusy, setControlBusy] = useState(false)
@@ -287,6 +313,17 @@ export function LiveAssistantDock({
                 question: { id: replyTask.id, answers: saved } });
             }} />}
         <div className="composer">
+          {draft.upload && <div className="chat-upload">
+            {draft.upload.failure ? <>
+              <p role="alert">{draft.upload.failure}</p>
+              <div>
+                {draft.upload.retryable && <Button type="button" size="xs" variant="outline" onClick={() => attachFiles(limit)}>
+                  {draft.upload.prepared ? '核对并重试原保存' : '重试上传'}
+                </Button>}
+                <Button type="button" size="xs" variant="ghost" onClick={() => edit({ upload: undefined })}>放弃本次引用</Button>
+              </div>
+            </> : <p role="status">{draft.upload.progress}</p>}
+          </div>}
           {referenceCount > 0 && <details className="draft-references" key={worldId} open={referenceCount <= 2}>
           <summary>本轮引用 {referenceCount} · 资料 {quotes.length} / {limit}{worldAgent && ' · 条目 ' + draft.objectQuotes.length + ' / 12'}</summary>
           {worldAgent && draft.objectQuotes.length > 0 && <ul aria-label="已引用的条目" className="quote-list">
@@ -330,14 +367,14 @@ export function LiveAssistantDock({
             onBlur={() => { composing.current = false; }}
             onKeyDown={handleMessageKey}
             value={draft.message}
-            disabled={locked}
+            disabled={inputLocked}
             maxLength={4000}
             onChange={(event) => edit({ message: event.target.value })}
             className="message-box"
           />
           <div className="composer-actions">
             {worldId && <QuotePicker key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
-              add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
+              worldName={worldName} attachFiles={attachFiles} add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
             <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
               changed={model.retry} locked={locked || Boolean(active)}
               openSettings={() => openRoute(pathFor(worldId, 'settings', 'model'))} />
@@ -349,7 +386,7 @@ export function LiveAssistantDock({
               title={draft.pending ? '重试原发送' : 'Enter 发送，Ctrl+Enter 换行'}
               size="icon-sm"
               className="send-message"
-              disabled={draft.busy || !worldId || !draft.pending && (!draft.message.trim() || !model.data?.configured) || !view || Boolean(active)}
+              disabled={draft.busy || Boolean(draft.upload) || !worldId || !draft.pending && (!draft.message.trim() || !model.data?.configured) || !view || Boolean(active)}
               aria-label={draft.pending ? '重试原发送' : '发送给 AI'}
               onClick={submitMessage}
             >

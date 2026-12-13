@@ -666,6 +666,8 @@ export default function App() {
             </Tabs>
           </main>
           {assistantOpen && !demo && <LiveAssistantDock
+            worldName={currentSummary?.name ?? ""}
+            attachFiles={(limit, selected) => { if (currentSummary) void chat.attachFiles(currentSummary.id, limit, selected) }}
             worldId={currentSummary?.id ?? ""} revision={revision} navigate={navigate}
             worldAgent={currentSummary?.status === "created" && Boolean(collaboration.view?.worldAgentEnabled)}
             floating={assistantMode === "floating"}

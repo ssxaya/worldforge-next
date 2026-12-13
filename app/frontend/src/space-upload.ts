@@ -6,6 +6,7 @@ import type { Resource, Change } from '../../contracts/workspace.ts';
 import { api } from './api.ts';
 
 export const fileName = (file: File) => file.webkitRelativePath || file.name;
+export const importPath = (file: File, draft = false) => (draft ? '资料/构思/导入/' : '资料/导入/') + fileName(file);
 export function rejected(file: File) {
   if (!materialPattern.test(file.name)) return '暂不支持此格式';
   if (!file.size) return '空文件';
@@ -21,7 +22,7 @@ export async function uploadFiles(files: File[], worldId: string, existing: (Res
   const changes: Change[] = [];
   const quotes = [];
   for (const file of files) {
-    const path = pathOverride ?? (draft ? '资料/构思/导入/' : '资料/导入/') + fileName(file);
+    const path = pathOverride ?? importPath(file, draft);
     if (rejected(file)) throw new Error(file.name + ' · ' + rejected(file));
     if (seen.has(path)) throw new Error('有多个同路径文件，请分别导入。' + path);
     seen.add(path);

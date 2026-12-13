@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { ApiClientError } from '../../../client/index.ts';
 import type { AgentAction, CollaborationView } from '../../../contracts/collaboration.ts';
 import type { CreationRequest, SourceQuote } from '../../../contracts/creation-chat.ts';
-import { errorText } from '../workspace-data.ts';
+import { ChatFileConflict, prepareChatUpload, saveChatUpload, type ChatUpload } from '../chat-upload.ts';
+import { errorText, UncertainWorkspaceSave } from '../workspace-data.ts';
 import type { QuestionAnswers } from '../components/question-card.tsx';
 import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
@@ -15,7 +16,7 @@ const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as Direct
 export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
-export type CreationDraft = typeof initial & { pending?: Pending };
+export type CreationDraft = typeof initial & { pending?: Pending; upload?: ChatUpload };
 
 export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId;
 
@@ -31,10 +32,33 @@ export function useCreationChat() {
   const working = useRef(new Set<string>());
   const edit = (worldId: string, change: Partial<CreationDraft>) => setDrafts(previous => ({ ...previous, [worldId]: { ...previous[worldId] ?? initial, ...change } }));
   const draft = (worldId: string): CreationDraft => drafts[worldId] ?? initial;
+  async function attachFiles(worldId: string, limit: number, files?: File[]) {
+    const current = draft(worldId);
+    if (!worldId || current.pending || current.busy || working.current.has(worldId) || (files && current.upload)) return;
+    const selected = files ?? current.upload?.files;
+    if (!selected?.length) return;
+    working.current.add(worldId);
+    const progress = (text: string) => edit(worldId, { upload: { files: selected, progress: text } });
+    let prepared = current.upload?.prepared;
+    edit(worldId, { error: '' });
+    progress('正在核对空间资料…');
+    try {
+      prepared ??= await prepareChatUpload(worldId, selected, current.quotes, limit, progress);
+      progress('正在保存并核对版本…');
+      await saveChatUpload(worldId, prepared);
+      const quotes = new Map(current.quotes.map(item => [quoteKey(item), item]));
+      for (const item of prepared.quotes) quotes.set(quoteKey(item), item);
+      edit(worldId, { quotes: [...quotes.values()], upload: undefined });
+    } catch (cause) {
+      edit(worldId, { upload: { files: selected, progress: '', failure: errorText(cause),
+        retryable: !(cause instanceof ChatFileConflict || cause instanceof ApiClientError && cause.status >= 400 && cause.status < 500),
+        prepared: cause instanceof UncertainWorkspaceSave ? prepared : undefined } });
+    } finally { working.current.delete(worldId); }
+  }
   async function send(worldId: string, worldName: string, sessionId: string, modelRevision: number, act: (action: AgentAction) => Promise<unknown>, mode?: CreationRequest['mode'], turn?: ComposeTurn, worldAgent = false) {
     const current = draft(worldId);
     const message = turn?.message ?? current.message;
-    if (!worldId || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
+    if (!worldId || current.upload || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
     const quotes = turn?.quotes ?? current.quotes;
     const limit = fileLimit(turn?.phase);
     if (!current.pending && quotes.length > limit) {
@@ -91,14 +115,14 @@ export function useCreationChat() {
     } finally { working.current.delete(worldId); }
   }
   return {
-    draft, edit, send, dirty: Object.values(drafts).some(value => value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending),
+    draft, edit, send, attachFiles, dirty: Object.values(drafts).some(value => value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending || value.upload),
     addObjects(worldId: string, entries: DirectoryEntry[]) {
       const current = draft(worldId);
-      if (!current.pending && !current.busy) edit(worldId, { objectQuotes: [...new Map([...current.objectQuotes, ...entries].map(item => [item.id, item])).values()].slice(0, 12) });
+      if (!current.pending && !current.busy && !current.upload) edit(worldId, { objectQuotes: [...new Map([...current.objectQuotes, ...entries].map(item => [item.id, item])).values()].slice(0, 12) });
     },
     addQuote(quote: Quote) {
       const current = draft(quote.worldId);
-      if (!current.pending && !current.quotes.some(existing => quoteKey(existing) === quoteKey(quote))) edit(quote.worldId, { quotes: [...current.quotes, quote] });
+      if (!current.pending && !current.busy && !current.upload && !current.quotes.some(existing => quoteKey(existing) === quoteKey(quote))) edit(quote.worldId, { quotes: [...current.quotes, quote] });
     },
     removeQuote(worldId: string, item: Quote) { edit(worldId, { quotes: draft(worldId).quotes.filter(other => quoteKey(item) !== quoteKey(other)) }); },
   };
