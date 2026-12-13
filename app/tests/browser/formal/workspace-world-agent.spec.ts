@@ -16,6 +16,7 @@ test('formal graph references launch a check shared by assistant, space and task
     '~~~js', code, '~~~', '', '![示意图](https://example.org/chart.png) [来源](https://example.org/doc)',
     '', '[忽略](javascript:alert(1)) <img src="/unexpected">', '', 'https://example.org/' + 'a'.repeat(280)].join('\n');
   let interpretationCount = 0;
+  const available: string[][] = [];
   const provider = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -35,8 +36,10 @@ test('formal graph references launch a check shared by assistant, space and task
         calls = tools.length === 0;
         delta = calls ? search('search', 'search_world', { query: '负责管理' }) : { content: markdown };
       } else {
-        calls = tools.length < 2;
+        available.push(input.tools.map((t: { function: { name: string } }) => t.function.name));
+        calls = tools.length < 3;
         delta = tools.length === 0 ? search('search', 'search_world', { query: '魔法协会' }) : tools.length === 1
+          ? search('skill', 'load_skill', { name: 'source-check' }) : tools.length === 2
           ? search('propose', 'propose_check', { question: '核对协会的管理权' }) : { content: '旧稿只写资助，新稿写管理。' };
       }
     }
@@ -75,6 +78,8 @@ test('formal graph references launch a check shared by assistant, space and task
     await page.getByLabel('向 AI 提问').fill('旧稿里有没有证据说协会管理这座塔？');
     await page.getByRole('button', { name: '发送给 AI' }).click();
     await expect(page.getByText('旧稿只写资助，新稿写管理。', { exact: true })).toBeVisible();
+    expect(available.map(names => names.includes('propose_check'))).toEqual([false, false, true, true]);
+    expect(interpretationCount).toBe(0);
     await page.setViewportSize({ width: 390, height: 844 });
     const evidence = page.getByRole('list', { name: '原文证据' });
     await expect(evidence).toContainText(longPath);

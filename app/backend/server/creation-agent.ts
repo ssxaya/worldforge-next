@@ -1,3 +1,4 @@
+import { skills as builtins, taskSkills } from './agent-skills.ts';
 import { taskTools, type ToolFactory } from './agent-tools.ts';
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool, type AgentInputItem } from '@openai/agents-core';
 import { readsPerTurn, type SpaceReading } from './space-reading.ts';
@@ -14,7 +15,13 @@ function leadingSuggestionMessage(args: string) {
   return match ? JSON.parse(`"${match[1]}"`) as string : undefined;
 }
 
-export async function askCreationAgent<Context>(adapter: Model, scope: { worldId: string; taskId: string; sessionId: string }, system: string, input: AgentInputItem[],
+type CreationScope = {
+  worldId: string; taskId: string; sessionId: string;
+  saved?: { name: string; version: number }[];
+  save?: (skill: { name: string; version: number }) => void;
+};
+
+export async function askCreationAgent<Context>(adapter: Model, scope: CreationScope, system: string, input: AgentInputItem[],
   signal: AbortSignal, read: () => Context | Promise<Context>, validate: (reply: CreationReply, context: Context, partial?:boolean) => void,
   phased: boolean, checkAccess: () => void, preview?: (text: string) => void, reading?: SpaceReading, batches?:CreationBatches) {
   let context: Context | undefined, validated: CreationReply | undefined, interrupted: unknown;
@@ -43,6 +50,10 @@ export async function askCreationAgent<Context>(adapter: Model, scope: { worldId
     return reason === 'Invalid JSON input for tool' ? '工具参数不是有效 JSON，请修正语法并重新提交。' : reason;
   }
 
+  const skills = taskSkills('creation', Boolean(reading), scope.saved, name => {
+    verify();
+    scope.save?.({ name, version: builtins[name].version });
+  });
   const readInstructions = reading
     ? '\n单独调用 read_world。每轮可同时调用最多 '+readsPerTurn+' 次资料检索或阅读工具，read_file 每次最多 6000 字符。分轮读取其余片段。单独调用 suggest_blueprint。'
     : '';
@@ -88,7 +99,7 @@ export async function askCreationAgent<Context>(adapter: Model, scope: { worldId
       },
     }), parameters }];
   const agent: TaskAgent = {
-    name: 'WorldForge Creation', instructions: system + (batches ? '\n'+batchInstructions : '') + readInstructions,
+    name: 'WorldForge Creation', instructions: () => system + '\n' + skills.instructions + (batches ? '\n'+batchInstructions : '') + readInstructions,
     model: adapter, maxOutput: 85_000, maxCalls: 1,
     beforeRequest: () => {
       if (reading) reading.beginTurn(); else verify();
@@ -102,7 +113,7 @@ export async function askCreationAgent<Context>(adapter: Model, scope: { worldId
     }),
     toolUseBehavior: () => validated
       ? { isFinalOutput: true, isInterrupted: undefined, finalOutput: validated.message } : { isFinalOutput: false, isInterrupted: undefined },
-    ...taskTools({ mode: 'creation', ...scope }, [...(reading ? [() => reading.tools()] : []), creationTools]),
+    ...taskTools({ mode: 'creation', worldId: scope.worldId, taskId: scope.taskId, sessionId: scope.sessionId }, [...(reading ? [() => reading.tools()] : []), creationTools, skills.tools], skills.loaded),
   };
   try {
     let result = await runAgent(agent, input, batches ? 30 : reading ? 20 : 5, signal);

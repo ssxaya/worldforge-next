@@ -1,4 +1,4 @@
-export const API_VERSION = '1.18.0';
+export const API_VERSION = '1.19.0';
 export const API = {
   health: '/api/health', snapshot: '/api/snapshot', events: '/api/events', document: '/api/demo/document',
   messages: '/api/demo/messages', workspace: '/api/core/snapshot', commands: '/api/core/commands', example: '/api/core/example',

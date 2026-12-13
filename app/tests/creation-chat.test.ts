@@ -664,6 +664,40 @@ test('foundation keeps valid candidates across a malformed batch, restart and cr
   } finally {await f.close();}
 });
 
+test('creation composes skills and resumes with its original delivery boundary', async () => {
+  const f = fixture();
+  try {
+    const resourceId = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'resource.put', id: resourceId, worldId: f.worldId,
+      path: '资料.md', mime: 'text/markdown', content: encodeText('获准片段') }]));
+    const task = f.prepare('suggest', [{ worldId: f.worldId, resourceId, version: 1 }]);
+    let calls = 0;
+    f.model.adapter = () => nativeModel({ async *stream(request) {
+      assert.ok(!request.tools?.some(t => ['search_world', 'propose_check'].includes(t.name)));
+      if (++calls === 1) yield { type: 'tool', name: 'load_skill', id: 'load', arguments: '{"name":"source-check"}' };
+      else if (calls === 2) throw new AppError('MODEL_NETWORK', '模拟中断', 502);
+      else {
+        assert.match(request.messages[0]!.content, /逐份对照/);
+        if (calls === 3) yield { type: 'tool', name: 'read_world', id: 'world', arguments: '{}' };
+        else yield { type: 'tool', name: 'suggest_blueprint', id: 'draft', arguments: JSON.stringify({
+          message: '完成', blueprint: '候选', assessment: { established: ['候选'], deferred: [] },
+          structure: { entries: [{ key: 'a', title: '塔', concept: '地点', basis: { kind: 'candidate' } }], relations: [] } }) };
+      }
+      yield { type: 'done', reason: 'tool_calls' };
+    } });
+    f.service.action({ ...task, request: { ...task.request, phase: 'foundation' } });
+    const failed = await f.wait(task.id, t => t.status === 'failed');
+    assert.deepEqual(failed.creationSkills, [{ name: 'source-check', version: 1 }]);
+    await f.restart();
+    assert.equal(calls, 2);
+    f.control('task.resume', f.service.task(task.id));
+    const done = await f.wait(task.id, t => t.status === 'completed');
+    assert.equal(done.conversation?.reply?.blueprint, '候选');
+    assert.equal(done.receipt, undefined);
+    assert.equal(f.repo.read().objects.length, 1);
+  } finally { await f.close(); }
+});
+
 test('mixed version and legacy reads share four slots, defer up to sixteen and reject seventeen', async () => {
   const f = fixture();
   try {
@@ -715,7 +749,7 @@ test('indexed creation resumes a legacy parallel-read failure and pairs simultan
       const request = JSON.parse(String(init?.body));
       received.push(request.messages);
       assert.deepEqual(request.tools.map((t: { function: { name: string } }) => t.function.name),
-        ['list_files','search_files','find_references','read_file','read_context','get_summary','read_version','read_world','suggest_blueprint']);
+        ['list_files','search_files','find_references','read_file','read_context','get_summary','read_version','read_world','suggest_blueprint','load_skill']);
       const calls = [
         [{name:'read_world',arguments:'{}'}],
         [{name:'get_summary',arguments:'{"sourceIndex":0}'},{name:'list_files',arguments:'{"filter":"","offset":0}'}],

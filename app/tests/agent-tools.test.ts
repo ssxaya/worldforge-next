@@ -1,3 +1,5 @@
+import { skills, taskSkills } from '../backend/server/agent-skills.ts';
+import { catalogue } from '../backend/server/agent-tools.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { tool } from '@openai/agents-core';
@@ -10,4 +12,16 @@ test('tool assembly rejects duplicates, unregistered names and incompatible mode
   assert.throws(() => taskTools({ mode: 'world' }, [world, world]), /重复/);
   assert.throws(() => taskTools({ mode: 'world' }, [bind('constructor')]), /未知/);
   for (const mode of ['creation', 'text'] as const) assert.throws(() => taskTools({ mode }, [world]), /不支持/);
+});
+
+test('only built-in skills with registered tools and compatible versions can be restored', () => {
+  for (const [id, skill] of Object.entries(skills)) {
+    assert.equal(skill.name, id);
+    for (const name of skill.include_tools) assert.ok(Object.hasOwn(catalogue, name));
+  }
+  assert.deepEqual([...taskSkills('creation', true).loaded], ['world-ideation']);
+  for (const name of ['source-check', '../SKILL.md']) {
+    assert.throws(() => taskSkills('world', true, [{ name, version: 2 }]), /兼容版本/);
+  }
+  assert.throws(() => taskSkills('world', false, [{ name: 'source-check', version: 1 }]), /不可用/);
 });

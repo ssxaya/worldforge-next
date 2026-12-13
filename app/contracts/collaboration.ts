@@ -23,6 +23,7 @@ export interface AgentTask {
   /** Failed tasks may retry their unchanged plan; absent on legacy failures means recheck on resume. */
   retryable?: boolean;
   conversation?: CreationConversation;
+  creationSkills?: { name: string; version: number }[];
   creationExecutor?: 'agents-sdk-v1';
   hasSavedProposal?: true;
   reviewOnly?: true;

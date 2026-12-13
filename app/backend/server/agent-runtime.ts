@@ -1,6 +1,6 @@
 import { taskTools, type TaskContext } from './agent-tools.ts';
 import { currentRun, logEvent, recordAgentRun } from './agent-log.ts';
-import { Agent, Runner, Usage, type AgentInputItem, type AgentOptions, type Model, type ModelRequest, type protocol } from '@openai/agents-core';
+import { Agent, Runner, ToolCallError, Usage, type AgentInputItem, type AgentOptions, type Model, type ModelRequest, type protocol } from '@openai/agents-core';
 import { AppError } from '../core/errors.ts';
 
 const runner = new Runner({ tracingDisabled: true, traceIncludeSensitiveData: false });
@@ -52,6 +52,7 @@ function checkOutput(request: ModelRequest, output: protocol.StreamEventResponse
       }
     } else if (item.type !== 'reasoning') invalid();
   }
+  if (ids.size > 1 && output.some(item => item.type === 'function_call' && item.name === 'load_skill')) invalid();
   if (size > maxOutput) throw new OutputLimitError();
   if (ids.size > maxCalls) {
     if (!parallelReads?.size) throw new AppError('MODEL_OUTPUT', '模型工具调用过多。', 422);
@@ -148,6 +149,7 @@ async function executeAgent(options: TaskAgent, input: string | AgentInputItem[]
     return result;
   } catch (error) {
     if (signal?.aborted) throw new AppError('MODEL_ABORTED', '模型请求已停止。', 502);
+    if (error instanceof ToolCallError && error.error instanceof AppError) throw error.error;
     throw error;
   } finally {
     lifetime.abort();

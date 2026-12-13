@@ -22,6 +22,7 @@ export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
   executor: z.literal('agents-sdk-v1'), modelIdentity: z.string(), request: worldAgentRequestSchema,
   reviewedSources: z.array(worldSourceSchema).optional(),
   restoredEvidence: z.array(rangedSource).optional(),
+  toolProgress: z.object({ calls: z.int().min(0).max(6), skills: z.array(z.object({ name: z.string(), version: z.int().positive() })) }).optional(),
   completedLookups: z.array(z.object({ key: z.string(), evidence: z.array(rangedSource) })).optional(),
   reply: z.object({ message: z.string(), evidence: z.array(evidence), check: check.optional() }).optional(),
 }), z.object({

@@ -95,7 +95,11 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     for (const source of work.request.sources) sourceAllowed(source);
     const restored: WorldEvidence[] = [];
     for (const source of work.restoredEvidence ?? []) {
-      if (!source.range || !sourceAllowed(source)) continue;
+      const selection = work.request.sources.find(item => item.resourceId === source.resourceId);
+      if (!source.range || selection && (selection.version !== source.version || selection.range &&
+          (source.range.start < selection.range.start || source.range.end > selection.range.end)))
+        throw new AppError('VERSION_CONFLICT', '原任务证据与引用范围不一致，请重新引用。', 409);
+      if (!sourceAllowed(source)) continue;
       const item = await reader.read(source, source.range.start, source.range.end - source.range.start);
       if (item) restored.push(item);
     }
@@ -106,7 +110,8 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
         verifiedEvidence: restored, previousTurns })
       : work.request.prompt;
     const lookups = new Map(work.completedLookups?.map(item => [item.key, item]));
-    const checkpoint = (evidence: WorldEvidence[]) => ({ ...work, reviewedSources: [...reviewed.values()],
+    let toolProgress = work.toolProgress;
+    const checkpoint = (evidence: WorldEvidence[]) => ({ ...work, toolProgress, reviewedSources: [...reviewed.values()],
       restoredEvidence: evidence.map(evidencePosition), completedLookups: [...lookups.values()].slice(-24) });
     const access = {
       verify: verifyIssued,
@@ -129,6 +134,11 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     const scope = policy?.contribution === 'create' ? '可以提出新设定并明确标为创作候选。' : policy?.contribution === 'expand'
       ? '在用户要求时拓展已有设定并说明依据。' : '以整理和核对已有材料为主。';
     const ask = () => askWorldAgent(adapter(), reader, access, prompt, signal, stream, {
+      progress: toolProgress, onProgress: value => {
+        toolProgress = value;
+        const current = currentTask().worldAgent;
+        if (current?.executor === 'agents-sdk-v1') update({ worldAgent: { ...current, toolProgress } });
+      },
       taskId: currentTask().id, sessionId: currentTask().sessionId,
       proposeCheck: policy?.initiative === 'suggest' || policy?.initiative === 'advance' || /检查|核对|一致性/.test(work.request.prompt),
       priorEvidence: restored, instructions: scope, quotedSources: work.request.sources, completedLookups: work.completedLookups,
@@ -137,7 +147,8 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     let reply: Awaited<ReturnType<typeof askWorldAgent>>;
     try { reply = await ask(); }
     catch (error) {
-      if (!(error instanceof AppError) || error.code !== 'MODEL_TOOL_UNSUPPORTED' || streamed) throw error;
+      if (!(error instanceof AppError) || error.code !== 'MODEL_TOOL_UNSUPPORTED' || streamed || toolProgress?.calls ||
+          work.request.sources.length || work.request.objects.length || restored.length || /检查|核对|一致性|原文|资料|写入/.test(work.request.prompt)) throw error;
       update({ step: '当前模型只支持文字对话' });
       const plain = await askWorldAgent(adapter(), reader, access, work.request.prompt, signal, stream, { textOnly: true });
       reply = { ...plain, message: `当前模型连接不支持资料工具。\n\n${plain.message}` };

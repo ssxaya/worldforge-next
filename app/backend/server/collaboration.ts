@@ -493,7 +493,8 @@ export class Collaboration {
             this.putTask(task.id, { step });
           })(),
         }, reading?.check ?? (() => { checkAccess(); checkBaseline(); }), reading?.charge);
-      }, previous, controller.signal, () => context.content, reading?.check ?? (batches ? ()=>{checkAccess(); checkBaseline();} : checkAccess), showPreview, reading, batches), basedOnRevision: context.revision,
+      }, previous, controller.signal, () => context.content, reading?.check ?? (batches ? ()=>{checkAccess(); checkBaseline();} : checkAccess), showPreview, reading, batches,
+        skill => this.putTask(task.id, { creationSkills: [skill] })), basedOnRevision: context.revision,
         ...(reading?.result ? { batchCount:reading.result.count, coverage:reading.result.total, candidateCount:reading.result.candidates } : {}) };
       if (reading) reading.check(); else checkAccess();
       let command: AgentTask['command'];
