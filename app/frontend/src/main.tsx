@@ -8,6 +8,7 @@ import "./styles/navigation.css"
 import "./styles/assistant.css"
 import "./styles/ideation.css"
 import App from "./App.tsx"
+import { VersionNotice } from "./components/version-notice"
 
 // A click may move focus programmatically. Keep the ring for keyboard navigation.
 document.addEventListener("pointerdown", () => document.documentElement.setAttribute("data-pointer", ""), true)
@@ -18,5 +19,6 @@ document.addEventListener("keydown", event => {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
+    <VersionNotice />
   </StrictMode>
 )
