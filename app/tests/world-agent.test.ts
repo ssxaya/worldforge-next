@@ -193,7 +193,9 @@ test('dynamic skill activation is isolated, resumable, charged and gated on veri
         assert.match(body.messages.at(-1).content, /不在/);
         return toolCall('b', 'load_skill', { name: 'source-check' });
       case 4:
-        assert.match(body.messages.at(-1).content, /逐份对照/);
+        assert.match(body.messages[0].content, /逐份对照/);
+        assert.doesNotMatch(body.messages.at(-1).content, /逐份对照/);
+        assert.match(body.messages.at(-1).content, /已加载/);
         return toolCall('c', 'load_skill', { name: 'source-check' });
       case 5:
         assert.match(body.messages.at(-1).content, /已加载/);

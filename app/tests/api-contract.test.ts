@@ -112,24 +112,49 @@ test('frontend and client depend only on public contracts, with authored styles 
   }
 });
 
+function sdkConstructors(file: string, source: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const constructors: string[] = [];
+  const aliases = new Map<string, string>();
+  for (const statement of tree.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+        !['@openai/agents', '@openai/agents-core'].includes(statement.moduleSpecifier.text)) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const binding of bindings.elements) {
+      const name = (binding.propertyName ?? binding.name).text;
+      if (file !== 'agent-runtime.ts') assert.ok(name !== 'run' && name !== 'Runner', file + ':' + name);
+      aliases.set(binding.name.text, name);
+    }
+  }
+  function visit(node: ts.Node) {
+    if (ts.isNewExpression(node)) {
+      const name = ts.isIdentifier(node.expression) ? aliases.get(node.expression.text) ?? node.expression.text
+        : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined;
+      if (name === 'Agent' || name === 'Runner') constructors.push(file + ':' + name);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return constructors;
+}
+
+test('SDK guard detects a second generic entry point including aliases and qualified names', () => {
+  assert.deepEqual(sdkConstructors('second.ts', `
+    import { Agent as Other } from '@openai/agents-core';
+    new Agent<TaskContext>({}); new Other<TaskContext>({}); new sdk.Runner();
+    // new Agent<TaskContext>({});
+  `), ['second.ts:Agent', 'second.ts:Agent', 'second.ts:Runner']);
+  assert.throws(() => sdkConstructors('second.ts', "import { run as launch } from '@openai/agents'"), /second.ts:run/);
+});
+
 test('product agents and the SDK runner are constructed only in the shared runtime', async () => {
   const directory = path.join(root, 'backend/server');
   const constructors: string[] = [];
   for (const file of await readdir(directory, { recursive: true })) {
     if (!file.endsWith('.ts')) continue;
     const source = await readFile(path.join(directory, file), 'utf8');
-    function visit(node: ts.Node) {
-      if (ts.isNewExpression(node)) {
-        const name = ts.isIdentifier(node.expression) ? node.expression.text
-          : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined;
-        if (name === 'Agent' || name === 'Runner') constructors.push(file + ':' + name);
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
-    if (file !== 'agent-runtime.ts') {
-      assert.doesNotMatch(source, /import\s*\{[^}]*\b(?:run|Runner)\b[^}]*\}\s*from\s*['"]@openai\/agents(?:-core)?['"]/, file);
-    }
+    constructors.push(...sdkConstructors(file, source));
   }
   assert.deepEqual(constructors.sort(), ['agent-runtime.ts:Agent', 'agent-runtime.ts:Runner']);
 });
