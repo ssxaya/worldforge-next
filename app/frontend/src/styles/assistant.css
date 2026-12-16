@@ -110,10 +110,9 @@
 }
 .conversation-panel .assistant-scroll { overflow-anchor: none; }
 .conversation-panel .chat-latest {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  translate: -50% 0;
+  flex: none;
+  align-self: center;
+  margin-block: 4px 8px;
   border-color: var(--input);
   box-shadow: 0 3px 12px #0005;
 }
@@ -312,7 +311,7 @@
 .composer-actions .send-message {
   border-radius: 50%;
 }
-.assistant-header .assistant-select { flex: 0 1 36%; overflow: hidden; }
+.assistant-header .assistant-select { flex: 0 1 36%; overflow: hidden; padding-block: 0; }
 .assistant-header .assistant-select [data-slot="select-value"] { overflow: hidden; text-overflow: ellipsis; display: block; }
 .assistant-header .assistant-titlebar { white-space: nowrap; }
 .assistant-header:has(.assistant-select) { gap: 3px; padding-inline: 8px; }
