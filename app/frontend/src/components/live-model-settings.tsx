@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 
 export const ModelSettingsPanel = forwardRef<DirtyHandle, { active: boolean; changed(): void }>(function ModelSettingsPanel({ active, changed }, ref) {
   const settings = useWorkspaceRead('model-settings', api.modelSettings, active);
-  return <section aria-label="模型连接表单">
+  return <section className="model-connection" aria-label="模型连接表单">
     <ReadStatus {...settings} />
     {settings.data?.configurationWarning && <p role="alert">{settings.data.configurationWarning}</p>}
     {settings.data && <ModelForm active={active} key={settings.data.revision} ref={ref} settings={settings.data} saved={() => { settings.retry(); changed(); }} />}
@@ -42,15 +42,20 @@ function AgentLogDownload() {
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  return <section className="settings-section" aria-label="Agent 测试日志">
-    <h3 className="pt-4 font-medium">Agent 测试日志</h3>
-    <p className="settings-help">覆盖本机所有世界，最多保留最近 100 条任务和 200 次运行。运行详情会在服务重启后清空。</p>
-    <p className="settings-help">完整日志含提示词、引用原文、回复和工具调用，分享前请检查内容。精简日志仅含状态和统计信息。</p>
-    <div className="settings-actions">
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void download('full')}>
-        <Download aria-hidden="true" />下载完整开发日志
+  return <section className="model-logs" aria-label="Agent 测试日志">
+    <h3>Agent 测试日志</h3>
+    <p className="settings-help">本机所有世界 · 最近 100 条任务、200 次运行。重启服务会清空运行详情。</p>
+    <div className="preference-row">
+      <div>精简日志<small>仅含状态和统计信息</small></div>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void download('summary')}>
+        <Download />下载精简日志
       </Button>
-      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void download('summary')}>下载精简日志</Button>
+    </div>
+    <div className="preference-row">
+      <div>完整日志<small>含提示词、引用原文、回复和工具调用。分享前请检查内容。</small></div>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void download('full')}>
+        <Download />下载完整开发日志
+      </Button>
     </div>
     {error && <p role="alert">{error}</p>}
     {(busy || notice) && <p role="status">{busy ? '正在整理日志…' : notice}</p>}
@@ -132,21 +137,20 @@ const ModelForm = forwardRef<DirtyHandle, { settings: ModelSettings; active: boo
     {active && !editing && baseUrl.trim() && (keyless || canReuseKey || apiKey.trim()) &&
       <ModelCatalogPicker key={provider + baseUrl + String(keyless)} input={connection} saved={same ? settings : undefined}
         model={model} disabled={busy} choose={setModel} />}
-    <details className="settings-details">
-      <summary>高级设置</summary>
-      <EffortSelect label="新任务推理强度" value={selection} disabled={busy}
-        levels={sameModel ? settings.effortLevels : undefined} change={setEffortMode} />
-      <p className="settings-help">自动按任务和已知能力选择。未确认支持时使用服务默认。强度可能影响费用和等待时间。</p>
-    </details>
-    <div className="settings-actions">
-      <Button size="sm" type="submit" disabled={busy || !dirty}>保存连接设置</Button>
-      <Button size="sm" variant="outline" type="button" disabled={busy || dirty || !settings.configured} onClick={async () => {
-        setBusy(true); setNotice(''); setError('');
-        try { await api.probeModel(); setNotice('连接测试通过。'); } catch (cause) { setError(errorText(cause)); }
-        finally { setBusy(false); }
-      }}>测试连接</Button>
+    <EffortSelect label="新任务推理强度" value={selection} disabled={busy}
+      levels={sameModel ? settings.effortLevels : undefined} change={setEffortMode} />
+    <p className="settings-help">自动模式按任务和模型能力选择强度，可能影响费用和等待时间。</p>
+    <div className="preference-row model-save">
+      <div>当前连接<small>{settings.configured ? modelProviders[settings.provider].label + ' · ' + settings.model : '尚未配置'}</small></div>
+      <div className="model-buttons">
+        <Button size="sm" variant="outline" type="button" disabled={busy || dirty || !settings.configured} onClick={async () => {
+          setBusy(true); setNotice(''); setError('');
+          try { await api.probeModel(); setNotice('连接测试通过。'); } catch (cause) { setError(errorText(cause)); }
+          finally { setBusy(false); }
+        }}>测试连接</Button>
+        <Button size="sm" type="submit" disabled={busy || !dirty}>保存连接设置</Button>
+      </div>
     </div>
-    {settings.configured && <p className="settings-help">已配置 {modelProviders[settings.provider].label} · {settings.model}</p>}
     <p className="settings-help">蓝图共创需要所选模型支持工具调用。</p>
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
   </form>;

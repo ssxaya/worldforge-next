@@ -30,7 +30,6 @@ test('keyless discovery keeps manual input on empty results, refresh errors and 
   await form.getByLabel('模型名称').fill('typed');
   await form.getByRole('button', { name: '刷新型号' }).tap();
   await expect(form.getByText(/请稍后刷新/)).toBeVisible();
-  await form.getByText('高级设置', { exact: true }).tap();
   await form.getByRole('combobox', { name: '新任务推理强度' }).click();
   await page.getByRole('option', { name: '使用服务默认' }).click();
   expect(saves).toBe(0);

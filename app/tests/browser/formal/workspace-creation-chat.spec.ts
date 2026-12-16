@@ -111,11 +111,14 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await settings.getByLabel('兼容接口地址').fill('http://127.0.0.1:' + address.port + '/v1/chat/completions');
     await settings.getByLabel('模型密钥').fill('fixture-not-a-real-secret');
     await settings.getByLabel('模型密钥').press('Tab');
-    await settings.getByText('查找并选择型号').press('Enter');
+    await settings.locator('summary').filter({ hasText: '查找并选择型号' }).press('Enter');
     await settings.getByLabel('搜索型号').fill('fixture');
     await settings.getByRole('button', { name: /fixture-model/ }).press('Enter');
+    await expect(settings.getByLabel('搜索型号')).toBeHidden();
+    await expect(settings.locator('.model-catalog summary')).toBeFocused();
+    expect(await settings.locator('.model-current').evaluate(el =>
+      Math.abs(el.clientWidth - el.closest('summary')!.clientWidth) <= 2)).toBe(true);
     await expect(settings.getByLabel('模型名称')).toHaveValue('fixture-model');
-    await settings.getByText('高级设置', { exact: true }).press('Enter');
     await expect(settings.getByRole('combobox', { name: '新任务推理强度' })).toHaveText('自动');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await settings.getByRole('button', { name: '保存连接设置' }).click();
@@ -143,6 +146,12 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await page.screenshot({ path: testInfo.outputPath('agent-log-mobile.png') });
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await expect(settings.getByRole('button', { name: '刷新型号' })).toBeEnabled();
+    const rightEdge = async (selector: string) => settings.locator(selector).first().evaluate(el => el.getBoundingClientRect().right);
+    const end = await rightEdge('[data-slot="select-trigger"]');
+    for (const selector of ['.model-catalog button', '.model-current', '.model-buttons', '.model-logs button'])
+      expect(await rightEdge(selector)).toBeCloseTo(end, 0);
+    await settings.screenshot({ path: testInfo.outputPath('model-settings.png'), animations: 'disabled' });
     await page.goto('/#settings/creation');
     await tab().getByRole('combobox', { name: '蓝图应用方式' }).click();
     await page.getByRole('option', { name: '按授权应用建议' }).click();
