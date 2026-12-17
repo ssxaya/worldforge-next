@@ -1,6 +1,6 @@
 import type { AgentTask, Decision, Protection } from '../../contracts/collaboration.ts';
-import type { Change, ContentObject, WorkspaceCommand } from '../../contracts/workspace.ts';
-import { bodyRefs, resourceText, textResourceKind } from '../../client/wiki.ts';
+import type { Change, ContentObject, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
+import { bodyRefs, editWorld, resourceText, textResourceKind, titleOf } from '../../client/wiki.ts';
 import { canonical } from '../core/model.ts';
 import { AppError } from '../core/errors.ts';
 import type { WorkspaceRepository } from './workspace.ts';
@@ -8,6 +8,27 @@ import { creationCommand } from './creation-structure.ts';
 
 function stale(): never {
   throw new AppError('VERSION_CONFLICT', '依据、权限或结构已变化，请核对最新版本后重新准备。', 409);
+}
+
+// Rewind catalog rows only. Resource versions are immutable and resolved by the
+// exact historical pins. A gap in history must never fall back to current values.
+export function proposalState(repo: WorkspaceRepository, state: WorkspaceState, base?: number): WorkspaceState {
+  if (base === state.revision) return state;
+  if (!base || base > state.revision) stale();
+  const records = repo.history().filter(r => r.revision > base);
+  if (records.length !== state.revision - base) stale();
+  function original<T extends { id: string }>(collection: 'worlds' | 'definitions' | 'objects' | 'resources', rows: T[]) {
+    const version = new Map(rows.map(r => [r.id, r]));
+    for (const record of records) for (const d of record.changes) {
+      if (d.collection !== collection) continue;
+      if (d.before === null) version.delete(d.id);
+      else version.set(d.id, d.before as T);
+    }
+    return [...version.values()];
+  }
+  return { revision: base, worlds: original('worlds', state.worlds), objects: original('objects', state.objects),
+    definitions: original('definitions', state.definitions), resources: original('resources', state.resources),
+    resourceVersions: state.resourceVersions };
 }
 
 export function compare(repo: WorkspaceRepository, task: AgentTask, protections: Protection[], decisions?: Decision[]) {
@@ -41,7 +62,7 @@ export function compare(repo: WorkspaceRepository, task: AgentTask, protections:
   let command: WorkspaceCommand | undefined;
   const op = crypto.randomUUID();
   const blueprint = reply?.blueprint;
-  if (task.conversation && reply && blueprint && !reply.reviewNotes?.length && task.adoption?.batch === undefined && !reply.batchCount) {
+  if (task.conversation && !task.adoption && reply && blueprint && !reply.reviewNotes?.length && !reply.batchCount) {
     const root = state.objects.find(o => o.id === world)!;
     const file = bodyRefs(state,root)[0];
     const baseline = task.creationBaseline;
@@ -65,11 +86,49 @@ export function compare(repo: WorkspaceRepository, task: AgentTask, protections:
     if (decisions) command = creationCommand(state,world,op,{...reply,basedOnRevision:state.revision,
       blueprint: selected[0] === current ? undefined : String(selected[0]) },task.reads);
   } else {
-    if (!task.command || task.conversation && task.command.changes.some(c=>c.type==='resource.put' && changed.has(c.id))) stale();
-    const edits = new Set(task.command.changes.flatMap(c=>c.type==='object.update'?[c.id]:[]));
-    if (task.reads.some(t=>changed.has(t.objectId ?? t.id) && !edits.has(t.objectId ?? t.id))) stale();
+    if (!task.command) stale();
     const changes: Change[] = [];
-    for (const item of task.command.changes) {
+    const remaining = [...task.command.changes];
+    const edits = new Set(remaining.flatMap(c=>c.type==='object.update'?[c.id]:[]));
+    const newDefinitions = new Map(remaining.flatMap(c=>c.type==='definition.put' ? [[c.definition.id,c.definition] as const] : []));
+    if (task.adoption) {
+      const existing = reply?.structure?.entries.filter(e => e.existingId) ?? [];
+      for (const entry of existing) {
+        const object = state.objects.find(o => o.id === entry.existingId && o.worldId === world);
+        if (!object || titleOf(state,object) !== entry.title) stale();
+      }
+      if (differences.some(d => d.collection === 'definitions' &&
+        [world,'global'].includes(((d.before ?? d.after) as {scope:string}).scope))) stale();
+      const original = differences.filter(d=>d.collection==='objects' && d.id===world).at(-1)?.before as ContentObject | undefined;
+      const root = state.objects.find(o=>o.id===world)!;
+      const ref = bodyRefs(state,original ?? root)[0];
+      const currentRef = bodyRefs(state,root)[0];
+      if (ref && edits.has(world)) {
+        const resource = remaining.find(c=>c.type==='resource.put' && c.id===ref.resource);
+        if (resource?.type !== 'resource.put' || currentRef?.resource !== ref.resource ||
+          currentRef.fieldId !== ref.fieldId || blocked(world,ref.fieldId) || blocked(ref.resource)) stale();
+        const file = state.resources.find(r=>r.id===ref.resource && r.worldId===world);
+        if (!file || file.version !== currentRef.version || file.path !== resource.path) stale();
+        const read = (version:number) => {
+          const saved = repo.queries.resourceVersion(world,file.id,version);
+          if (saved.chunked || !textResourceKind(file.path,saved.mime)) stale();
+          return resourceText({...state,resourceVersions:[saved]},file.id,version);
+        };
+        const before = read(ref.version), now = read(currentRef.version);
+        const proposed = Buffer.from(resource.content,'base64').toString('utf8');
+        const next = proposed === before || proposed === now ? now : before === now ? proposed
+          : decide('blueprint','世界蓝图',[before],[now],[proposed])[0];
+        if (next !== now) {
+          if (typeof next !== 'string' || !next.trim() || next.length>64000) stale();
+          changes.push(...editWorld(state,root,'',next,false,true,false).changes);
+        }
+        edits.add(ref.resource);
+        remaining.splice(remaining.indexOf(resource),1);
+        remaining.splice(remaining.findIndex(c=>c.type==='object.update' && c.id===world),1);
+      }
+    }
+    if (task.reads.some(t=>changed.has(t.objectId ?? t.id) && !edits.has(t.objectId ?? t.id))) stale();
+    for (const item of remaining) {
       if (item.type !== 'object.update') {
         if (item.type === 'definition.put' && item.definition.scope === world && !changed.has(item.definition.id) &&
             !state.definitions.some(d=>d.id===item.definition.id || d.scope===world && d.name===item.definition.name)) { changes.push(item); continue; }
@@ -86,7 +145,7 @@ export function compare(repo: WorkspaceRepository, task: AgentTask, protections:
       const original = (history.at(-1)?.before ?? current) as ContentObject;
       const set: Record<string,unknown[]> = {}, unset:string[] = [];
       for (const field of new Set([...Object.keys(item.set ?? {}), ...item.unset ?? []])) {
-        const definition = state.definitions.find(d=>d.id===field);
+        const definition = state.definitions.find(d=>d.id===field) ?? newDefinitions.get(field);
         if (!definition || definition.system || changed.has(field) || definition.scope !== world && definition.scope !== 'global' ||
           definition.marks.some(m=>['source','target','relation-type','relation-definition','relation-fields'].includes(m))) stale();
         const before = original.fields[field] ?? [], now = current.fields[field] ?? [];

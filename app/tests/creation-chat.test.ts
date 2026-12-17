@@ -367,7 +367,10 @@ test('a single long manuscript remains readable; combined oversized inputs fail 
 
 function fixture(readPermission: 'allow' | 'ask' = 'allow') {
   const db = new Database(':memory:');
-  const repo = new WorkspaceRepository(db);
+  let dropReceipt = false;
+  const repo = new WorkspaceRepository(db, undefined, stage => {
+    if (dropReceipt && stage === 'afterCommit') throw new Error('测试断线');
+  });
   const model = new FixtureModel();
   let service = new Collaboration(db, repo, undefined, model);
   const { worldId, command: initial } = newWorld(repo.read(), '我的世界', '起初的草案');
@@ -391,11 +394,165 @@ function fixture(readPermission: 'allow' | 'ask' = 'allow') {
     throw new Error('任务状态不符：' + JSON.stringify(service.task(id)));
   }
   return {
-    db, model, repo, worldId, get service() { return service; }, prepare, wait, control,
+    db, model, repo, worldId, get service() { return service; }, prepare, wait, control, loseReceipt() { dropReceipt = true; },
     async restart() { await service.stop(); service = new Collaboration(db, repo, undefined, model); },
     async close() { await service.stop(); db.close(); },
   };
 }
+
+test('partial revisions freeze other fields, preserve earlier drafts on failure and apply one chosen version once', async () => {
+  const f = fixture();
+  try {
+    const { worldId, model, repo } = f;
+    model.structure = {
+      entries: [{ key: 'a', title: '守门人', fields: [{ name: '姓名', value: '沈风' }], body: '元年，守门人来到雾港。' },
+        { key: 'b', title: '钟楼', fields: [{ name: '开门', value: '正午' }] }],
+      relations: [{ source: 'a', target: 'b', title: '值守' }],
+    };
+    const proposal = f.prepare('suggest');
+    f.service.action(proposal);
+    await f.wait(proposal.id, t => t.status === 'completed');
+    const revision = repo.read().revision;
+    const request = { proposalId: proposal.id, worldId, feedback: '沿用旧稿中的姓', targets: [{ key: 'entry.0.field.0.value', start: 0, end: 1 }] };
+    const first = { type: 'task.rework', id: crypto.randomUUID(), request };
+    assert.throws(() => f.service.action({ ...first, request: { ...request, worldId: crypto.randomUUID() } }), /当前世界/);
+    assert.throws(() => f.service.action({ ...first, request: { ...request, targets: [{ key: '__proto__' }] } }), /返工范围/);
+    assert.throws(() => f.service.action({ ...first, request: { ...request, targets: [{ ...request.targets[0], end: 30 }] } }), /选区/);
+    let calls = 0;
+    model.adapter = () => nativeModel({ async *stream(input) {
+      assert.equal(input.tools?.length ?? 0, 0);
+      assert.doesNotMatch(JSON.stringify(input), /正午/);
+      const targets = JSON.parse(input.messages.at(-1)!.content).targets;
+      if (++calls === 1) assert.equal(targets[0].text, '沈');
+      const replacements = calls === 1 ? [{ key: request.targets[0]!.key, text: '林' }]
+        : calls === 2 ? [{ key: 'entry.0.body', text: '乱改' }, { key: 'entry.1.title', text: '越界' }]
+        : [{ key: 'entry.0.body', text: '次年' }, { key: 'relation.0.title', text: '守护' }];
+      yield { type: 'text', text: JSON.stringify({ replacements }) };
+      yield { type: 'done', reason: 'stop' };
+    } });
+    f.service.action({ type: 'protection.set', target: { kind: 'object', id: worldId }, enabled: true, expectedVersion: 0 });
+    f.service.action(first);
+    const waiting = await f.wait(first.id, t => t.status === 'waiting');
+    assert.equal(calls, 0);
+    f.control('task.approve', waiting);
+    const accepted = await f.wait(first.id, t => t.status === 'completed');
+    assert.equal(accepted.reworkResult?.structure?.entries[0]?.fields?.[0]?.value, '林风');
+    assert.deepEqual(accepted.reworkResult?.structure?.entries[1], model.structure.entries[1]);
+    f.service.action(first);
+    assert.throws(() => f.service.action({ ...first, request: { ...request, feedback: '换个名字' } }), /编号/);
+    assert.equal(calls, 1);
+    f.service.action({ type: 'protection.set', target: { kind: 'object', id: worldId }, enabled: false, expectedVersion: 1 });
+    const second = { ...first, id: crypto.randomUUID(), request: { ...request, versionId: first.id, feedback: '调整时间和关系',
+      targets: [{ key: 'entry.0.body', start: 0, end: 2 }, { key: 'relation.0.title' }] } };
+    f.service.action(second);
+    const failed = await f.wait(second.id, t => t.status === 'failed');
+    assert.match(failed.error!, /选区之外/);
+    assert.equal(failed.reworkResult, undefined);
+    await f.restart();
+    assert.equal(calls, 2);
+    assert.deepEqual(f.service.task(first.id).reworkResult, accepted.reworkResult);
+    const third = { ...second, id: crypto.randomUUID() };
+    f.service.action(third);
+    const final = (await f.wait(third.id, t => t.status === 'completed')).reworkResult!;
+    assert.equal(final.structure?.entries[0]?.body, '次年，守门人来到雾港。');
+    assert.equal(final.structure?.relations[0]?.title, '守护');
+    assert.equal(repo.read().revision, revision);
+    const adopt = { type: 'task.adopt', id: crypto.randomUUID(), proposalId: proposal.id, versionId: first.id, ...accepted.reworkResult };
+    assert.throws(() => f.service.action({ ...adopt, versionId: third.id }), /版本不一致/);
+    assert.throws(() => f.service.action({ ...adopt, versionId: second.id }), /不属于/);
+    f.service.action(adopt);
+    await f.wait(adopt.id, t => t.status === 'completed');
+    f.service.action(adopt);
+    assert.equal(repo.read().revision, revision + 1);
+    assert.equal(repo.history().filter(h => h.taskId === adopt.id).length, 1);
+    assert.equal(repo.history()[0]!.candidateVersion, first.id);
+    assert.equal(repo.history()[0]!.proposalId, proposal.id);
+    assert.ok(repo.read().objects.some(o => titleOf(repo.read(), o) === '值守'));
+    assert.throws(() => f.service.action({ ...first, id: crypto.randomUUID() }), /已采纳/);
+  } finally { await f.close(); }
+});
+
+test('a proposal compares pre-adoption edits, keeps the new time and applies only the agreed fields once', async () => {
+  const f = fixture();
+  try {
+    const { worldId, service, model, repo } = f;
+    const tower = newObject(repo.read(),worldId,'雾港钟楼','entry');
+    repo.execute(tower.command);
+    const field = (name: string): DefinitionInput => ({
+      id:crypto.randomUUID(),name,scope:worldId,type:'text',marks:[],constraints:{},
+    });
+    const time = field('开放时间'), keeper = field('守门人'), history = field('历史'), note = field('备注');
+    repo.execute(command(repo.read(),worldId,[
+      ...[time,keeper,history,note].map(definition=>({type:'definition.put' as const,definition})),
+      { type:'object.update', id:tower.id, set:{ [time.id]:['日出'],[keeper.id]:['林青'],[history.id]:['开港'] } },
+    ]));
+    model.structure = { entries:[{key:'tower',title:'雾港钟楼',existingId:tower.id,fields:[
+      {name:time.name,value:'傍晚'},{name:keeper.name,value:'林风'},{name:history.name,value:'元年开港'},
+    ]}],relations:[] };
+    const proposal = f.prepare('suggest');
+    service.action(proposal);
+    const draft = await f.wait(proposal.id,t=>t.status==='completed');
+    repo.execute(command(repo.read(),worldId,[{type:'object.update',id:tower.id,set:{[time.id]:['正午'],[note.id]:['另一会话']}}]));
+    const state = repo.read();
+    repo.execute(editWorld(state,state.objects.find(o=>o.id===worldId)!,'','手改蓝图',false,true,false));
+    const revision = repo.read().revision;
+    const action = { type:'task.adopt',id:crypto.randomUUID(),proposalId:proposal.id,
+      structure:draft.conversation!.reply!.structure,blueprint:draft.conversation!.reply!.blueprint };
+    service.action(action);
+    const task = await f.wait(action.id,t=>t.status==='conflict');
+    assert.equal(repo.read().revision,revision);
+    const comparison = service.read().tasks.find(t=>t.id===task.id)!.comparison!;
+    assert.deepEqual(comparison.fields.map(row=>row.label),['世界蓝图','开放时间']);
+    assert.deepEqual(comparison.fields[1],{ key:tower.id+'/'+time.id,label:time.name,before:['日出'],current:['正午'],proposed:['傍晚'] });
+    service.action({type:'task.resolve',id:task.id,expectedVersion:task.version,revision,
+      decisions:comparison.fields.map(row=>({key:row.key,choice:'current'}))});
+    await f.wait(action.id,t=>t.status==='completed');
+    service.action(action);
+    const final = repo.read();
+    const saved = final.objects.find(o=>o.id===tower.id)!.fields;
+    assert.deepEqual([time,keeper,history,note].map(d=>saved[d.id]),[['正午'],['林风'],['元年开港'],['另一会话']]);
+    assert.equal(final.revision,revision+1);
+    const record = repo.history()[0]!;
+    assert.equal(record.resolution?.length,2);
+    assert.deepEqual(record.changes.map(c=>c.id),[tower.id]);
+    assert.equal(record.proposalId,proposal.id);
+  } finally { await f.close(); }
+});
+
+test('a concurrent edit in another world does not invalidate a reviewed blueprint', async () => {
+  const f = fixture();
+  try {
+    const proposal = f.prepare('suggest');
+    f.service.action(proposal);
+    await f.wait(proposal.id,t=>t.status==='completed');
+    f.repo.execute(newWorld(f.repo.read(),'远山','另一份蓝图').command);
+    const id = crypto.randomUUID();
+    f.service.action({type:'task.adopt',id,proposalId:proposal.id,blueprint:'雾港'});
+    await f.wait(id,t=>t.status==='completed');
+    assert.match(f.repo.history()[0]!.resolution![0]!,/无关字段/);
+  } finally { await f.close(); }
+});
+
+test('a cancelled adoption with a lost receipt cannot be revised or written again', async () => {
+  const f = fixture();
+  try {
+    const proposal = f.prepare('suggest');
+    f.service.action(proposal);
+    await f.wait(proposal.id, t => t.status === 'completed');
+    const revision = f.repo.read().revision;
+    f.loseReceipt();
+    const adopt = { type: 'task.adopt', id: crypto.randomUUID(), proposalId: proposal.id, blueprint: '雾港' };
+    f.service.action(adopt);
+    f.control('task.cancel', await f.wait(adopt.id, t => t.status === 'interrupted'));
+    await f.restart();
+    assert.throws(() => f.service.action({ ...adopt, id: crypto.randomUUID() }), /已采纳/);
+    assert.throws(() => f.service.action({ type: 'task.rework', id: crypto.randomUUID(), request: {
+      proposalId: proposal.id, worldId: f.worldId, feedback: '再改一次', targets: [{ key: 'blueprint' }],
+    } }), /已采纳/);
+    assert.equal(f.repo.read().revision, revision + 1);
+    assert.equal(f.model.requests.length, 2);
+  } finally { await f.close(); }
+});
 
 test('the model gets only authorized current blueprint and exact quoted bytes; approval persists once', async () => {
   const f = fixture('ask');
@@ -589,8 +746,8 @@ test('complete space extraction uses SDK tools, respects selection and resumes b
     assert.equal(done.conversation?.reply?.coverage,10);
     assert.equal(done.conversation?.reply?.structure?.entries[0]?.basis?.start,2);
     assert.equal(repo.read().objects.length,1);
-    const adopt = async (batch:number,structure:CreationStructure) => {
-      const item = {type:'task.adopt',id:crypto.randomUUID(),proposalId:action.id,batch,structure};
+    const adopt = async (batch:number,structure:CreationStructure,versionId?:string) => {
+      const item = {type:'task.adopt',id:crypto.randomUUID(),proposalId:action.id,batch,structure,versionId};
       f.service.action(item);
       const task = await f.wait(item.id,t => t.status === 'waiting');
       f.control('task.approve',task);
@@ -602,8 +759,23 @@ test('complete space extraction uses SDK tools, respects selection and resumes b
     const other = f.service.batch(action.id,1).structure;
     assert.match(other.openQuestions![0]!,/分歧/);
     assert.throws(()=>f.service.action({type:'task.adopt',id:crypto.randomUUID(),proposalId:action.id,batch:1,structure:other}),/核对/);
-    other.entries[0]!.fields = [{name:'建筑',value:'灯塔'}];
-    await adopt(1,other);
+    const revise = { type: 'task.rework', id: crypto.randomUUID(), request: { proposalId: action.id, worldId, batch: 1,
+      feedback: '补充建筑', targets: [{ key: 'entry.0.field.0.name' }, { key: 'entry.0.field.0.value' }] } };
+    model.adapter = () => nativeModel({ async *stream(input) {
+      assert.doesNotMatch(JSON.stringify(input), /秘密|保密|首都/);
+      yield { type: 'text', text: JSON.stringify({ replacements: revise.request.targets.map(({ key }, i) => ({ key, text: i ? '灯塔' : '建筑' })) }) };
+      yield { type: 'done', reason: 'stop' };
+    } });
+    assert.throws(() => f.service.action({ ...revise, request: { ...revise.request, batch: 0 } }), /已采纳/);
+    f.service.action(revise);
+    f.control('task.approve', await f.wait(revise.id, t => t.status === 'waiting'));
+    const revised = await f.wait(revise.id, t => t.status === 'completed');
+    assert.deepEqual(revised.conversation?.quotes, [quotes[1]]);
+    assert.deepEqual(revised.reads.filter(t => t.kind === 'resource').map(t => t.id), [quotes[1]!.resourceId]);
+    assert.deepEqual(f.service.batch(action.id,1).structure, other);
+    assert.throws(() => f.service.action({type:'task.adopt',id:crypto.randomUUID(),proposalId:action.id,batch:0,
+      versionId: revise.id, structure: revised.reworkResult!.structure }), /不属于/);
+    await adopt(1,revised.reworkResult!.structure!,revise.id);
     assert.equal(repo.read().objects.length,2);
   } finally { await f.close(); }
 });

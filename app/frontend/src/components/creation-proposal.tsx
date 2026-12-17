@@ -12,6 +12,7 @@ import { pathFor } from '../world.ts';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
 import { Textarea } from './ui/textarea.tsx';
+import { ReworkPanel } from './rework-panel.tsx';
 
 const empty: CreationStructure = { entries: [], relations: [] };
 
@@ -67,7 +68,14 @@ function SuggestionPreview({ children }: { children: ReactNode }) {
   </div>;
 }
 
-function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: number; onAdopt?(): void }) {
+function VersionEditor({ task, onAdopt, batch, readOnly }: { task: AgentTask; batch?: number; onAdopt?(): void; readOnly?: boolean }) {
+  return <ReworkPanel task={task} batch={batch} readOnly={readOnly} renderEditor={(draft, versionId) =>
+    <ProposalEditor key={versionId ?? task.id} task={{ ...task, conversation: { ...task.conversation!, reply: {
+      ...task.conversation!.reply!, blueprint: draft.blueprint, structure: draft.structure,
+    } } }} onAdopt={onAdopt} batch={batch} versionId={versionId} />} />;
+}
+
+function ProposalEditor({ task, onAdopt, batch, versionId }: { task: AgentTask; batch?: number; onAdopt?(): void; versionId?: string }) {
   const reply = task.conversation!.reply!;
   const { act, view } = useLiveCollaboration();
   const awaitingWrite = !!reply.batchCount || batch !== undefined
@@ -104,7 +112,9 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
   }));
   async function apply() {
     if (busy || awaitingWrite) return;
-    pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, batch, blueprint: blueprint.trim() || undefined, structure };
+    pending.current ??= { type: 'task.adopt', id: crypto.randomUUID(), proposalId: task.id, batch,
+      versionId: manual ? undefined : versionId, blueprint: blueprint.trim() || undefined,
+      structure: versionId && !manual ? reply.structure : structure };
     setBusy(true); setError('');
     try { await act(pending.current); pending.current = undefined; setOpen(false); onAdopt?.(); }
     catch (cause) {
@@ -112,6 +122,8 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
       setError(errorText(cause));
     } finally { setBusy(false); }
   }
+  // SSE replaces the entire task snapshot even when the editor did not change.
+  const manual = blueprint !== (reply.blueprint ?? '') || JSON.stringify(structure) !== JSON.stringify(reply.structure ?? empty);
   return <Dialog open={open} onOpenChange={next => { if (!busy) { setOpen(next); setActive(0); } }}>
     <DialogTrigger asChild><Button className="justify-self-start" variant="outline" size="sm">编辑并采纳建议</Button></DialogTrigger>
     <DialogContent className="proposal-dialog" aria-describedby={undefined} showCloseButton={!busy}>
@@ -157,6 +169,7 @@ function ProposalEditor({ task, onAdopt, batch }: { task: AgentTask; batch?: num
         {!sections.length && <p>已移除全部建议。</p>}
         </div>
         <footer>
+      {manual && versionId && <p>将按手工编辑稿申请写入，原返工版本仍保留。</p>}
       {error && <p role="alert">{error}</p>}
       {awaitingWrite && <p>上一笔采纳仍在等待写入，收到回执后可继续提交。</p>}
       <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>暂时关闭</Button>
@@ -191,8 +204,8 @@ function Batches({ task, onAdopt }: { task: AgentTask; onAdopt?(): void }) {
     {data && <>
       <p>{data.path} · {data.start+1}–{data.end}</p><SuggestionPreview key={part}><p>{data.notes}</p>
       <ProposedStructure structure={data.structure} quotes={conversation.quotes} /></SuggestionPreview>
-      {adopted ? <a href={pathFor(conversation.worldId,'tasks',adopted.id)}>{adopted.receipt ? '本批已采纳' : '查看写入进度'}</a>
-        : data.structure.entries.length > 0 && <ProposalEditor key={part} batch={part} task={{...task,conversation:{...conversation,
+      {adopted && <a href={pathFor(conversation.worldId,'tasks',adopted.id)}>{adopted.receipt ? '本批已采纳' : '查看写入进度'}</a>}
+      {data.structure.entries.length > 0 && <VersionEditor key={part} readOnly={!!adopted} batch={part} task={{...task,conversation:{...conversation,
           reply:{message:data.notes,structure:data.structure,basedOnRevision:reply.basedOnRevision}}}} onAdopt={onAdopt} />}
     </>}
   </section>;
@@ -224,6 +237,6 @@ export function CreationProposal({ task, editable = false, onAdopt }: { task: Ag
     {editable && !!reply.batchCount && <Batches task={task} onAdopt={onAdopt} />}
     {adopted && <p className="wiki-note">{adopted.receipt ? '建议已采纳' : '已申请写入，可在右侧处理授权。'}</p>}
     {adopted && <a href={pathFor(conversation.worldId, 'tasks', adopted.id)}>查看采纳任务</a>}
-    {editable && !adopted && reply.basedOnRevision !== undefined && (reply.blueprint || !!reply.structure?.entries.length) && <ProposalEditor key={task.id} task={task} onAdopt={onAdopt} />}
+    {editable && reply.basedOnRevision !== undefined && (reply.blueprint || !!reply.structure?.entries.length) && <VersionEditor key={task.id} readOnly={!!adopted} task={task} onAdopt={onAdopt} />}
   </>;
 }

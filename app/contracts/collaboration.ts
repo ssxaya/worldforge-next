@@ -14,6 +14,12 @@ export interface Protection { key: string; target: Target; enabled: boolean; ver
 export interface Requirement { key: string; operation: Operation; target?: Target; reason?: string; protection?: string; label?: string; sessionEligible?: boolean }
 export type AgentTaskStatus = 'queued' | 'running' | 'waiting' | 'blocked' | 'paused' | 'interrupted' | 'conflict' | 'failed' | 'completed' | 'cancelled';
 type EffortLevel = 'low' | 'medium' | 'high';
+export interface ReworkTarget { key: string; start?: number; end?: number }
+export interface ReworkRequest {
+  worldId: string; proposalId: string; batch?: number; versionId?: string;
+  feedback: string; targets: ReworkTarget[];
+}
+export interface ReworkCandidate { blueprint?: string; structure?: CreationStructure }
 export interface Decision { key: string; choice: 'current' | 'proposed' | 'manual'; value?: unknown[] }
 export interface AgentTask {
   comparison?: { revision:number; fields:{ key:string; label:string; before:unknown[]; current:unknown[]; proposed:unknown[] }[] };
@@ -43,7 +49,9 @@ export interface AgentTask {
   worldAgent?: WorldAgentWork;
   partialReply?: string;
   checkEdit?: WorldCheckEdit;
-  adoption?: { batch?: number; proposalId: string; blueprint?: string; structure?: CreationStructure };
+  rework?: ReworkRequest;
+  reworkResult?: ReworkCandidate;
+  adoption?: { batch?: number; proposalId: string; versionId?: string; blueprint?: string; structure?: CreationStructure };
 }
 export interface CollaborationView { eventId: number; defaults: Policy; sessions: Session[]; protections: Protection[]; tasks: AgentTask[]; worldAgentEnabled?: boolean }
 export type AgentAction =
@@ -59,7 +67,8 @@ export type AgentAction =
   | { type: 'task.decline-check'; id: string; expectedVersion: number }
   | { type: 'task.check-decision'; id: string; expectedVersion: number; decision: 'keep' | 'dismiss' }
   | { type: 'task.check-apply'; id: string; edit: WorldCheckEdit }
-  | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; blueprint?: string; structure?: CreationStructure }
+  | { type: 'task.rework'; id: string; request: ReworkRequest }
+  | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; versionId?: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
   | { type: 'task.reject'; id: string; expectedVersion: number }
   | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number; reviewOnly?: true; useDefaultEffort?: true };

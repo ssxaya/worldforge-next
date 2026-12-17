@@ -1,0 +1,18 @@
+.rework-dialog[data-slot="dialog-content"] {
+  width: min(760px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 28px);
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); overflow-wrap: anywhere;
+}
+.rework-body { overflow: auto; display: grid; gap: 12px; padding: 4px; }
+.rework-body > *, .rework-body fieldset, .rework-body section, .rework-slot { min-width: 0; }
+.rework-body :is(fieldset,section,.rework-slot) { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.rework-body legend { font-weight: 600; }
+.rework-body summary { padding: 8px 0; cursor: pointer; }
+.rework-body details, .rework-slot { border-top: 1px solid var(--border); }
+.rework-body p, .rework-body small { white-space: pre-wrap; font-size: 13px; color: var(--muted-foreground); }
+.rework-body :is(textarea,summary) { font-size: 14px; }
+.rework-slot { padding-block: 10px; }
+.rework-slot textarea { field-sizing: fixed; max-height: 240px; min-height: 72px; }
+.rework-slot button { justify-self: start; }
+.rework-dialog > .live-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: end; }
+.rework-dialog .preference-row { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.rework-dialog .settings-control { max-width: 100%; }

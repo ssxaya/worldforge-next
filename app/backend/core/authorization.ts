@@ -29,8 +29,14 @@ export const proposalStructureSchema = creationStructureSchema.extend({
   relations: z.array(creationStructureSchema.shape.relations.element).max(160),
 });
 export const creationAdoptionSchema = z.object({
+  versionId: z.uuid().optional(),
   batch: z.int().nonnegative().optional(), proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: proposalStructureSchema.optional(),
 }).strict();
+export const reworkSchema = z.strictObject({
+  worldId: z.uuid(), proposalId: z.uuid(), batch: z.int().nonnegative().optional(), versionId: z.uuid().optional(),
+  feedback: z.string().trim().min(1).max(4000),
+  targets: z.array(z.strictObject({ key: z.string().min(1).max(100), start: offset.optional(), end: offset.optional() })).min(1).max(1000),
+});
 export const sourceQuoteSchema = z.object({
   worldId: z.string().uuid(), resourceId: z.string().uuid(), version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   start: offset.optional(), end: offset.optional(),
@@ -57,6 +63,7 @@ export const agentActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('task.check-decision'), id: z.uuid(), expectedVersion: z.number().int().nonnegative(), decision: z.enum(['keep', 'dismiss']) }).strict(),
   z.object({ type: z.literal('task.check-apply'), id: z.uuid(), edit: worldCheckEditSchema }).strict(),
   creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),
+  z.strictObject({ type: z.literal('task.rework'), id: z.uuid(), request: reworkSchema }),
   z.object({ type: z.literal('task.allow-operation'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative(), operation: z.enum(operations) }).strict(),
   z.object({ type: z.literal('task.reject'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict(),
   z.strictObject({ type:z.literal('task.resolve'), id:z.uuid(), expectedVersion:z.int().positive(), revision:z.int().nonnegative(),

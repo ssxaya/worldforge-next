@@ -2,7 +2,7 @@ import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
 import { readBatch } from './space-batches.ts';
-import { compare, comparison } from './conflicts.ts';
+import { compare, comparison, proposalState } from './conflicts.ts';
 import { taskOrigin } from './activity.ts';
 import { AgentLog } from './agent-log.ts';
 import { assistant, user } from '@openai/agents-core';
@@ -24,6 +24,7 @@ import { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorldAgentWork } from '../../contracts/world-agent.ts';
 import { prepareCheckEdit } from './world-check.ts';
 import { assertCreationBaseline } from './creation-baseline.ts';
+import { assertUnclaimed, checkRework, prepareRework, reworkVersion, runRework } from './rework.ts';
 
 const terminal = new Set(['completed', 'cancelled', 'conflict', 'failed']);
 function fail(code: string, message: string, status = 409): never { throw new AppError(code, message, status); }
@@ -141,6 +142,7 @@ export class Collaboration {
         }
         case 'task.resolve': {
           const task = this.task(action.id);
+          if (task.adoption) assertUnclaimed(this.db, this.tasks().filter(t => t.id !== task.id), task.adoption.proposalId, task.adoption.batch);
           if (task.status !== 'conflict' || task.version !== action.expectedVersion || task.receipt ||
               this.workspace.history().some(h => h.taskId === task.id || h.operationId === task.command?.operationId))
             fail('TASK_STATE','任务已改变或已经写入，请重新读取。');
@@ -228,6 +230,29 @@ export class Collaboration {
             step: '等待核对当前资料版本与写入权限', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
           break;
         }
+        case 'task.rework': {
+          const { id, request } = action;
+          const tasks = this.tasks();
+          const existing = tasks.find(item => item.id === id);
+          if (existing) {
+            if (canonical(existing.rework) !== canonical(request)) fail('OPERATION_CONFLICT', '任务编号已用于另一份返工内容。');
+            return;
+          }
+          const proposal = this.task(request.proposalId);
+          const source = checkRework(this.db, this.workspace.queries, tasks, request, proposal);
+          const provider = this.model.identify();
+          if (provider.identity !== source.modelIdentity) fail('MODEL_CHANGED', '请恢复原模型与服务后再返工。');
+          prepareRework(this.db, request, proposal, request.versionId ? this.task(request.versionId) : undefined);
+          const now = new Date().toISOString();
+          this.save('agent_tasks', id, {
+            id, sessionId: proposal.sessionId, title: '局部返工 · ' + request.feedback.slice(0, 60), intent: 'read',
+            reads: source.reads, rework: request, effort: this.model.plan('medium'),
+            conversation: { worldId: source.worldId, prompt: request.feedback, mode: 'suggest', quotes: source.quotes,
+              expectedModelRevision: provider.revision, modelIdentity: provider.identity },
+            status: 'queued', step: '等待核对返工范围与授权', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
+          } satisfies AgentTask);
+          break;
+        }
         case 'task.adopt': {
           const { type: _type, id, ...adoption } = action;
           const existing = this.tasks().find(task => task.id === id);
@@ -237,6 +262,12 @@ export class Collaboration {
           }
           const proposal = this.task(adoption.proposalId);
           const conversation = proposal.conversation;
+          if (adoption.versionId) {
+            const version = reworkVersion(this.task(adoption.versionId), proposal, adoption.batch);
+            if (canonical(version) !== canonical({ blueprint: adoption.blueprint, structure: adoption.structure }))
+              fail('VERSION_CONFLICT', '内容与所选返工版本不一致，请重新核对。');
+          }
+          assertUnclaimed(this.db, this.tasks(), proposal.id, adoption.batch);
           if (proposal.status !== 'completed' || !conversation?.reply || (conversation.mode !== 'suggest' && (!conversation.reply.reviewNotes?.length || proposal.adoption || proposal.command || proposal.receipt)) ||
               (!conversation.reply.blueprint && !conversation.reply.structure)) {
             fail('TASK_STATE', '只能采纳已完成且尚未应用的蓝图建议。');
@@ -286,12 +317,15 @@ export class Collaboration {
             }
           }
           if (conversation.workbench && reply.blueprint) fail('MODEL_INVALID', '工作台提议只采纳条目、字段或关系。', 422);
-          const command = creationCommand(state, conversation.worldId, id, reply, reads);
+          // First materialize the exact proposal against its original state. The gate
+          // then compares its actual changes before any approval or write.
+          const start = proposalState(this.workspace, state, reply.basedOnRevision);
+          const command = creationCommand(start, conversation.worldId, id, reply, reads);
           if (!command) fail('MODEL_OUTPUT', '请选择要保存的蓝图或条目。', 422);
           const now = new Date().toISOString();
           this.save('agent_tasks', id, {
             id, sessionId: proposal.sessionId, title: '应用蓝图与条目建议', intent: 'change', reads,
-            conversation: { ...conversation, quotes, mode: 'apply', reply }, adoption, command,
+            conversation: { ...conversation, quotes, mode: 'apply', reply }, adoption, command, creationBaseline: proposal.creationBaseline,
             status: 'queued', step: '建议已确认，等待核对写入授权', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
           } satisfies AgentTask);
           break;
@@ -462,7 +496,7 @@ export class Collaboration {
     let context = creationContext(this.workspace.queries, task, request, indexed);
     const currentQuotes = new Set(request.quotes.map(quote => canonical(quote)));
     const readKeys = new Set(task.reads.map(targetKey));
-    const previous = this.tasks().filter(job => job.id !== task.id && !job.adoption && job.sessionId === task.sessionId && job.status === 'completed' &&
+    const previous = this.tasks().filter(job => job.id !== task.id && !job.adoption && !job.rework && job.sessionId === task.sessionId && job.status === 'completed' &&
       job.conversation?.worldId === request.worldId && job.conversation.modelIdentity === request.modelIdentity &&
       job.conversation.quotes.every(quote => currentQuotes.has(canonical(quote))) && job.reads.every(target => readKeys.has(targetKey(target)))).slice(-4).flatMap(job => {
       const { prompt, reply } = job.conversation!;
@@ -616,6 +650,26 @@ export class Collaboration {
       await this.onPhase?.(id, 'beforeApply');
       let gate = this.gate(id);
       if (gate.state !== 'ready') return;
+      if (task.rework && !task.reworkResult) {
+        const request = task.rework;
+        const controller = new AbortController();
+        this.modelCalls.set(id, controller);
+        try {
+          const proposal = this.task(request.proposalId);
+          const guard = () => {
+            controller.signal.throwIfAborted();
+            if (this.gate(id).state !== 'ready') fail('TASK_HOLD', '返工已停止，等待核对授权。');
+            checkRework(this.db, this.workspace.queries, this.tasks(), request, proposal);
+          };
+          const plan = prepareRework(this.db, request, proposal, request.versionId ? this.task(request.versionId) : undefined);
+          this.putTask(id, { step: '正在返工所选内容，未写入正式资料' });
+          const result = await runRework(this.model.adapter(task.conversation!.modelIdentity, task.effort), plan, controller.signal, guard);
+          guard();
+          this.putTask(id, { reworkResult: result, conversation: { ...task.conversation!, reply: {
+            message: '已生成返工版本，请在原建议中对照后选择。' } }, status: 'completed', step: '返工候选已保存，等待审阅' });
+          return;
+        } finally { this.modelCalls.delete(id); }
+      }
       if (task.conversation && !task.conversation.reply) {
         await this.compose(this.task(id));
         gate = this.gate(id);

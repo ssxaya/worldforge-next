@@ -211,9 +211,9 @@ export function LiveAssistantDock({
   const active = tasks.find(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status))
   const latest = active ?? tasks.at(-1)
   const running = active?.status === "queued" || active?.status === "running"
-  const replyTask = tasks.findLast(task => !task.adoption && task.conversation?.reply)
+  const replyTask = tasks.findLast(task => !task.adoption && !task.rework && task.conversation?.reply)
   const reply = replyTask?.conversation?.reply
-  const previousTurn = tasks.findLast(task => !task.adoption && task.conversation)?.conversation;
+  const previousTurn = tasks.findLast(task => !task.adoption && !task.rework && task.conversation)?.conversation;
   const questions = reply?.questions ?? (!replyTask?.conversation?.phase
     ? reply?.structure?.openQuestions?.map(title => ({ title, options: [] })) ?? [] : [])
   const pendingChoices = latest && latest.needed.length > 0 && ["waiting", "blocked", "interrupted"].includes(latest.status)
