@@ -59,6 +59,8 @@ export const agentActionSchema = z.discriminatedUnion('type', [
   creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),
   z.object({ type: z.literal('task.allow-operation'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative(), operation: z.enum(operations) }).strict(),
   z.object({ type: z.literal('task.reject'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict(),
+  z.strictObject({ type:z.literal('task.resolve'), id:z.uuid(), expectedVersion:z.int().positive(), revision:z.int().nonnegative(),
+    decisions:z.array(z.strictObject({key:z.string().max(90), choice:z.enum(['current','proposed','manual']), value:z.array(z.unknown()).optional()})).min(1).max(1000) }),
   control('task.approve'), control('task.pause'), control('task.resume').extend({ useDefaultEffort:z.literal(true).optional().describe('仅在强度参数被拒后明确接受使用服务默认重试。'), reviewOnly:z.literal(true).optional().describe('结束本轮生成，仅在本机核对已保存的候选。不可同时指定预算。'), budget:z.int().min(3).max(10000).optional() }), control('task.cancel'),
 ]);
 export function initialPolicy(): Policy { return { configured: false, initiative: 'respond', contribution: 'organize', permissions: Object.fromEntries(operations.map(o => [o, 'ask'])) as Policy['permissions'], version: 0 }; }

@@ -14,7 +14,11 @@ export interface Protection { key: string; target: Target; enabled: boolean; ver
 export interface Requirement { key: string; operation: Operation; target?: Target; reason?: string; protection?: string; label?: string; sessionEligible?: boolean }
 export type AgentTaskStatus = 'queued' | 'running' | 'waiting' | 'blocked' | 'paused' | 'interrupted' | 'conflict' | 'failed' | 'completed' | 'cancelled';
 type EffortLevel = 'low' | 'medium' | 'high';
+export interface Decision { key: string; choice: 'current' | 'proposed' | 'manual'; value?: unknown[] }
 export interface AgentTask {
+  comparison?: { revision:number; fields:{ key:string; label:string; before:unknown[]; current:unknown[]; proposed:unknown[] }[] };
+  resolution?: string[];
+  originalCommand?: WorkspaceCommand;
   effort?: {
     version: 1; mode: EffortMode; protocol: 'responses' | 'chat' | 'claude' | 'gemini';
     source: 'service' | 'catalog' | 'packaged' | 'rejected';
@@ -43,6 +47,7 @@ export interface AgentTask {
 }
 export interface CollaborationView { eventId: number; defaults: Policy; sessions: Session[]; protections: Protection[]; tasks: AgentTask[]; worldAgentEnabled?: boolean }
 export type AgentAction =
+  | {type:'task.resolve'; id:string; expectedVersion:number; revision:number; decisions:Decision[]}
   | { type: 'policy.update'; sessionId?: string; expectedVersion: number; policy: Omit<Policy, 'version'> }
   | { type: 'session.create'; id: string; name: string }
   | { type: 'session.clear-operation-grants'; id: string; worldId: string }

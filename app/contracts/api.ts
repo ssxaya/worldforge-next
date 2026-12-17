@@ -1,4 +1,4 @@
-export const API_VERSION = '1.25.0';
+export const API_VERSION = '1.26.0';
 export const API = {
   activity: '/api/core/activity',
   health: '/api/health', snapshot: '/api/snapshot', events: '/api/events', document: '/api/demo/document',

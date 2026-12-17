@@ -54,3 +54,56 @@ test('operation origin is server-owned and filtered by actual world, session, ta
     assert.equal(repo.history().length,3);
   } finally { await service.stop(); db.close(); }
 });
+
+test('another session can change the same entry without overwriting unrelated fields', async () => {
+  const {db,repo,service,worldId,id,field,plan,control} = setup();
+  try {
+    service.action(plan);
+    await until(service,id,'waiting');
+    const other = uuid();
+    repo.execute(command(repo.read(),worldId,[
+      {type:'definition.put',definition:{id:other,name:'历史',scope:worldId,type:'text',marks:[],constraints:{}}},
+      {type:'object.update',id:worldId,set:{[other]:['建城']}}]));
+    control('task.approve');
+    await until(service,id,'completed');
+    const result=repo.read().objects.find(o=>o.id===worldId)!;
+    assert.deepEqual(result.fields[field],['雾港新城']);
+    assert.deepEqual(result.fields[other],['建城']);
+    assert.match(repo.history()[0]!.resolution![0]!,/无关/);
+    service.action(plan);
+    assert.equal(repo.history().filter(h=>h.taskId===id).length,1);
+  } finally {await service.stop();db.close();}
+});
+
+test('three-way decisions reject stale and forged input, recheck grants and preserve the original plan', async () => {
+  for(const choice of ['current','manual','proposed']) {
+    const {db,repo,service,worldId,id,field,plan,control} = setup();
+    try {
+      service.action(plan);
+      await until(service,id,'waiting');
+      const change=(name:string)=>repo.execute(command(repo.read(),worldId,[{type:'object.update',id:worldId,set:{[field]:[name]}}]));
+      change('手改');
+      control('task.approve');
+      const t=await until(service,id,'conflict');
+      const view=()=>service.read().tasks.find(row=>row.id===id)!.comparison!;
+      const first=view();
+      assert.deepEqual(first.fields[0]!.before,['雾港']);
+      const resolve={type:'task.resolve', id, expectedVersion:t.version, revision:first.revision,
+        decisions:[{key:first.fields[0]!.key,choice,value:['合并']}]};
+      assert.throws(()=>service.action({...resolve,decisions:[{key:'fake',choice}]}));
+      change('再改');
+      assert.throws(()=>service.action(resolve));
+      assert.deepEqual(view().fields[0]!.current,['再改']);
+      service.action({...resolve,revision:view().revision});
+      if(choice!=='current'){
+        await until(service,id,'waiting');
+        control('task.approve');
+      }
+      await until(service,id,'completed');
+      assert.equal(repo.history().filter(h=>h.taskId===id).length,choice==='current'?0:1);
+      assert.deepEqual(repo.read().objects.find(o=>o.id===worldId)!.fields[field],
+        [choice==='current'?'再改':choice==='manual'?'合并':'雾港新城']);
+      assert.equal(service.task(id).originalCommand?.operationId,plan.command.operationId);
+    } finally {await service.stop();db.close();}
+  }
+});

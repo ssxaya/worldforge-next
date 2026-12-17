@@ -1,0 +1,5 @@
+.conflict-panel { min-width: 0; overflow-wrap: anywhere; }
+.conflict-panel summary { cursor: pointer; font-weight: 500; }
+.conflict-panel fieldset { min-width: 0; padding-block: 10px; }
+.conflict-panel pre { white-space: pre-wrap; max-height: 12rem; overflow: auto; margin-block: 4px 8px; font: inherit; }
+.conflict-panel button { margin: 3px; }

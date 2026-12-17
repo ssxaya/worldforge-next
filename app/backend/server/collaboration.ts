@@ -2,6 +2,7 @@ import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
 import { readBatch } from './space-batches.ts';
+import { compare, comparison } from './conflicts.ts';
 import { taskOrigin } from './activity.ts';
 import { AgentLog } from './agent-log.ts';
 import { assistant, user } from '@openai/agents-core';
@@ -87,7 +88,7 @@ export class Collaboration {
     return this.db.transaction(() => ({ eventId: (this.db.prepare('SELECT eventId FROM agent_meta WHERE id=1').get() as { eventId: number }).eventId,
       defaults: this.rows<Policy>('agent_policies')[0] ?? initialPolicy(), sessions: this.rows<Session>('agent_sessions'), protections: this.rows<Protection>('agent_protections'),
       tasks: this.tasks().map(task => task.checkEdit ? { ...task, command: undefined } :
-        this.canReview(task) ? { ...task, hasSavedProposal:true as const } : task), worldAgentEnabled: this.worldAgentEnabled }))();
+        this.canReview(task) ? { ...task, hasSavedProposal:true as const } : task.status === 'conflict' ? comparison(this.workspace, task, this.rows<Protection>('agent_protections')) : task), worldAgentEnabled: this.worldAgentEnabled }))();
   }
   private targetExists(target: Target) {
     const state = this.workspace.read();
@@ -133,10 +134,24 @@ export class Collaboration {
           if (action.command?.changes.some(change => change.type === 'world.set-deleted')) fail('MODEL_INVALID', '删除或恢复世界必须由用户单独确认。', 422);
           this.session(action.sessionId); for (const target of action.reads) this.targetExists(target);
           const existing = this.tasks().find(t => t.id === action.id);
-          if (existing) { const plan = (t: typeof action | AgentTask) => ({ id: t.id, sessionId: t.sessionId, title: t.title, intent: t.intent, reads: t.reads, command: t.command }); if (canonical(plan(existing)) !== canonical(plan(action))) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。'); return; }
+          if (existing) { const plan = (t: typeof action | AgentTask) => ({ id: t.id, sessionId: t.sessionId, title: t.title, intent: t.intent, reads: t.reads, command: 'originalCommand' in t ? t.originalCommand : t.command }); if (canonical(plan(existing)) !== canonical(plan(action))) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。'); return; }
           const now = new Date().toISOString();
           const { type: _type, ...plan } = action;
           this.save('agent_tasks', action.id, { ...plan, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now }); break;
+        }
+        case 'task.resolve': {
+          const task = this.task(action.id);
+          if (task.status !== 'conflict' || task.version !== action.expectedVersion || task.receipt ||
+              this.workspace.history().some(h => h.taskId === task.id || h.operationId === task.command?.operationId))
+            fail('TASK_STATE','任务已改变或已经写入，请重新读取。');
+          const result = compare(this.workspace, task, this.rows<Protection>('agent_protections'), action.decisions);
+          if (result.revision !== action.revision) fail('VERSION_CONFLICT','裁决期间资料已更新，请重新比较。');
+          if (result.command) this.workspace.prepare(result.command, {actor:'agent',taskId:task.id});
+          this.putTask(task.id, { originalCommand:task.originalCommand ?? task.command, command:result.command,
+            resolution:[...task.resolution ?? [], ...result.resolution], status:result.command ? 'queued' : 'completed',
+            error:undefined, retryable:undefined, grants:[], needed:[], operationGrants:[], fullWorldGrant:false,
+            step:result.command ? '已裁决，重新核对修改权限' : '保留当前，无需写入' });
+          break;
         }
         case 'task.compose': {
           const session = this.session(action.sessionId);
@@ -389,9 +404,19 @@ export class Collaboration {
       worldAgent: work, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
   }
   private gate(id: string) {
-    const task = this.task(id);
+    let task = this.task(id);
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
+    if (task.command && task.command.baseRevision !== before.revision) {
+      if (this.workspace.history().some(h=>h.operationId===task.command!.operationId)) fail('OPERATION_CONFLICT','请先核对原操作。');
+      const result = compare(this.workspace,task,this.rows<Protection>('agent_protections'));
+      if (result.fields.length) fail('VERSION_CONFLICT','同一字段有新修改，请比较后决定。');
+      this.putTask(id, { command:result.command, originalCommand:task.originalCommand ?? task.command,
+        resolution:[...task.resolution ?? [], ...result.resolution],
+        ...(!result.command ? {status:'completed' as const, step:'当前内容已一致，无需写入',needed:[]} : {}) });
+      if (!result.command) return {state:'stopped'} as const;
+      task = this.task(id);
+    }
     const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id, ...taskOrigin(task, before) }) : undefined;
     const after = prepared && 'state' in prepared ? prepared.state : before;
     const worldId = task.conversation?.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
