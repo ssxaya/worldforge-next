@@ -41,7 +41,19 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await materials.getByRole('combobox', { name: '整理方式' }).click();
     await page.getByRole('option', { name: '完整整理' }).click();
     await materials.getByLabel('每次启动或继续最多调用').fill('3');
+    const unlimited = materials.getByRole('checkbox', { name: '无上限' });
+    await unlimited.check();
+    await expect(materials.getByLabel('每次启动或继续最多调用')).toHaveValue('10000');
+    await expect(materials.getByText(/可能产生较高费用/)).toBeVisible();
+    await unlimited.uncheck();
+    await expect(materials.getByLabel('每次启动或继续最多调用')).toHaveValue('3');
     await materials.getByRole('button', { name: '继续构思' }).click();
+    const confirm = page.getByRole('dialog', { name: '开始构思' });
+    await expect(confirm.getByText(/完整整理只生成建议/)).toBeVisible();
+    for (const name of ['按授权应用建议','全部授权']) {
+      await expect(confirm.getByRole('button', { name })).toBeVisible();
+      await expect(confirm.getByRole('button', { name })).toBeDisabled();
+    }
     await page.getByRole('dialog', { name: '开始构思' }).getByRole('button', { name: '仅生成建议' }).click();
     const dock = page.locator('.assistant-dock');
     const resume = dock.getByRole('button', { name: '继续原任务' });
@@ -51,6 +63,10 @@ test('complete extraction keeps one turn and independent batch receipts across r
     await dock.getByLabel('继续调用上限').fill('2');
     await expect(resume).toBeDisabled();
     await dock.getByLabel('继续调用上限').fill('8');
+    await dock.getByRole('checkbox', { name: '无上限' }).check();
+    await expect(dock.getByLabel('继续调用上限')).toHaveValue('10000');
+    await dock.getByRole('checkbox', { name: '无上限' }).uncheck();
+    await expect(dock.getByLabel('继续调用上限')).toHaveValue('8');
     await resume.click();
     const batches = page.getByRole('region', { name: '分批整理结果' });
     await expect(batches).toContainText('完整整理 · 3 批');

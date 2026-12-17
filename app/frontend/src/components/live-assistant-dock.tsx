@@ -35,7 +35,7 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { CollaborationStatus, statuses } from './live-collaboration.tsx';
 import { pathFor } from '../world.ts';
 import type { Resource } from '../../../contracts/workspace.ts';
-import { Input } from "./ui/input"
+import { CallLimit } from "./call-limit"
 import { useComposerAnchor } from "../hooks/use-composer-anchor"
 import { ModelQuickSettings } from "./model-quick-settings"
 import { QuestionCard } from "./question-card"
@@ -327,11 +327,8 @@ export function LiveAssistantDock({
               </> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && latest.error !== latest.step && <p role="alert">{latest.error}</p>}
               {canResume && <>
-                {budget !== undefined && <label className="recovery-limit">本次调用上限
-                  <span><Input aria-label="继续调用上限" type="number" min={3} max={10000} value={budget || ''}
-                    aria-invalid={invalidBudget} disabled={controlBusy}
-                    onChange={e => setResumeLimit({id:latest.id,value:Number(e.target.value)})} />次</span>
-                </label>}
+                {budget !== undefined && <CallLimit key={latest.id} resume disabled={controlBusy} value={budget}
+                  change={value => setResumeLimit({ id: latest.id, value })} />}
                 {invalidBudget && <small role="alert">请输入 3 到 10000 之间的整数</small>}
                 <Button size="sm" disabled={controlBusy || invalidBudget} onClick={() => void control("task.resume")}>
                   <Play />{latest.effort?.rejected ? '按服务默认重试此步' : '继续原任务'}

@@ -18,6 +18,7 @@ import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
 import { DraftSuggestions } from './live-collaboration.tsx';
 import { DraftStructure } from './draft-structure.tsx';
+import { CallLimit } from './call-limit.tsx';
 import { SettingsSelect } from './settings-select.tsx';
 import { FileTree } from './file-tree.tsx';
 import { FileBadge, MaterialPicker, SpaceSelection } from './material-picker.tsx';
@@ -287,9 +288,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
             </div>
             <SettingsSelect label="整理方式" value={options.mode} options={[{ value: 'quick', label: '快速构思' }, { value: 'complete', label: '完整整理' }]}
               onChange={mode => setOptions({ ...options, mode: mode as MaterialMode['mode'] })} />
-            <label className="material-limit">调用上限
-              <span><input aria-label="每次启动或继续最多调用" type="number" min="3" max="10000" value={options.budget || ''} onChange={e => setOptions({ ...options, budget: Number(e.target.value) })} />次</span>
-            </label>
+            <CallLimit value={options.budget} change={budget => setOptions({ ...options, budget })} />
             {(!Number.isInteger(options.budget) || options.budget < 3 || options.budget > 10000) && <p role="alert">请输入 3 到 10,000 之间的整数。</p>}
             {model.data?.vectorService && <label><input type="checkbox" checked={options.embeddings === model.data.vectorService} onChange={e => setOptions({ ...options, embeddings: e.target.checked ? model.data?.vectorService : undefined })} /> 另将选中全文和检索词发送给 {model.data.vectorService}，启用语义检索。选段仅用文字检索。</label>}
 

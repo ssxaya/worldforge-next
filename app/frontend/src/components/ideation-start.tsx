@@ -15,13 +15,13 @@ export function IdeationStart({ open, dismiss, restoreFocus, ready, start, prefe
       onCloseAutoFocus={event => { event.preventDefault(); restoreFocus(); }}>
       <DialogHeader>
         <DialogTitle>开始构思</DialogTitle>
-        <DialogDescription>提问与获准权限，通过交流初始化、创建并完善你的世界观</DialogDescription>
+        <DialogDescription>{reviewOnly ? "完整整理只生成建议，请逐批审阅后采纳。快速构思可选其他授权方式。" : "提问与获准权限，通过交流初始化、创建并完善你的世界观"}</DialogDescription>
       </DialogHeader>
       <DialogFooter className="ideation-confirm-actions">
         <Button variant="outline" className="ideation-cancel" onClick={dismiss}>取消</Button>
-        <Button ref={preferredMode === "suggest" ? preferred : undefined} variant="outline" disabled={!ready} onClick={() => start("suggest")}>仅生成建议</Button>
-        {!reviewOnly && <><Button ref={preferredMode === "apply" ? preferred : undefined} disabled={!ready} onClick={() => start("apply")}>按授权应用建议</Button>
-        <Button variant="outline" disabled={!ready} title="允许本世界当前对话持续执行普通操作。受保护内容另行授权。" onClick={() => start("full")}>全部授权</Button></>}
+        <Button ref={preferredMode === "suggest" ? preferred : undefined} variant={reviewOnly ? "default" : "outline"} disabled={!ready} onClick={() => start("suggest")}>仅生成建议</Button>
+        <Button variant={reviewOnly ? "outline" : "default"} ref={preferredMode === "apply" ? preferred : undefined} disabled={!ready || reviewOnly} onClick={() => start("apply")}>按授权应用建议</Button>
+        <Button variant="outline" disabled={!ready || reviewOnly} title="允许本世界当前对话持续执行普通操作。受保护内容另行授权。" onClick={() => start("full")}>全部授权</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
