@@ -1,11 +1,12 @@
 import path from 'node:path';
+import { dataLocation } from './data-location.ts';
 import { fileURLToPath } from 'node:url';
 import { createApplication } from './http.ts';
 import { CreationModel } from './creation-model.ts';
 import { windowsModelCredentials } from './model-credentials.ts';
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), import.meta.url.endsWith('.ts') ? '../..' : '../../../..');
-const dataDir = path.resolve(process.env.WORLDFORGE_DATA_DIR ?? path.join(appDir, '../data'));
+const dataDir = dataLocation(path.resolve(appDir, '..'), process.env.WORLDFORGE_DATA_DIR);
 const port = Number(process.env.WORLDFORGE_API_PORT ?? process.env.PORT ?? 4318);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT 必须是有效端口号。');
 const model = process.platform === 'win32' ? new CreationModel(windowsModelCredentials(dataDir)) : undefined;
