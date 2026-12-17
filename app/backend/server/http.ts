@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { AppError } from '../core/errors.ts';
 import { Store } from './store.ts';
+import { recover } from './recovery.ts';
 import { activity } from './activity.ts';
 import { Collaboration } from './collaboration.ts';
 import { CreationModel, modelDiscoveryInput, modelSettingsInput } from './creation-model.ts';
@@ -75,6 +76,10 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       if (url.pathname === '/api/health' && req.method === 'GET') { json(res, 200, { status: 'ok', stage: 'S1.3', model: 'demo', apiVersion: API_VERSION }); return; }
       if (url.pathname === '/api/agent/state' && req.method === 'GET') { json(res, 200, collaboration.read()); return; }
       if (url.pathname === '/api/agent/actions' && req.method === 'POST') { json(res, 200, collaboration.action(await body(req, 2_000_000))); return; }
+      if (url.pathname === API.recovery && req.method === 'POST') {
+        const input = await body(req, 2_000_000);
+        json(res, 200, recover(workspace, collaboration.read(), input)); return;
+      }
       if (url.pathname === API.activity && req.method === 'POST') {
         const input = await body(req, 4096);
         json(res, 200, store.db.transaction(() => activity(workspace, collaboration.read(), input))()); return;

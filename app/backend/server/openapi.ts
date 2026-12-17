@@ -1,3 +1,4 @@
+import { recoverySchema, recoveryHistorySchema, recoveryResultSchema } from './recovery.ts';
 import { activityQuery, originSchema } from './activity.ts';
 import { creationStructureSchema } from '../core/authorization.ts';
 import { batchRequest, partRequest, partResponse, materialRead, materialPage } from '../../contracts/space-materials.ts';
@@ -17,7 +18,7 @@ const receipt = z.object({ operationId: z.string().uuid(), revision: z.number().
 const difference = z.object({ collection: z.enum(['worlds', 'definitions', 'objects', 'resources']), id: z.string(), before: z.unknown(), after: z.unknown() });
 const workspace = z.object({
   state: z.object({ revision: z.number().int(), worlds: z.array(z.object({ id: z.string(), rootId: z.string(), deleted: z.literal(true).optional() })), definitions: z.array(definitionSchema.extend({ version: z.number().int() })), objects: z.array(z.object({ id: z.string(), worldId: z.string(), fields: z.record(z.string(), z.array(z.unknown())) })), resources: z.array(z.object({ id: z.string(), worldId: z.string(), path: z.string(), version: z.number().int(), space: z.boolean().optional() })), resourceVersions: z.array(z.object({ id: z.string(), version: z.number().int(), mime: z.string(), content: z.string(), hash: z.string(), chunked: z.number().int().positive().optional() })) }),
-  history: z.array(receipt.extend({ ...originSchema.shape, baseRevision: z.number().int(), actor: z.enum(['user', 'agent']), taskId: z.string().uuid().optional(), createdAt: z.string(), changes: z.array(difference) })), references: z.array(z.object({ ownerId: z.string(), fieldId: z.string(), targetId: z.string(), kind: z.enum(['object', 'resource', 'definition']) })),
+  history: z.array(receipt.extend({ ...originSchema.shape, recovery: recoveryHistorySchema.optional(), baseRevision: z.number().int(), actor: z.enum(['user', 'agent']), taskId: z.string().uuid().optional(), createdAt: z.string(), changes: z.array(difference) })), references: z.array(z.object({ ownerId: z.string(), fieldId: z.string(), targetId: z.string(), kind: z.enum(['object', 'resource', 'definition']) })),
 });
 const schema = (value: z.ZodType) => z.toJSONSchema(value, { target: 'draft-2020-12' });
 const content = (value: z.ZodType) => ({ 'application/json': { schema: schema(value) } });
@@ -62,6 +63,7 @@ export const openApiDocument = {
     [API.modelCatalog]: { post: endpoint('只读查询当前或临时连接的对话型号', catalogSchema, modelDiscoveryInput) },
     [API.modelProbe]: { post: endpoint('发送不含项目资料的测试消息', z.object({ connected: z.literal(true) }), z.strictObject({})) },
     [API.agentEvents]: { get: { summary: 'SSE协作完整快照；事件collaboration，重连核对当前状态，不承诺历史重放', responses: { 200: { description: '当前协作状态', content: { 'text/event-stream': { schema: { type: 'string' } } } }, ...errors } } },
+    [API.recovery]: { post: endpoint('预览影响或按用户确认的范围恢复', recoveryResultSchema, recoverySchema) },
     [API.activity]: { post: endpoint('查询本世界操作来源、差异和当前依赖', z.object({ records: workspace.shape.history, dependencies: workspace.shape.references }), activityQuery) },
     [API.workspace]: { get: endpoint('一致读取定义、对象、资源、历史与引用', workspace) },
     [API.worlds]: { get: endpoint('读取可用世界及可恢复的已删除世界', z.object({ revision, worlds: z.array(worldSummary), deletedWorlds: z.array(worldSummary).optional() })) },

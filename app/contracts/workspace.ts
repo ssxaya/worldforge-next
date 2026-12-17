@@ -40,7 +40,10 @@ export interface Origin {
 }
 export interface ActivityQuery { worldId: string; sessionId?: string; taskId?: string; operationId?: string; batch?: number }
 export interface Activity { records: HistoryRecord[]; dependencies: ReferenceIndex[] }
-export interface HistoryRecord extends Receipt, Origin { baseRevision: number; actor: 'user' | 'agent'; taskId?: string; createdAt: string; changes: Difference[] }
+export interface HistoryRecord extends Receipt, Origin {
+  recovery?: { requestHash: string; scope: import('./recovery.ts').RecoveryScope; operations: string[] };
+  baseRevision: number; actor: 'user' | 'agent'; taskId?: string; createdAt: string; changes: Difference[];
+}
 export interface ReferenceIndex { ownerId: string; fieldId: string; targetId: string; kind: 'object' | 'resource' | 'definition' }
 export interface WorkspaceView { state: WorkspaceState; history: HistoryRecord[]; references: ReferenceIndex[] }
 export interface ExampleResponse { ids: Record<string, string>; command: WorkspaceCommand; receipt: Receipt }

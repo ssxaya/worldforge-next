@@ -7,10 +7,10 @@ import { SpaceIndex } from './space-index.ts';
 import { installSpace, SpaceBlobs } from './space-blobs.ts';
 import { WorkspaceReads } from './workspace-reads.ts';
 import { migrateTaskStorage } from './task-storage-migration.ts';
-import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type Origin, type HistoryRecord, type Receipt, type ReferenceIndex, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
+import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type Origin, type HistoryRecord, type Receipt, type ReferenceIndex, type Resource, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
 
 export type CommitStage = 'afterRows' | 'beforeHistory' | 'afterCommit';
-export interface PreparedCommand { command: WorkspaceCommand; fingerprint: string; state: WorkspaceState; changes: Difference[]; references: ReferenceIndex[]; referenceOwners?: string[]; versions: ResourceVersion[]; identity?: { actor: 'agent'; taskId: string } & Origin }
+export interface PreparedCommand { recovery?: HistoryRecord['recovery']; command: WorkspaceCommand; fingerprint: string; state: WorkspaceState; changes: Difference[]; references: ReferenceIndex[]; referenceOwners?: string[]; versions: ResourceVersion[]; identity?: { actor: 'agent'; taskId: string } & Origin }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function invalid(message: string): never { throw new AppError('MODEL_INVALID', message, 422); }
 const relationMarks = new Set(['relation-definition', 'relation-fields', 'relation-type', 'source', 'target']);
@@ -83,10 +83,19 @@ export class WorkspaceRepository {
   }
 
   prepare(input: unknown, identity?: { actor: 'agent'; taskId: string } & Origin): PreparedCommand | Receipt {
+    return this.prepareCommand(input, identity);
+  }
+
+  /** Recovery is only called after deriving the inverse changes from stored history. */
+  prepareRecovery(input: WorkspaceCommand, recovery: NonNullable<HistoryRecord['recovery']>) {
+    return this.prepareCommand(input, undefined, recovery);
+  }
+
+  private prepareCommand(input: unknown, identity?: PreparedCommand['identity'], recovery?: HistoryRecord['recovery']): PreparedCommand | Receipt {
     const command = commandSchema.parse(input);
     const attachments = command.changes.filter(row => row.type === 'resource.put' && row.blobHash).length;
     if (attachments > 10000 || command.changes.length - attachments > 1000) invalid('单次最多导入一万份空间资料和一千项普通修改。');
-    const fingerprint = hash(canonical(command));
+    const fingerprint = hash(canonical(recovery ? { command, recovery } : command));
     const prior = this.prior(command, fingerprint, identity);
     if (prior) return prior;
     const before = this.read(false);
@@ -103,6 +112,23 @@ export class WorkspaceRepository {
     const touch = new Set<string>();
     const versions: ResourceVersion[] = [];
     const byResource = new Map(state.resources.map(row => [row.id, row]));
+    // An ordinary create must never reuse a retired id. For a restore, prove
+    // that the last transition was a deletion within this exact history range.
+    const retired = new Map<string, ContentObject | Definition | Resource>();
+    if (recovery) {
+      const selected = new Set(recovery.operations);
+      const seen = new Set<string>();
+      for (const row of this.history()) for (const d of row.changes) {
+        if (seen.has(d.id) || d.collection === 'worlds') continue;
+        seen.add(d.id);
+        if (d.after !== null || !selected.has(row.operationId)) continue;
+        const old = d.before as ContentObject | Definition | Resource;
+        const owner = 'scope' in old ? old.scope : old.worldId;
+        if (owner !== command.worldId && owner !== 'global') continue;
+        const type = this.db.prepare('SELECT collection FROM core_identities WHERE id=?').pluck().get(d.id);
+        if (type === d.collection) retired.set(d.id, old);
+      }
+    }
     const historical = new Set(state.resourceVersions.map(row => row.id));
     const used = new Set<string>();
     const upsert = <T extends { id: string }>(list: T[], item: T) => { const index = list.findIndex(o => o.id === item.id); if (index < 0) list.push(item); else list[index] = item; };
@@ -134,6 +160,8 @@ export class WorkspaceRepository {
         }
         case 'definition.put': {
           const previous = state.definitions.find(d => d.id === change.definition.id);
+          const deleted = retired.get(change.definition.id);
+          if (deleted && (!('scope' in deleted) || deleted.scope !== change.definition.scope)) invalid('恢复字段的归属不匹配。');
           const scope = change.definition.scope ?? previous?.scope ?? command.worldId;
           if (!scope) invalid('新增字段需要当前世界，或明确选择全局归属。');
           if (change.definition.id.startsWith('sys.') || change.definition.system) {
@@ -143,7 +171,7 @@ export class WorkspaceRepository {
             if (canonical(next) !== canonical(old)) invalid('不能修改系统字段的职责、类型或约束。');
           }
           if (previous && previous.scope !== scope) invalid('不能直接改变已有定义的归属，请显式建立和迁移字段。');
-          upsert(state.definitions, { ...change.definition, scope, version: (previous?.version ?? 0) + 1 }); break;
+          upsert(state.definitions, { ...change.definition, scope, version: (previous?.version ?? deleted?.version ?? 0) + 1 }); break;
         }
         case 'definition.delete':
           if (change.id.startsWith('sys.')) invalid('系统字段不能删除。');
@@ -151,6 +179,10 @@ export class WorkspaceRepository {
         case 'object.create':
           if (change.kind === 'world') invalid('世界根对象通过世界创建命令生成。');
           if (state.objects.some(o => o.id === change.id)) invalid('对象身份已经存在。');
+          if (retired.has(change.id)) {
+            const old = retired.get(change.id)!;
+            if (!('fields' in old) || old.worldId !== change.worldId || kindOf(old) !== change.kind) invalid('恢复条目的身份不匹配。');
+          }
           checkBusinessFields(change.fields);
           state.objects.push({ id: change.id, worldId: change.worldId, fields: { ...change.fields, 'sys.kind': [change.kind] } }); touch.add(change.id); break;
         case 'object.update': {
@@ -176,8 +208,10 @@ export class WorkspaceRepository {
           }
           const bytes = Buffer.from(change.content, 'base64');
           if (bytes.toString('base64') !== change.content || bytes.length > 1_000_000) invalid('资源内容不是有效Base64，或超过本阶段1MB上限。');
-          if (!previous && historical.has(change.id)) invalid('历史资源身份不可重新使用。');
-          const version = (previous?.version ?? 0) + 1;
+          const restored = retired.get(change.id);
+          if (restored && (!('path' in restored) || restored.worldId !== change.worldId)) invalid('恢复资源的归属不匹配。');
+          if (!previous && historical.has(change.id) && !restored) invalid('历史资源身份不可重新使用。');
+          const version = (previous?.version ?? restored?.version ?? 0) + 1;
           const next = { id: change.id, worldId: change.worldId, path: change.path, version, space: change.space ?? previous?.space ?? true };
           if (previous) Object.assign(previous, next);
           else state.resources.push(next);
@@ -192,7 +226,8 @@ export class WorkspaceRepository {
     if (!scoped) for (const id of synchronizeRelations(state)) touch.add(id);
     for (const id of touch) {
       const object = state.objects.find(o => o.id === id)!;
-      const old = before.objects.find(o => o.id === id);
+      const restored = retired.get(id);
+      const old = before.objects.find(o => o.id === id) ?? (restored && 'fields' in restored ? restored : undefined);
       object.fields['sys.id'] = [id]; object.fields['sys.created'] = old?.fields['sys.created'] ?? [now];
       object.fields['sys.updated'] = [now]; object.fields['sys.version'] = [(old ? objectVersion(old) : 0) + 1];
     }
@@ -204,6 +239,7 @@ export class WorkspaceRepository {
       for (const id of new Set([...previous.keys(), ...next.keys()])) {
         const a = previous.get(id) ?? null, b = next.get(id) ?? null;
         if (canonical(a) === canonical(b)) continue;
+        if (recovery && a === null && !retired.has(id)) invalid('恢复未能核实历史身份。');
         if (deleted.size && collection !== 'worlds') {
           const owner = (row: unknown) => (row as { worldId?: string; scope?: string } | null)?.[collection === 'definitions' ? 'scope' : 'worldId'];
           checkOwner(owner(a));
@@ -212,8 +248,8 @@ export class WorkspaceRepository {
         changes.push({ collection, id, before: a, after: b });
       }
     }
-    for (const change of changes) if (change.before === null && change.collection !== 'worlds' && this.db.prepare('SELECT 1 FROM core_identities WHERE id=?').get(change.id)) invalid('历史身份不可重新使用。');
-    const result = { command, fingerprint, state, changes, references, referenceOwners: scoped ? [...touch] : undefined, versions, identity };
+    for (const change of changes) if (change.before === null && change.collection !== 'worlds' && !retired.has(change.id) && this.db.prepare('SELECT 1 FROM core_identities WHERE id=?').get(change.id)) invalid('历史身份不可重新使用。');
+    const result = { command, fingerprint, state, changes, references, referenceOwners: scoped ? [...touch] : undefined, versions, identity, recovery };
     const freeze = (value: unknown) => {
       if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(freeze); Object.freeze(value); }
     };
@@ -233,7 +269,8 @@ export class WorkspaceRepository {
       if (current !== command.baseRevision) throw new AppError('VERSION_CONFLICT', '准备期间资料已更新，修改没有应用。', 409);
       const table = { worlds: 'core_worlds', definitions: 'core_definitions', objects: 'core_objects', resources: 'core_resources' };
       for (const change of changes) {
-        if (change.before === null && change.collection !== 'worlds') this.db.prepare('INSERT INTO core_identities VALUES (?,?)').run(change.id, change.collection);
+        if (change.before === null && change.collection !== 'worlds' && !prepared.recovery)
+          this.db.prepare('INSERT INTO core_identities VALUES (?,?)').run(change.id, change.collection);
         if (change.after === null) this.db.prepare(`DELETE FROM ${table[change.collection]} WHERE id=?`).run(change.id);
         else this.db.prepare(`INSERT INTO ${table[change.collection]} (id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(change.id, JSON.stringify(change.after));
       }
@@ -250,7 +287,7 @@ export class WorkspaceRepository {
       for (const ref of references) this.db.prepare('INSERT OR IGNORE INTO core_references VALUES (?,?,?,?)').run(ref.ownerId, ref.fieldId, ref.targetId, ref.kind);
       this.fault?.('beforeHistory');
       const revision = current + 1;
-      const record: HistoryRecord = { operationId: command.operationId, revision, baseRevision: current, actor: identity?.actor ?? 'user', ...identity, worldId: command.worldId, createdAt: new Date().toISOString(), changes };
+      const record: HistoryRecord = { operationId: command.operationId, revision, ...(prepared.recovery ? { recovery: prepared.recovery } : {}), baseRevision: current, actor: identity?.actor ?? 'user', ...identity, worldId: command.worldId, createdAt: new Date().toISOString(), changes };
       this.db.prepare('INSERT INTO core_history VALUES (?,?,?,?)').run(revision, command.operationId, fingerprint, JSON.stringify(record));
       this.queries.recordHistory(record);
       this.db.prepare('UPDATE core_meta SET revision=? WHERE id=1').run(revision);
