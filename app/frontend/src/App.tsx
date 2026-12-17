@@ -173,7 +173,7 @@ export default function App() {
   const assistantOpen = assistantMode !== "closed"
   const chat = useCreationChat()
   const collaboration = useCollaboration(!demo && (assistantOpen || searchOpen || Boolean(current.world) && area === "home" ||
-    openTabs.some(tab => ["tasks", "settings", "create"].includes(tab.area) || tab.area === "space" && tab.item === "checks")),
+    openTabs.some(tab => ["tasks", "settings", "create", "history"].includes(tab.area) || tab.area === "space" && tab.item === "checks")),
     () => setRevision(value => value + 1))
   const worldTasks = collaboration.view?.tasks.filter(task => (task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId) === current.world) ?? []
   const lastTask = worldTasks.at(-1)

@@ -10,6 +10,7 @@ import { WikiEntry } from '../WikiEntry.tsx';
 import { WikiPreviewContext, WikiPreviewLoader } from '../WikiMarkdown.tsx';
 import { emptyState, entryNotes, entryVersion, errorText, saveWorkspace, UncertainWorkspaceSave, useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
+import { HistoryActions, WorldHistory } from './world-history.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { LiveDirectory, ReadStatus } from './live-workspace.tsx';
 import { Button } from './ui/button.tsx';
@@ -210,25 +211,29 @@ export const LiveDefinitions = forwardRef<DirtyHandle, WikiProps>(function LiveD
   })} />}</Page>;
 });
 
-export function LiveHistory({ worldId, id, entries, active, revision }: Pick<WikiProps, 'worldId' | 'entries' | 'active' | 'revision'> & { id?: string }) {
+export function LiveHistory({ worldId, id, entries, active, revision, selected }: Pick<WikiProps, 'worldId' | 'entries' | 'active' | 'revision'> & { id?: string; selected?: number }) {
   const history = useWorkspaceRead(id ? worldId + ':' + id : '', () => api.history(worldId, id!), active, revision);
   return <Page title="修改历史">
     {id ? <><ReadStatus {...history} />
       {history.data?.history.length === 0 && <p className="panel-empty">暂无修改记录。</p>}
-      {history.data?.history.map(record => <HistoryRow key={record.operationId} record={record} />)}
-    </> : <Card size="sm" className="workspace-section"><CardContent className="asset-list">
-      {entries.map(entry => <ResourceRow key={entry.id} href={pathFor(worldId, 'history', entry.id)} title={entry.title} />)}
-    </CardContent></Card>}
+      {history.data?.history.map(record => <HistoryRow key={record.operationId} worldId={worldId} record={record} />)}
+    </> : <>
+      <WorldHistory worldId={worldId} revision={revision} active={active} selected={selected} />
+      <Card size="sm" className="workspace-section"><CardContent className="asset-list">
+        {entries.map(entry => <ResourceRow key={entry.id} href={pathFor(worldId, 'history', entry.id)} title={entry.title} />)}
+      </CardContent></Card>
+    </>}
   </Page>;
 }
 
-function HistoryRow({ record }: { record: EntryHistoryRecord }) {
+function HistoryRow({ record, worldId }: { record: EntryHistoryRecord; worldId: string }) {
   return <Collapsible className="live-box">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span>修订 {record.revision} · {new Date(record.createdAt).toLocaleString()}</span>
       <CollapsibleTrigger asChild><Button variant="outline" size="sm">查看变更</Button></CollapsibleTrigger>
     </div>
     <CollapsibleContent>
+      <HistoryActions record={record} worldId={worldId} />
       {record.changes.map(change => <Fragment key={change.id}>
         <div><h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
         <div><h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>

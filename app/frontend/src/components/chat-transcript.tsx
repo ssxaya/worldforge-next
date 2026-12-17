@@ -6,6 +6,8 @@ import type { Resource } from '../../../contracts/workspace.ts';
 import { pathFor } from '../world.ts';
 import { statuses } from './live-collaboration.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
+import { CheckReceipts, TaskRecovery } from './recovery.tsx';
+import { ConflictPanel } from './conflict-panel.tsx';
 import { CreationProposal } from './creation-proposal.tsx';
 import { ReplyActions, ReplyText } from './chat-reading.tsx';
 import { Button } from './ui/button.tsx';
@@ -114,9 +116,11 @@ function ProposalStatus({ task, attempts, worldId, navigate }: Navigation & { ta
   const suggestion = !task.adoption && (task.conversation?.mode === 'suggest' || reply?.reviewNotes?.length) && reply?.basedOnRevision !== undefined &&
     (reply.blueprint || reply.structure?.entries.length);
   return <div className="chat-results">
-    {task.receipt && <p>{writeStatus(task)}</p>}
+    {task.receipt && <p>{!task.conversation && task.title + ' · '}{writeStatus(task)}</p>}
+    {task.status === 'completed' && !task.receipt && task.originalCommand && <p>{task.title} · {task.step}</p>}
     {!!count && <p>{count} 批 · {written.size} 批已写入{waiting.size > 0 && ' · ' + waiting.size + ' 批待授权'}</p>}
     {(adopted || suggestion) && <p>整体建议 · {adopted ? writeStatus(adopted) : '待采纳'}</p>}
+    {adopted?.receipt && <TaskRecovery task={adopted} navigate={navigate} />}
     {suggestion && !adopted && !task.conversation?.workbench && <LocalLink href={pathFor(worldId, 'create', 'draft')} navigate={navigate}>在草案查看建议</LocalLink>}
     {(attempts.length > 0 || !!count) && <details>
       <summary>查看本轮详情</summary>
@@ -124,6 +128,8 @@ function ProposalStatus({ task, attempts, worldId, navigate }: Navigation & { ta
       {reply?.candidateCount !== undefined && <p>{reply.candidateCount} 个候选条目（含同名）</p>}
       <ul>{attempts.map(item => <li key={item.id}>
         <LocalLink href={pathFor(worldId, 'tasks', item.id)} navigate={navigate}>{writeName(item)} · {writeStatus(item)}</LocalLink>
+        {item.adoption?.batch !== undefined && <TaskRecovery task={item} navigate={navigate} />}
+        {item.status === 'conflict' && <ConflictPanel task={item} />}
       </li>)}</ul>
     </details>}
   </div>;
@@ -159,11 +165,14 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
           </>}
           {completedCheck && <section className="assistant-task-state" data-task-id={task.id}>
             <p>检查已完成</p><CheckFindings task={task} compact />
+            <CheckReceipts task={task} navigate={navigate} />
             <LocalLink href={pathFor(worldId, 'space', 'checks')} navigate={navigate}>在检查页查看</LocalLink>
           </section>}
           {!task.adoption && task.conversation?.workbench && <CreationProposal task={task} editable />}
           {task.adoption ? <p>{writeName(task)} · {writeStatus(task)}</p> :
             <ProposalStatus task={task} attempts={attempts.get(task.id) ?? []} {...navigation} />}
+          <TaskRecovery task={task} navigate={navigate} />
+          {task.status === 'conflict' && <ConflictPanel task={task} />}
           <div className="chat-result-actions">
             {task.id !== currentTask && !task.adoption && task.status !== 'completed' && <span>{statuses[task.status]}</span>}
             <LocalLink href={pathFor(worldId, 'tasks', task.id)} navigate={navigate}>在任务页查看</LocalLink>

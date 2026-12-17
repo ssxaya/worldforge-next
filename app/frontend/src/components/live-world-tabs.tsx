@@ -40,7 +40,7 @@ export function LiveWorldTab({ view, world, active, revision, entries, files, to
     else if (item === "overview") page = <SpaceOverview world={world} files={files} />
     else if (item === "files") page = <LiveSpace ref={editorRef} {...common} worldName={world.name} overview={false} />
     else page = <LiveFile ref={editorRef} {...common} id={item} initialVersion={view.version} focus={view.selection} quote={quote} />
-  } else page = <LiveHistory {...common} entries={entries} id={item === "changes" ? undefined : item} />
+  } else page = <LiveHistory {...common} selected={view.version} entries={entries} id={item === "changes" ? undefined : item} />
   return <TabsContent forceMount value={viewKey(view)} hidden={!active}
     className="workspace-scroll live-tab" ref={active ? scroll : undefined}>{page}</TabsContent>
 }

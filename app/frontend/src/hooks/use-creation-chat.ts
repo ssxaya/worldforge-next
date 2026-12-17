@@ -18,7 +18,7 @@ export type ComposeTurn = { materials?: CreationRequest['materials']; message: s
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
 export type CreationDraft = typeof initial & { pending?: Pending; upload?: ChatUpload };
 
-export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId;
+export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ?? task.originalCommand?.worldId;
 
 export function currentConversation(worldId: string, draft: CreationDraft, view?: CollaborationView) {
   if (draft.pending) return draft.pending.task.sessionId;

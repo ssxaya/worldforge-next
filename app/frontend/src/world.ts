@@ -154,7 +154,7 @@ export function routeFor(hash: string, worlds: World[], demo = true): View {
     space: ["overview", "files", "checks", ...(demo ? sourceIds : [])],
     settings: demo ? ["collaboration"] : settingSections.map(([key]) => key),
   }
-  const parsed = !demo && area === "space" ? /^v([1-9]\d*)(?:-(\d+)-(\d+))?$/.exec(versionPart) : null
+  const parsed = !demo && (area === "space" || area === "history" && item === "changes") ? /^v([1-9]\d*)(?:-(\d+)-(\d+))?$/.exec(versionPart) : null
   const version = Number(parsed?.[1])
   const start = Number(parsed?.[2]), end = Number(parsed?.[3])
   return {
@@ -182,6 +182,7 @@ export function viewTitle(view: View) {
       ? "资料"
       : sources[view.item as SourceId].name
   }
+  if (view.area === "history" && view.version) return `修订 ${view.version}`
   if (view.area === "home" && view.item === "drafts") return "草案"
   if (view.area === "create")
     return (

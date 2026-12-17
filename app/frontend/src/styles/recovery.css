@@ -1,0 +1,54 @@
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-block: 6px;
+}
+.recovery-actions button {
+  white-space: normal;
+  min-height: 30px;
+  height: auto;
+}
+.recovery-dialog[data-slot="dialog-content"] {
+  width: min(40rem, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.recovery-dialog .recovery-actions {
+  justify-content: end;
+  margin: 0;
+}
+.recovery-scroll {
+  min-height: 6rem;
+  max-height: 56dvh;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.recovery-item, .recovery-log > details {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.recovery-item label { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.recovery-item input { width: 18px; height: 18px; flex: none; }
+.recovery-item dl {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+.recovery-item dt, .recovery-history p, .recovery-warning { color: var(--muted-foreground); }
+.recovery-dialog dd { white-space: pre-wrap; }
+.recovery-dialog p { margin-block: 4px; }
+.recovery-blocker, .recovery-dialog [role=alert] { color: var(--destructive); }
+.recovery-log { margin-bottom: 16px; }
+.recovery-log, .recovery-history { overflow-wrap: anywhere; font-size: 14px; }
+.recovery-log summary { cursor: pointer; }
+.recovery-log a, .recovery-history a { text-decoration: underline; text-underline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .recovery-dialog[data-slot="dialog-content"] { animation: none; }
+}

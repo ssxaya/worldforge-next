@@ -10,6 +10,8 @@ import { ReadStatus } from './live-workspace.tsx';
 import { ModelSettingsPanel } from './live-model-settings.tsx';
 import { TaskPermission } from './task-permission.tsx';
 import { pathFor, settingSections, type SettingSection } from '../world.ts';
+import { TaskRecovery } from './recovery.tsx';
+import { ConflictPanel } from './conflict-panel.tsx';
 import { CreationProposal } from './creation-proposal.tsx';
 import { SettingsSelect } from './settings-select.tsx';
 import { LiveSettingsFrame as SettingsPage } from './module-view.tsx';
@@ -143,6 +145,8 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
     </details>}
     <CreationProposal task={task} />
     <TaskPermission task={task} />
+    {task.status === 'conflict' && <ConflictPanel task={task} />}
+    <TaskRecovery task={task} />
     <div className="live-actions">
       {['running', 'queued'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.pause')}>暂停任务</Button>}
       {task.conversation?.materials && ['paused','interrupted','failed'].includes(task.status) && <span>继续最多调用 {task.conversation.materials.budget} 次，可在 AI 协作中调整。</span>}
@@ -156,7 +160,7 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
 export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: string }) {
   const { view } = useLiveCollaboration();
   const { data: directory } = useWorkspaceRead(worldId ?? '', () => api.directory(worldId!));
-  const tasks = view?.tasks.filter(task => !worldId || (task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ??
+  const tasks = view?.tasks.filter(task => !worldId || (task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ?? task.originalCommand?.worldId ??
     view.tasks.find(item => item.id === task.checkEdit?.checkId)?.worldAgent?.request.worldId) === worldId) ?? [];
   const ordered = [...tasks].reverse().sort((a, b) => Number(b.id === selected) - Number(a.id === selected));
   return <Page title="任务">
