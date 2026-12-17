@@ -33,7 +33,14 @@ export type Change =
 export interface WorkspaceCommand { operationId: string; baseRevision: number; worldId?: string; changes: Change[] }
 export interface Receipt { operationId: string; revision: number }
 export interface Difference { collection: 'worlds' | 'definitions' | 'objects' | 'resources'; id: string; before: unknown; after: unknown }
-export interface HistoryRecord extends Receipt { baseRevision: number; actor: 'user' | 'agent'; taskId?: string; createdAt: string; changes: Difference[] }
+export interface Origin {
+  worldId?: string; sessionId?: string; proposalId?: string; batch?: number; candidateVersion?: string;
+  sources?: { id: string; kind: 'object' | 'resource' | 'field' | 'definition'; objectId?: string; version?: number; usage: 'read' | 'citation' }[];
+  resolution?: string[];
+}
+export interface ActivityQuery { worldId: string; sessionId?: string; taskId?: string; operationId?: string; batch?: number }
+export interface Activity { records: HistoryRecord[]; dependencies: ReferenceIndex[] }
+export interface HistoryRecord extends Receipt, Origin { baseRevision: number; actor: 'user' | 'agent'; taskId?: string; createdAt: string; changes: Difference[] }
 export interface ReferenceIndex { ownerId: string; fieldId: string; targetId: string; kind: 'object' | 'resource' | 'definition' }
 export interface WorkspaceView { state: WorkspaceState; history: HistoryRecord[]; references: ReferenceIndex[] }
 export interface ExampleResponse { ids: Record<string, string>; command: WorkspaceCommand; receipt: Receipt }

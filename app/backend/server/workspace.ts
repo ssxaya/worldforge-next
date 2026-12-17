@@ -7,10 +7,10 @@ import { SpaceIndex } from './space-index.ts';
 import { installSpace, SpaceBlobs } from './space-blobs.ts';
 import { WorkspaceReads } from './workspace-reads.ts';
 import { migrateTaskStorage } from './task-storage-migration.ts';
-import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type HistoryRecord, type Receipt, type ReferenceIndex, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
+import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type Origin, type HistoryRecord, type Receipt, type ReferenceIndex, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
 
 export type CommitStage = 'afterRows' | 'beforeHistory' | 'afterCommit';
-export interface PreparedCommand { command: WorkspaceCommand; fingerprint: string; state: WorkspaceState; changes: Difference[]; references: ReferenceIndex[]; referenceOwners?: string[]; versions: ResourceVersion[]; identity?: { actor: 'agent'; taskId: string } }
+export interface PreparedCommand { command: WorkspaceCommand; fingerprint: string; state: WorkspaceState; changes: Difference[]; references: ReferenceIndex[]; referenceOwners?: string[]; versions: ResourceVersion[]; identity?: { actor: 'agent'; taskId: string } & Origin }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function invalid(message: string): never { throw new AppError('MODEL_INVALID', message, 422); }
 const relationMarks = new Set(['relation-definition', 'relation-fields', 'relation-type', 'source', 'target']);
@@ -82,7 +82,7 @@ export class WorkspaceRepository {
     return { operationId: command.operationId, revision: row.revision };
   }
 
-  prepare(input: unknown, identity?: { actor: 'agent'; taskId: string }): PreparedCommand | Receipt {
+  prepare(input: unknown, identity?: { actor: 'agent'; taskId: string } & Origin): PreparedCommand | Receipt {
     const command = commandSchema.parse(input);
     const attachments = command.changes.filter(row => row.type === 'resource.put' && row.blobHash).length;
     if (attachments > 10000 || command.changes.length - attachments > 1000) invalid('单次最多导入一万份空间资料和一千项普通修改。');
@@ -250,7 +250,7 @@ export class WorkspaceRepository {
       for (const ref of references) this.db.prepare('INSERT OR IGNORE INTO core_references VALUES (?,?,?,?)').run(ref.ownerId, ref.fieldId, ref.targetId, ref.kind);
       this.fault?.('beforeHistory');
       const revision = current + 1;
-      const record: HistoryRecord = { operationId: command.operationId, revision, baseRevision: current, actor: identity?.actor ?? 'user', ...(identity ? { taskId: identity.taskId } : {}), createdAt: new Date().toISOString(), changes };
+      const record: HistoryRecord = { operationId: command.operationId, revision, baseRevision: current, actor: identity?.actor ?? 'user', ...identity, worldId: command.worldId, createdAt: new Date().toISOString(), changes };
       this.db.prepare('INSERT INTO core_history VALUES (?,?,?,?)').run(revision, command.operationId, fingerprint, JSON.stringify(record));
       this.queries.recordHistory(record);
       this.db.prepare('UPDATE core_meta SET revision=? WHERE id=1').run(revision);

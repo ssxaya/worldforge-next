@@ -2,6 +2,7 @@ import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
 import { readBatch } from './space-batches.ts';
+import { taskOrigin } from './activity.ts';
 import { AgentLog } from './agent-log.ts';
 import { assistant, user } from '@openai/agents-core';
 import { EventEmitter } from 'node:events';
@@ -391,7 +392,7 @@ export class Collaboration {
     const task = this.task(id);
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
-    const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id }) : undefined;
+    const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id, ...taskOrigin(task, before) }) : undefined;
     const after = prepared && 'state' in prepared ? prepared.state : before;
     const worldId = task.conversation?.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
     const recheckOwners = worldId ? task.reads.flatMap(target =>

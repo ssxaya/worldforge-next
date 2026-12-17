@@ -4,7 +4,7 @@ import type { AgentAction, CollaborationView } from '../contracts/collaboration.
 import { API } from '../contracts/api.ts';
 import type { Health, TaskAccepted } from '../contracts/api.ts';
 import type { ApiErrorBody, DemoDocument, Snapshot } from '../contracts/demo.ts';
-import type { ExampleResponse, Receipt, ResourceVersion, WorkspaceCommand, WorkspaceView } from '../contracts/workspace.ts';
+import type { Activity, ActivityQuery, ExampleResponse, Receipt, ResourceVersion, WorkspaceCommand, WorkspaceView } from '../contracts/workspace.ts';
 import type { EntryDetail, EntryHistory, FileVersions, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../contracts/workspace-read.ts';
 import type { ModelCatalog, ModelDiscoveryInput, ModelSettings, ModelSettingsInput } from '../contracts/creation-chat.ts';
 
@@ -47,6 +47,7 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     save: (markdown: string, version: number) => request<DemoDocument>(API.document, 'PUT', { markdown, version }),
     send: (text: string) => request<TaskAccepted>(API.messages, 'POST', { text }),
     resume: (id: string) => request<TaskAccepted>(API.resume(id), 'POST'),
+    activity: (input: ActivityQuery) => request<Activity>(API.activity, 'POST', input),
     workspace: () => request<WorkspaceView>(API.workspace),
     worlds: () => request<WorldList>(API.worlds),
     directory: (worldId: string) => request<WorldDirectory>(worldPath(API.worldDirectory, worldId)),

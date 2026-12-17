@@ -1,5 +1,6 @@
-export const API_VERSION = '1.24.0';
+export const API_VERSION = '1.25.0';
 export const API = {
+  activity: '/api/core/activity',
   health: '/api/health', snapshot: '/api/snapshot', events: '/api/events', document: '/api/demo/document',
   messages: '/api/demo/messages', workspace: '/api/core/snapshot', commands: '/api/core/commands', example: '/api/core/example',
   openapi: '/api/openapi.json', collaboration: '/api/agent/state', agentActions: '/api/agent/actions', agentEvents: '/api/agent/events',
