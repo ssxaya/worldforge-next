@@ -1,4 +1,7 @@
 import { materialPattern } from '../../../contracts/space-materials.ts';
+import { Copy, Download, FileUp, FolderInput, Paperclip } from 'lucide-react';
+import { Input } from './ui/input.tsx';
+import { SettingsSelect } from './settings-select.tsx';
 import { MaterialPicker } from './material-picker.tsx';
 import { uploadFiles, originalBlob } from '../space-upload.ts';
 import { downloadFile } from '../download.ts';
@@ -187,22 +190,34 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
           <ContextMenuContent><ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem></ContextMenuContent>
         </ContextMenu> : <div className="rich-text"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{parsed}</ReactMarkdown></div>)}
       {parsed === undefined && bytes.data && <p>此格式保留原件，可下载查看。</p>}
-      <div className="live-panel wiki-workbench">
-      <label>内容版本<select aria-label="资料内容版本" value={version} onChange={event => setSelected(Number(event.target.value))}>{versions.data?.versions.map(item => <option key={item.version} value={item.version}>版本 {item.version}</option>)}</select></label>
-      <div className="live-actions">
-        <button disabled={busy || !bytes.data} onClick={download}>下载原件</button>
-        {textKind === 'markdown' && parsed !== undefined && <button onClick={() => setRaw(value => !value)}>{raw ? '阅读预览' : '查看和引用原文'}</button>}
-        {bytes.data && <button onClick={() => quote({ worldId, resourceId: id, path: file.path, version: bytes.data!.version, text: '' })}>引用整个文件</button>}
-      </div>
-      <div className="live-box">
-        <label>目标文件路径<input aria-label="文件目标路径" value={target ?? file.path} disabled={busy || Boolean(pending)} onChange={event => setTarget(event.target.value)} /></label>
-        <button disabled={busy || Boolean(pending) || !target || target === file.path} onClick={() => void apply('move')}>移动或改名</button>
-        <button disabled={busy || Boolean(pending) || !target || target === file.path} onClick={() => void apply('copy')}>复制文件</button>
-        <label>选择新版本<input type="file" ref={replacementInput} disabled={busy || Boolean(pending)} onChange={event => setReplacement(event.target.files?.[0])} /></label>
-        <button disabled={busy || Boolean(pending) || !replacement} onClick={() => void apply('replace')}>上传新版本</button>
-        {pending && !busy && <button onClick={() => void apply(pending.kind)}>核对并重试原保存</button>}
-      </div>
-      </div>
+      <section className="space-file-tools" aria-label="文件操作">
+        <div className="file-version">
+          <SettingsSelect label="内容版本" accessibleLabel="资料内容版本" value={String(version)}
+            options={(versions.data?.versions ?? []).map(item => ({ value: String(item.version), label: '版本 ' + item.version }))}
+            disabled={busy || !versions.data} onChange={value => setSelected(Number(value))} />
+          <Button size="sm" variant="outline" disabled={busy || !bytes.data} onClick={download}><Download />下载原件</Button>
+        </div>
+        <div className="file-buttons">
+          {textKind === 'markdown' && parsed !== undefined && <Button size="sm" variant="ghost" onClick={() => setRaw(value => !value)}>{raw ? '阅读预览' : '查看和引用原文'}</Button>}
+          {bytes.data && <Button size="sm" variant="outline" onClick={() => quote({ worldId, resourceId: id, path: file.path, version: bytes.data!.version, text: '' })}><Paperclip />引用整个文件</Button>}
+        </div>
+        <div className="file-destination">
+          <label>目标文件路径
+            <Input aria-label="文件目标路径" value={target ?? file.path} disabled={busy || Boolean(pending)} onChange={event => setTarget(event.target.value)} />
+          </label>
+          <div className="file-buttons">
+            <Button variant="outline" size="sm" disabled={busy || Boolean(pending) || !target || target === file.path} onClick={() => void apply('copy')}><Copy />复制文件</Button>
+            <Button variant="outline" size="sm" disabled={busy || Boolean(pending) || !target || target === file.path} onClick={() => void apply('move')}><FolderInput />移动或改名</Button>
+          </div>
+        </div>
+        <div className="file-upload-row">
+          <input aria-label="选择新版本" hidden type="file" ref={replacementInput} disabled={busy || Boolean(pending)} onChange={event => setReplacement(event.target.files?.[0])} />
+          <Button variant="outline" size="sm" disabled={busy || Boolean(pending)} onClick={() => replacementInput.current?.click()}><FileUp />选择新版本</Button>
+          <span title={replacement?.name}>{replacement?.name}</span>
+          <Button size="sm" disabled={busy || Boolean(pending) || !replacement} onClick={() => void apply('replace')}>上传新版本</Button>
+        </div>
+        {pending && !busy && <Button onClick={() => void apply(pending.kind)}>核对并重试原保存</Button>}
+      </section>
     </>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">未保存。{error}</p>}
   </FileReadingPage>;

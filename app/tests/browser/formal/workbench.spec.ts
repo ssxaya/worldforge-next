@@ -321,7 +321,8 @@ test('same-named files stay within their worlds, quoted text records its source 
   await tab(page).getByRole('button', { name: '移动或改名' }).click();
   await expect(tab(page).getByRole('heading', { name: '改名.txt' })).toBeVisible();
   await expect(tab(page).locator('.reading-kicker')).toContainText('归档');
-  await tab(page).getByLabel('资料内容版本').selectOption('1');
+  await tab(page).getByRole('combobox', { name: '资料内容版本' }).click();
+  await page.getByRole('option', { name: '版本 1', exact: true }).click();
   await expect(tab(page).getByText('乙世界资料', { exact: true })).toBeVisible();
 });
 

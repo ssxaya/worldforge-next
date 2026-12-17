@@ -19,6 +19,7 @@ import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
 import { DraftSuggestions } from './live-collaboration.tsx';
 import { DraftStructure } from './draft-structure.tsx';
 import { SettingsSelect } from './settings-select.tsx';
+import { FileTree } from './file-tree.tsx';
 import { FileBadge, MaterialPicker, SpaceSelection } from './material-picker.tsx';
 import { fileName, uploadFiles } from '../space-upload.ts';
 import { materialPattern, maxFiles, type MaterialMode } from '../../../contracts/space-materials.ts';
@@ -277,7 +278,8 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
           <MaterialPicker draft files={files} change={setFiles} locked={locked} />
           <SpaceSelection files={available} selected={new Set(referenced.map(q => q.resourceId))} toggle={(ids, on) =>
             setSelection(prev => { const next = new Map(prev); ids.forEach(id => next.set(id, on)); return next; })} />
-          {referenced.length > 0 && <ul className="material-attachments" aria-label="已保存的材料">{referenced.slice(0,20).map((file, index) => <li key={index}><FileBadge path={file.path} note={'start' in file && file.start !== undefined ? '选段' : '空间'} /></li>)}</ul>}
+          {referenced.length > 0 && <FileTree className="material-attachments" label="已保存的材料" items={referenced}
+            path={file => file.path} render={file => <FileBadge path={file.path} note={'start' in file && file.start !== undefined ? '选段' : '空间'} />} />}
           {count > 0 && <fieldset className="material-options" disabled={locked}>
             <legend className="sr-only">整理设置</legend>
             <div className="material-total"><span>本轮使用 {count} 份材料</span>

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { FileText, FolderPlus, Paperclip, X } from 'lucide-react';
+import { FileTree } from './file-tree.tsx';
 import { fileName, rejected } from '../space-upload.ts';
 import { Button } from './ui/button.tsx';
 import type { Resource } from '../../../contracts/workspace.ts';
@@ -8,7 +9,7 @@ export function FileBadge({ path, note }: { path: string; note?: string }) {
   const name = path.split('/').at(-1) || path;
   return <span className="material-badge" title={path}>
     <FileText aria-hidden="true" />
-    <span><strong>{name}</strong><small>{[path.slice(0, -name.length), note].filter(Boolean).join(' · ')}</small></span>
+    <span><strong>{name}</strong><small>{note}</small></span>
   </span>;
 }
 
@@ -46,11 +47,12 @@ export function MaterialPicker({ files, change, locked, draft }: { draft?: boole
         <p>将保存到空间 · {files.length} 份 · {(files.reduce((n,f) => n + f.size, 0)/1e6).toFixed(2)} MB</p>
         <p>同路径内容有变化时保留旧版，相同内容跳过。</p>
       </>}
-      <ul className={draft ? 'material-attachments' : undefined} aria-label="待保存的材料">{files.slice(0,50).map(file => <li key={fileName(file)}>
-        {draft ? <FileBadge path={fileName(file)} note={file.size < 1024 ** 2 ? Math.ceil(file.size/1024) + ' KB' : (file.size/1024 ** 2).toFixed(1) + ' MB'} /> : fileName(file)}
-        <Button type="button" size="icon-xs" variant="ghost" aria-label={'移除 ' + fileName(file)} disabled={locked}
-          onClick={() => change(files.filter(f => f !== file))}><X /></Button></li>)}</ul>
-      {files.length > 50 && <p>仅列出前 50 份</p>}
+      <FileTree className="material-attachments" label="待保存的材料" items={files} path={fileName}
+        render={file => <>
+          <FileBadge path={fileName(file)} note={file.size < 1024 ** 2 ? Math.ceil(file.size/1024) + ' KB' : (file.size/1024 ** 2).toFixed(1) + ' MB'} />
+          <Button type="button" size="icon-xs" variant="ghost" aria-label={'移除 ' + fileName(file)} disabled={locked}
+            onClick={() => change(files.filter(f => f !== file))}><X /></Button>
+        </>} />
       {(!draft || files.length > 1) && <Button className="justify-self-end" type="button" size="xs" variant="ghost" disabled={locked} onClick={() => change([])}>清空待上传文件</Button>}
     </>}
   </div>;
@@ -73,15 +75,15 @@ export function useSpacePage(files: Resource[], size: number) {
 }
 
 export function SpaceSelection({ files, selected, toggle }: { files: Resource[]; selected: Set<string>; toggle(ids: string[], include: boolean): void }) {
-  const { page, shown, visible, search, pagination } = useSpacePage(files, 40);
+  const { shown, search } = useSpacePage(files, files.length || 1);
   if (!files.length) return null;
   return <details className="material-picker">
     <summary>从当前空间选择 · 已选 {files.filter(f => selected.has(f.id)).length} / {files.length} 份</summary>
     {search}
     <div className="live-actions">{[true,false].map(on => <Button key={String(on)} type="button" size="sm" variant="outline"
       onClick={() => toggle(shown.map(f => f.id),on)}>{on ? '选中' : '取消'}匹配的 {shown.length} 份</Button>)}</div>
-    <ul key={page}>{visible.map(file => <li key={file.id}><label><input type="checkbox" checked={selected.has(file.id)}
-      onChange={e => toggle([file.id],e.target.checked)} /> {file.path} · v{file.version}</label></li>)}</ul>
-    {pagination}
+    <FileTree items={shown} path={file => file.path} label="可选空间材料" render={file =>
+      <label title={file.path}><input type="checkbox" aria-label={file.path} checked={selected.has(file.id)}
+        onChange={e => toggle([file.id],e.target.checked)} /> {file.path.split('/').at(-1)} · v{file.version}</label>} />
   </details>;
 }

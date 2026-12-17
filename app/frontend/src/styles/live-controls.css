@@ -1,3 +1,17 @@
+
+.space-file-tools {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block: 18px;
+  padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); font-size: 13px;
+}
+.space-file-tools :is(.file-version, .file-buttons, .file-upload-row, .preference-row) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.space-file-tools .file-version { justify-content: space-between; }
+.space-file-tools .preference-row { padding: 0; border: none; }
+.space-file-tools .file-buttons { justify-content: end; }
+.space-file-tools :is(.file-destination, .file-upload-row) { border-top: 1px solid var(--border); padding-top: 12px; }
+.space-file-tools .file-destination, .file-destination label { display: grid; gap: 8px; }
+.space-file-tools .file-upload-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .model-connection { container-type: inline-size; min-width: 0; overflow-wrap: anywhere; }
 .model-connection .preference-row > div { min-width: 0; }
 .model-connection .preference-row > :first-child { font-size: 14px; font-weight: 500; }

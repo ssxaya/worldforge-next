@@ -2,6 +2,33 @@ import { test, expect } from '@playwright/test';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { seedWorld, pageFor, state, tab } from './workbench-fixtures.ts';
 
+test('all 67 draft files retain their paths, including folders with identical names', async ({page,request},info) => {
+  const world = await seedWorld(request,'档案室');
+  await page.setViewportSize({width:964,height:665});
+  for (const dir of ['北','南']) await mkdir(info.outputPath('手稿',dir,'记录'),{recursive:true});
+  for (let i=0;i<67;i++) await writeFile(info.outputPath('手稿',i<34?'北':'南','记录',String(i%34)+'.md'), '笔记'+i);
+  await page.goto(pageFor(world,'create','draft'));
+  await tab(page).getByRole('button',{name:'构思',exact:true}).click();
+  const panel = page.getByRole('dialog',{name:'构思材料'});
+  await panel.getByLabel('导入整个文件夹').setInputFiles(info.outputPath('手稿'));
+  const files=panel.getByRole('list',{name:'待保存的材料'});
+  await expect(files.locator('.file-node')).toHaveCount(67);
+  await expect(files.getByRole('button',{name:'记录',exact:true})).toHaveCount(2);
+  expect(await files.locator('.file-node').evaluateAll(nodes=>nodes.every(node=>node.scrollHeight<=node.clientHeight+1))).toBe(true);
+  await expect(panel.getByRole('button',{name:'仅保存草案'})).toBeInViewport();
+  await panel.screenshot({path:info.outputPath('many-files.png')});
+  await files.getByRole('button',{name:'移除 手稿/南/记录/32.md',exact:true}).click();
+  await expect(files.locator('.file-node')).toHaveCount(66);
+  await panel.getByRole('button',{name:'仅保存草案'}).click();
+  const saved=async ()=>(await state(request)).resources.filter(r=>r.worldId===world && r.space);
+  await expect.poll(async ()=>(await saved()).length,{timeout:17000}).toBe(66);
+  const paths=(await saved()).map(r=>r.path);
+  expect(paths).toContain('资料/构思/导入/手稿/北/记录/32.md');
+  expect(paths).not.toContain('资料/构思/导入/手稿/南/记录/32.md');
+  await page.goto(pageFor(world,'space','files'));
+  await expect(tab(page).getByRole('list',{name:'空间文件'}).getByRole('link')).toHaveCount(66);
+});
+
 test('import a folder into space, verify deduplication, version downloads and draft selection on a narrow screen', async ({page,request},info) => {
   const world = await seedWorld(request,'群岛资料');
   const folder = info.outputPath('群岛');
@@ -32,7 +59,9 @@ test('import a folder into space, verify deduplication, version downloads and dr
   expect(saved.find(r => r.path === '资料/导入/群岛/长篇.txt')?.version).toBe(2);
   await body.getByRole('link',{name:'长篇.txt'}).click();
   await expect(body.getByText('修改后的群岛')).toBeVisible();
-  await body.getByLabel('资料内容版本').selectOption('1');
+  await body.getByRole('region', {name:'文件操作'}).screenshot({path:info.outputPath('file-actions.png')});
+  await body.getByRole('combobox', { name: '资料内容版本' }).click();
+  await page.getByRole('option', { name: '版本 1', exact: true }).click();
   await body.getByRole('button',{name:'下一段'}).click();
   await expect(body.getByText(/24001–48000/)).toBeVisible();
   const pending = page.waitForEvent('download');

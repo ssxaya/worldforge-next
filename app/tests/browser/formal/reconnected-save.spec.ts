@@ -75,7 +75,8 @@ test('Wiki, fields, relation and uploaded file versions survive an API restart',
     await ready();
     await page.reload();
     await expect(tab(page).getByText('资料第二版')).toBeVisible();
-    await tab(page).getByLabel('资料内容版本').selectOption('1');
+    await tab(page).getByRole('combobox', { name: '资料内容版本' }).click();
+    await page.getByRole('option', { name: '版本 1', exact: true }).click();
     await expect(tab(page).getByText('资料第一版')).toBeVisible();
     await page.goto(pageFor(world, 'wiki', entry));
     await expect(tab(page).getByText('保存后重启仍能读取')).toBeVisible();

@@ -1,3 +1,4 @@
+import { FileTree } from './file-tree'
 import type { MouseEvent, ReactNode } from "react"
 import { BookOpen, ChevronRight, FileText, Folder } from "lucide-react"
 import {
@@ -90,7 +91,16 @@ export function DirectoryTree({
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
-          {groups.map((group, index) => {
+          {!wiki && liveEntries ? <li className="space-folders">
+            <FileTree key={current.world} label="资料文件夹" items={entries}
+              expansion={{ open: key => expansion.isOpen('space', key, true), toggle: (key, value) => expansion.setOpen('space', value, key) }} path={entry => entry.group + '/' + entry.title}
+              render={entry => <SidebarMenuButton asChild isActive={current.item === entry.id}>
+                <a href={link(entry.id)} title={entry.group + '/' + entry.title}
+                  aria-current={current.item === entry.id ? 'page' : undefined} onClick={event => choose(event, entry.id)}>
+                  <Icon /><span>{entry.title}</span>
+                </a>
+              </SidebarMenuButton>} />
+          </li> : groups.map((group, index) => {
             const children = entries.filter((entry) => entry.group === group)
             return (
               <Collapsible
