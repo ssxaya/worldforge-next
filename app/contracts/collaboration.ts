@@ -8,6 +8,7 @@ export interface Policy {
   configured: boolean; initiative: 'respond' | 'suggest' | 'advance'; contribution: 'organize' | 'expand' | 'create';
   permissions: Record<Operation, Permission>; version: number;
 }
+export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ?? task.originalCommand?.worldId;
 export interface Session { id: string; name: string; policy: Policy; operationGrants?: Record<string, Operation[]>; fullWorldGrants?: string[] }
 export interface Target { kind: 'object' | 'field' | 'resource' | 'definition'; id: string; objectId?: string }
 export interface Protection { key: string; target: Target; enabled: boolean; version: number }

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentLogExport } from '../../contracts/agent-log.ts';
-import type { AgentTask } from '../../contracts/collaboration.ts';
+import { chatWorld, type AgentTask } from '../../contracts/collaboration.ts';
 import type { ModelSettings } from '../../contracts/creation-chat.ts';
 import { API_VERSION } from '../../contracts/api.ts';
 import { AppError } from '../core/errors.ts';
@@ -73,21 +73,27 @@ export class AgentLog {
     } catch { entry.run.truncated = true; }
   }
 
-  export(mode: AgentLogExport['mode'], tasks: AgentTask[]): AgentLogExport {
+  export(mode: AgentLogExport['mode'], tasks: AgentTask[], conversation?: AgentLogExport['conversation']): AgentLogExport {
     const full = mode === 'full';
-    const recent = [...tasks].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100);
+    const matching = conversation ? tasks.filter(task =>
+      task.sessionId === conversation.sessionId && chatWorld(task) === conversation.worldId) : [...tasks];
+    const ids = conversation && new Set(matching.map(task => task.id));
+    if (conversation && !ids?.has(conversation.taskId)) throw new AppError('NOT_FOUND', '当前对话中找不到此任务。', 404);
+    matching.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const recent = conversation ? matching : matching.slice(0, 100);
+    const runs = ids ? this.entries.filter(({ run }) => run.taskId && ids.has(run.taskId)) : this.entries;
     return {
       mode, apiVersion: API_VERSION, exportedAt: now(), startedAt: this.startedAt, droppedRuns: this.dropped,
-      totalTasks: tasks.length,
+      ...(conversation ? { conversation } : {}), totalTasks: matching.length,
       tasks: recent.map(t => ({
         id: t.id, sessionId: t.sessionId, status: t.status, version: t.version, createdAt: t.createdAt, updatedAt: t.updatedAt,
         kind: t.conversation ? 'creation' : t.worldAgent?.executor === 'typescript-check-v1' ? 'check' :
           t.worldAgent ? 'assistant' : t.checkEdit ? 'check-edit' : t.adoption ? 'adoption' : t.intent,
         retryable: t.retryable, hasError: Boolean(t.error),
         ...(full ? { details: { title: t.title, step: t.step, error: t.error, partialReply: t.partialReply, conversation: t.conversation,
-          worldAgent: t.worldAgent, needed: t.needed, receipt: t.receipt, checkEdit: t.checkEdit, adoption: t.adoption } } : {}),
+          worldAgent: t.worldAgent, needed: t.needed, receipt: t.receipt, checkEdit: t.checkEdit, adoption: t.adoption, rework: t.rework, reworkResult: t.reworkResult } } : {}),
       })),
-      runs: this.entries.map(({ run, events }) => ({
+      runs: runs.map(({ run, events }) => ({
         ...run, ...(run.status === 'running' ? { elapsedMs: Math.max(0, Date.now() - Date.parse(run.startedAt)) } : {}),
         ...(full ? { details: events.map(value => JSON.parse(value)) } : {}),
       })),

@@ -96,8 +96,8 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
         json(res, 200, await workspace.index.page(materialRead.parse(await body(req, 1024)))); return;
       }
       if (url.pathname === API.agentLog && req.method === 'POST') {
-        const { mode } = agentLogRequest.parse(await body(req, 1024));
-        json(res, 200, collaboration.log.export(mode, collaboration.tasks())); return;
+        const { mode, conversation } = agentLogRequest.parse(await body(req, 1024));
+        json(res, 200, collaboration.log.export(mode, collaboration.tasks(), conversation)); return;
       }
       if (url.pathname === API.modelSettings && req.method === 'GET') { json(res, 200, collaboration.model.read()); return; }
       if (url.pathname === API.modelSettings && req.method === 'PUT') { json(res, 200, collaboration.model.update(modelSettingsInput.parse(await body(req, 16_000)))); return; }

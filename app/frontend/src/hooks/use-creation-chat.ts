@@ -6,7 +6,7 @@ import { ChatFileConflict, prepareChatUpload, saveChatUpload, type ChatUpload } 
 import { errorText, UncertainWorkspaceSave } from '../workspace-data.ts';
 import type { QuestionAnswers } from '../components/question-card.tsx';
 import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
-import type { AgentTask } from '../../../contracts/collaboration.ts';
+import { chatWorld } from '../../../contracts/collaboration.ts';
 import { api } from '../api.ts';
 
 export type Quote = SourceQuote & { path: string; text: string; entryId?: string };
@@ -18,7 +18,7 @@ export type ComposeTurn = { materials?: CreationRequest['materials']; message: s
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
 export type CreationDraft = typeof initial & { pending?: Pending; upload?: ChatUpload };
 
-export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ?? task.originalCommand?.worldId;
+export { chatWorld };
 
 export function currentConversation(worldId: string, draft: CreationDraft, view?: CollaborationView) {
   if (draft.pending) return draft.pending.task.sessionId;

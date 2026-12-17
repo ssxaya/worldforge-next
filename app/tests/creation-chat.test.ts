@@ -12,6 +12,35 @@ import type { CreationStructure } from '../contracts/creation-chat.ts';
 import { nativeModel, type ModelEvent, type ModelRequest } from '../backend/server/native-model.ts';
 import type { DefinitionInput } from '../contracts/workspace.ts';
 
+test('invalid batches explain the failing row without echoing content and can be retried', async () => {
+  const f = fixture();
+  try {
+    const { worldId, repo, model, service } = f;
+    const resourceId = crypto.randomUUID();
+    repo.execute(command(repo.read(), worldId, [{ id: resourceId, type: 'resource.put', worldId, mime: 'text/plain',
+      path: '资料/故事.txt', content: encodeText('潮港有灯塔') }]));
+    const start = f.prepare('suggest', [{ worldId, resourceId, version: 1 }]);
+    const entry = { key: 'a', title: '潮港', concept: '地点', basis: { kind: 'source', sourceIndex: 0, excerpt: '虚构的引文' } };
+    const outputs = ['{', '{"notes":"说明"}', JSON.stringify({ notes: '说明', structure: { entries: [entry], relations: [] } })];
+    model.adapter = () => nativeModel({ async *stream(): AsyncIterable<ModelEvent> {
+      yield { type: 'text', text: outputs.shift()! };
+      yield { type: 'done', reason: 'stop' };
+    } });
+    const request = { ...start.request, phase: 'foundation', materials: { mode: 'complete', budget: 3 } };
+    assert.throws(() => service.action({ ...start, request: { ...request, mode: 'apply' } }));
+    service.action({ ...start, request });
+    let failed: AgentTask | undefined;
+    for (const reason of [/第 1 批.*JSON/, /第 1 批.*结构/, /第 1 批.*条目 1 的引文/]) {
+      if (failed) f.control('task.resume', failed);
+      failed = await f.wait(start.id, t => t.status === 'failed');
+      assert.match(failed.error!, reason);
+      assert.doesNotMatch(failed.error!, /虚构的引文/);
+      assert.equal(failed.retryable, true);
+      assert.equal(f.db.prepare('SELECT COUNT(*) FROM space_batches').pluck().get(), 0);
+    }
+  } finally { await f.close(); }
+});
+
 const config = { baseUrl: 'http://127.0.0.1:9999/v1', model: 'test-model', apiKey: 'fixture-key-only' };
 
 class FixtureModel extends CreationModel {

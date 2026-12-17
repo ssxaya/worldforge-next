@@ -17,16 +17,42 @@ export function readBatch(db: Database.Database, task: string, part: number) {
   const data = db.prepare('SELECT data FROM space_batches WHERE task=? AND part=?').pluck().get(task, part) as string | undefined;
   return data ? JSON.parse(data) as Batch : undefined;
 }
+class BatchIssue extends Error {}
+
+function explain(error: unknown) {
+  if (error instanceof BatchIssue) return error.message;
+  if (error instanceof SyntaxError) return '模型返回的 JSON 不完整或格式错误';
+  if (error instanceof z.ZodError) {
+    const issue = error.issues[0];
+    const labels: Record<string, string> = { structure: '结构', entries: '条目', relations: '关系', notes: '摘要',
+      basis: '依据', excerpt: '引文', key: '编号', title: '名称', fields: '字段', concept: '概念类型', openQuestions: '疑点' };
+    const field = issue?.path.map(key => typeof key === 'number' ? String(key + 1) : labels[String(key)] ?? String(key)).join(' / ');
+    return (field || '返回结构') + (issue?.code === 'too_big' ? '超过限制' : '缺失或格式错误');
+  }
+  return '返回结构未通过校验';
+}
+
 function verify(structure: CreationStructure, text: string, sourceIndex: number, start: number) {
-  const keys = new Set(structure.entries.map(e => e.key));
-  const titles = new Set(structure.entries.map(e => e.title));
-  if (keys.size !== structure.entries.length || titles.size !== keys.size ||
-      structure.entries.some(e => e.existingId || !e.concept || e.fields?.some(f => f.name === '概念类型')) ||
-      structure.relations.some(r => !keys.has(r.source) || !keys.has(r.target))) throw new Error();
-  for (const item of [...structure.entries, ...structure.relations]) {
+  const keys = new Set<string>(), titles = new Set<string>();
+  structure.entries.forEach((entry, i) => {
+    const label = '条目 ' + (i + 1);
+    if (keys.has(entry.key)) throw new BatchIssue(label + ' 的编号重复');
+    if (titles.has(entry.title)) throw new BatchIssue(label + ' 的名称重复');
+    if (entry.existingId) throw new BatchIssue(label + ' 指定了已有条目');
+    if (!entry.concept || entry.fields?.some(f => f.name === '概念类型')) throw new BatchIssue(label + ' 的概念类型缺失或重复');
+    keys.add(entry.key);
+    titles.add(entry.title);
+  });
+  structure.relations.forEach((r, i) => {
+    if (!keys.has(r.source) || !keys.has(r.target)) throw new BatchIssue('关系 ' + (i + 1) + ' 的起点或终点不在本批条目中');
+  });
+  for (const [i, item] of [...structure.entries, ...structure.relations].entries()) {
+    const label = i < structure.entries.length ? '条目 ' + (i + 1) : '关系 ' + (i - structure.entries.length + 1);
     const excerpt = item.basis?.excerpt;
-    if (!excerpt || item.basis?.kind !== 'source' || !text.includes(excerpt)) throw new Error();
-    const at = start + text.indexOf(excerpt);
+    if (!excerpt || item.basis?.kind !== 'source') throw new BatchIssue(label + ' 缺少原文依据');
+    const offset = text.indexOf(excerpt);
+    if (offset < 0) throw new BatchIssue(label + ' 的引文与本段原文不完全一致');
+    const at = start + offset;
     item.basis = { kind: 'source', sourceIndex, excerpt, start: at, end: at + excerpt.length };
   }
 }
@@ -66,7 +92,9 @@ export async function extractBatches(db: Database.Database, index: SpaceIndex, t
           const result = extract.parse(JSON.parse(output.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,'')));
           verify(result.structure,text,sourceIndex,start);
           batch = { ...result, path, sourceIndex, start, end: start+text.length };
-        } catch { throw new AppError('MODEL_OUTPUT','第 ' + (count+1) + ' 批结构或原文依据无效。继续时只重读未完成的部分。',502); }
+        } catch (error) {
+          throw new AppError('MODEL_OUTPUT', '第 ' + (count+1) + ' 批，' + explain(error) + '。继续时只重读未完成的部分。', 502);
+        }
       }
       const questions = batch.structure.openQuestions ?? [];
       for (const entry of batch.structure.entries) {

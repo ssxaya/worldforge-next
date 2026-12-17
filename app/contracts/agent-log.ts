@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
-export const agentLogRequest = z.strictObject({ mode: z.enum(['summary', 'full']) });
+export const agentLogRequest = z.strictObject({
+  mode: z.enum(['summary', 'full']),
+  conversation: z.strictObject({ worldId: z.uuid(), sessionId: z.uuid(), taskId: z.uuid() }).optional(),
+});
 const count = z.number().int().nonnegative();
 const task = z.object({
   id: z.uuid(), sessionId: z.uuid(), status: z.string(), kind: z.string(), version: count,
@@ -16,6 +19,6 @@ const run = z.object({
 });
 export const agentLogSchema = agentLogRequest.extend({
   apiVersion: z.string(), exportedAt: z.string(), startedAt: z.string(), droppedRuns: count, totalTasks: count,
-  tasks: z.array(task).max(100), runs: z.array(run).max(200),
+  tasks: z.array(task), runs: z.array(run).max(200),
 });
 export type AgentLogExport = z.infer<typeof agentLogSchema>;

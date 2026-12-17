@@ -60,6 +60,9 @@ test('agent logs require an explicit mode and allowed origin, and export does no
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     assert.equal((await post({})).status, 400);
+    const conversation = { worldId: crypto.randomUUID(), sessionId: crypto.randomUUID(), taskId: crypto.randomUUID() };
+    assert.equal((await post({ mode: 'full', conversation: { worldId: conversation.worldId } })).status, 400);
+    assert.equal((await post({ mode: 'full', conversation })).status, 404);
     assert.equal((await post({ mode: 'full' }, 'https://untrusted.example')).status, 403);
     const response = await post({ mode: 'full' });
     assert.equal(response.headers.get('cache-control'), 'no-store');

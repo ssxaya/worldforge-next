@@ -15,6 +15,7 @@ import {
   Plus,
   Paperclip,
   CirclePause,
+  Download,
   Play,
   FileCheck2,
   FolderPlus,
@@ -28,6 +29,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { downloadFile } from '../download.ts';
 import { api } from '../api.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
 import { fileLimit, chatWorld, currentConversation, type ComposeTurn, type CreationDraft, type Quote } from '../hooks/use-creation-chat.ts';
@@ -47,6 +49,35 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 export type { Quote };
 
 const ChatTranscript = lazy(() => import('./chat-transcript.tsx'));
+
+function ConversationLog({ worldId, sessionId, taskId }: { worldId: string; sessionId: string; taskId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  async function download() {
+    if (busy) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const log = await api.exportAgentLog('full', { worldId, sessionId, taskId });
+      const scope = log.conversation;
+      const ids = new Set(log.tasks.map(task => task.id));
+      if (scope?.worldId !== worldId || scope.sessionId !== sessionId || scope.taskId !== taskId ||
+          !ids.has(taskId) || log.tasks.some(task => task.sessionId !== sessionId) ||
+          log.runs.some(run => !run.taskId || !ids.has(run.taskId))) throw new Error('对话范围不匹配');
+      downloadFile(new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }),
+        'worldforge-chat-' + taskId + '.json');
+      setNotice(!log.runs.some(run => run.taskId === taskId) ? '已导出任务记录，本次运行详情未保留。' :
+        log.runs.some(run => run.truncated) || log.droppedRuns ? '已导出可用记录，部分详情可能已清理。' : '已导出本对话日志。');
+    } catch { setNotice('下载失败，请重试。'); }
+    finally { setBusy(false); }
+  }
+  return <div className="conversation-log">
+    <Button size="xs" variant="ghost" title="含本对话的提示、原文和回复，分享前请检查" disabled={busy} onClick={() => void download()}>
+      <Download aria-hidden />{busy ? '正在导出' : '下载对话日志'}
+    </Button>
+    {notice && <small role="status">{notice}</small>}
+  </div>;
+}
 
 // Radix owns the only vertical viewport, including the live status below the thread.
 function ConversationScroll({ children }: { children: React.ReactNode }) {
@@ -316,9 +347,11 @@ export function LiveAssistantDock({
                   <span aria-hidden="true">·</span>
                   <span className="assistant-task-preview" aria-hidden="true"><span>{latest.partialReply}</span></span>
                 </>}
-              </p> : canResume ? <>
+              </p> : canResume || latest.error || latest.status === "failed" ? <>
                 <div className="recovery-heading">
                   <strong role="status"><CirclePause aria-hidden />{statuses[latest.status]}</strong>
+                  {(latest.error || latest.status === "failed" || latest.status === "interrupted") &&
+                    <ConversationLog key={latest.id} worldId={worldId} sessionId={latest.sessionId} taskId={latest.id} />}
                   {latest.status === "paused" && <Button size="xs" variant="ghost" disabled={controlBusy}
                     onClick={() => void control("task.cancel")}>结束本轮</Button>}
                 </div>

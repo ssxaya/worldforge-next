@@ -5,6 +5,7 @@ import { setImmediate as nextTick } from 'node:timers/promises';
 import { AgentLog, logEvent, recordAgentRun } from '../backend/server/agent-log.ts';
 import { CreationModel } from '../backend/server/creation-model.ts';
 import { runTextAgent } from '../backend/server/agent-runtime.ts';
+import type { AgentTask } from '../contracts/collaboration.ts';
 import { agentLogSchema } from '../contracts/agent-log.ts';
 
 const settings = { provider: 'custom' as const, baseUrl: 'https://private.invalid', revision: 4,
@@ -40,6 +41,33 @@ test('concurrent SDK runs keep input, responses and failures scoped to the right
   assert.doesNotMatch(JSON.stringify(full), /private-|private[.]invalid/);
   assert.doesNotMatch(JSON.stringify(log.export('summary', [])), /system-text|prompt-|visible-reply|fixture-model|details/);
   assert.equal(new AgentLog().export('full', []).runs.length, 0);
+});
+
+test('conversation export keeps all matching tasks and only their retained runs', async () => {
+  const log = new AgentLog();
+  const worldId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+  const task = (world = worldId, session = sessionId): AgentTask => ({
+    id: crypto.randomUUID(), sessionId: session, title: '稿件', intent: 'read', reads: [], status: 'failed',
+    step: '中断', version: 1, grants: [], needed: [], createdAt: '2026-01-01', updatedAt: '2026-01-02',
+    conversation: { worldId: world, prompt: '提问', mode: 'suggest', quotes: [], modelIdentity: 'fixture', expectedModelRevision: 1 },
+  });
+  const own = Array.from({ length: 102 }, () => task());
+  const others = [task(crypto.randomUUID()), task(worldId, crypto.randomUUID())];
+  const tasks = [...others, ...own];
+  for (const id of [own[101]!.id, ...others.map(t => t.id), undefined]) {
+    await log.scope(id, settings, () => recordAgentRun('test', undefined, async () => {
+      logEvent('response', { message: id === own[101]!.id ? '本会话' : '其他内容', apiKey: 'credential' });
+    }));
+  }
+  const scope = { worldId, sessionId, taskId: own[101]!.id };
+  const scoped = agentLogSchema.parse(log.export('full', tasks, scope));
+  assert.equal(log.export('summary', tasks).tasks.length, 100);
+  assert.equal(scoped.totalTasks, 102);
+  assert.deepEqual(scoped.tasks.map(t => t.id), own.map(t => t.id));
+  assert.deepEqual(scoped.runs.map(r => r.taskId), [scope.taskId]);
+  assert.match(JSON.stringify(scoped), /本会话/);
+  assert.doesNotMatch(JSON.stringify(scoped), /其他内容|credential/);
+  for (const other of others) assert.throws(() => log.export('full', tasks, { ...scope, taskId: other.id }), /找不到此任务/);
 });
 
 test('diagnostics stay bounded and an unserializable event cannot break execution', async () => {

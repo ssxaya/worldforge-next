@@ -34,7 +34,8 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     spaceUpload: (part: PartRequest) => request<{ offset: number; complete: boolean }>(API.spaceUpload, 'POST', part),
     spaceBatch: (taskId: string, part: number) => request<import('../contracts/space-materials.ts').MaterialBatch>(API.spaceBatch,'POST',{taskId,part}),
     spaceRead: (input: MaterialRead) => request<{ offset: number; total: number; content: string }>(API.spaceRead, 'POST', input),
-    exportAgentLog: (mode: AgentLogExport['mode']) => request<AgentLogExport>(API.agentLog, 'POST', { mode }),
+    exportAgentLog: (mode: AgentLogExport['mode'], conversation?: AgentLogExport['conversation']) =>
+      request<AgentLogExport>(API.agentLog, 'POST', { mode, conversation }),
     modelCatalog: (input: ModelDiscoveryInput, signal?: AbortSignal) => request<ModelCatalog>(API.modelCatalog, 'POST', input, signal),
     modelSettings: () => request<ModelSettings>(API.modelSettings),
     saveModelSettings: (settings: ModelSettingsInput) => request<ModelSettings>(API.modelSettings, 'PUT', settings),
