@@ -8,7 +8,7 @@ export interface Policy {
   configured: boolean; initiative: 'respond' | 'suggest' | 'advance'; contribution: 'organize' | 'expand' | 'create';
   permissions: Record<Operation, Permission>; version: number;
 }
-export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId ?? task.originalCommand?.worldId;
+export const chatWorld = (task: AgentTask) => task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.wikiEdit?.worldId ?? task.command?.worldId ?? task.originalCommand?.worldId;
 export interface Session { id: string; name: string; policy: Policy; operationGrants?: Record<string, Operation[]>; fullWorldGrants?: string[] }
 export interface Target { kind: 'object' | 'field' | 'resource' | 'definition'; id: string; objectId?: string }
 export interface Protection { key: string; target: Target; enabled: boolean; version: number }
@@ -49,6 +49,7 @@ export interface AgentTask {
   creationBaseline?: { resourceId: string; version: number } | null;
   worldAgent?: WorldAgentWork;
   partialReply?: string;
+  wikiEdit?: { proposalId: string; worldId: string; entryId: string; sourceIds: string[] };
   checkEdit?: WorldCheckEdit;
   rework?: ReworkRequest;
   reworkResult?: ReworkCandidate;
@@ -67,6 +68,7 @@ export type AgentAction =
   | { type: 'task.world-check'; id: string; sessionId: string; request: WorldCheckRequest }
   | { type: 'task.decline-check'; id: string; expectedVersion: number }
   | { type: 'task.check-decision'; id: string; expectedVersion: number; decision: 'keep' | 'dismiss' }
+  | { type: 'task.wiki-apply'; id: string; proposalId: string }
   | { type: 'task.check-apply'; id: string; edit: WorldCheckEdit }
   | { type: 'task.rework'; id: string; request: ReworkRequest }
   | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; versionId?: string; blueprint?: string; structure?: CreationStructure }

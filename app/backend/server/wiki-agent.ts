@@ -1,0 +1,196 @@
+import { tool } from '@openai/agents-core';
+import { z } from 'zod';
+import { bodyRefs, encodeText, isFolder, kindOf, newObject, resourceText, saveEntry, titleOf, valuesFor } from '../../client/wiki.ts';
+import type { AgentTask, Target } from '../../contracts/collaboration.ts';
+import type { ContentObject, WorkspaceState } from '../../contracts/workspace.ts';
+import type { WikiMatch, WikiProposal, WorldEvidence } from '../../contracts/world-agent.ts';
+import { AppError } from '../core/errors.ts';
+import { objectVersion } from '../core/model.ts';
+import { unavailable } from './read-version.ts';
+import type { WorkspaceRepository } from './workspace.ts';
+
+const proposal = z.strictObject({
+  targetId: z.uuid().nullable(), title: z.string().trim().min(1).max(160), append: z.string().trim().max(4000),
+  fields: z.array(z.strictObject({ name: z.string().trim().min(1).max(100), value: z.string().trim().min(1).max(1000) })).max(8),
+  relation: z.strictObject({ name: z.string().trim().min(1).max(100), otherId: z.uuid(), direction: z.enum(['in','out']) }).nullable(),
+  basis: z.enum(['source','user','inference','creation']), reason: z.string().trim().min(1).max(600), sourceIds: z.array(z.uuid()).max(12),
+});
+const reject = (message: string) => JSON.stringify({ status: 'unavailable', message });
+const stale = () => new AppError('VERSION_CONFLICT', 'Wiki 或依据已有变化，请按最新内容重新提议。', 409);
+function endpoints(state: WorkspaceState, row: ContentObject, mark: 'source' | 'target') {
+  return valuesFor(state, row, mark).flatMap(v => v && typeof v === 'object' && 'ref' in v ? [String(v.ref)] : []);
+}
+
+export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: AgentTask,
+  allow: (targets: Target[], scope: string, snapshot: WorkspaceState) => boolean) {
+  const state = repo.read(false);
+  const local = state.objects.filter(o => o.worldId === worldId);
+  const rows = new Map(local.map(o => [o.id, o]));
+  const relations = local.filter(o => kindOf(o) === 'relation').map(o =>
+    ({ row: o, from: endpoints(state, o, 'source'), to: endpoints(state, o, 'target') }));
+  const issued = new Map<string, Target>();
+  const matches = new Map<string, WikiMatch>();
+  let wiki: WikiProposal | undefined;
+  function readable(target: Target) {
+    const key = target.kind + ':' + target.id;
+    if (issued.has(key)) return true;
+    if (!allow([target], 'wiki:' + state.revision, state)) return false;
+    issued.set(key, target);
+    return true;
+  }
+  function verify() {
+    if (!issued.size && !wiki) return;
+    if (repo.queries.revision() !== state.revision) throw stale();
+    if (!allow([...issued.values()], 'wiki:' + state.revision, state)) throw new AppError('PERMISSION_REQUIRED', 'Wiki 读取权限已变化。', 403);
+  }
+  function summary(o: ContentObject, explicit = false) {
+    if (!readable({ kind: 'object', id: o.id })) return;
+    const item = { id: o.id, version: objectVersion(o), title: titleOf(state, o).slice(0, 200),
+      explicit: explicit || !!matches.get(o.id)?.explicit };
+    matches.set(o.id, item);
+    return item;
+  }
+  function describe(o: ContentObject, explicit: boolean) {
+    const item = summary(o, explicit);
+    if (!item) return [];
+    const fields = state.definitions.filter(d => !d.system && d.id in o.fields &&
+      ['text','choice','boolean','number'].includes(d.type)).slice(0, 16).map(d => ({
+        name: d.name, type: d.type, comment: d.comment?.slice(0, 160),
+        values: o.fields[d.id]!.slice(0, 5).map(v => String(v).slice(0, 300)),
+      }));
+    const related = relations.filter(r => r.row.id === o.id || r.from.includes(o.id) || r.to.includes(o.id)).slice(0, 6)
+      .flatMap(r => {
+        if (!readable({ kind: 'object', id: r.row.id })) return [];
+        const ends = (ids: string[]) => ids.slice(0, 6).flatMap(id => {
+          const end = rows.get(id);
+          return end && readable({ kind: 'object', id }) ? [{ id, title: titleOf(state, end).slice(0, 160) }] : [];
+        });
+        return [{ title: titleOf(state, r.row).slice(0, 160), from: ends(r.from), to: ends(r.to) }];
+      });
+    const bodies = bodyRefs(state, o).slice(0, 4).flatMap(ref =>
+      state.resources.some(r => r.worldId === worldId && r.id === ref.resource) && readable({ kind: 'resource', id: ref.resource })
+        ? [{ resourceId: ref.resource, version: ref.version }] : []);
+    return [{ ...item, kind: kindOf(o), fields, relations: related, bodies }];
+  }
+  function reference({ id, version }: { id: string; version: number }) {
+    const o = rows.get(id);
+    if (!o) throw new AppError('NOT_FOUND', '当前世界没有此引用条目。', 404);
+    if (objectVersion(o) !== version) throw stale();
+    return describe(o, true);
+  }
+  function search(query: string) {
+    const key = query.toLowerCase();
+    const found = local.map(o => ({ o, name: titleOf(state, o).toLowerCase() })).filter(i => i.name.includes(key))
+      .sort((a,b) => Number(b.name === key) - Number(a.name === key)).slice(0, 4);
+    return JSON.stringify({ status: 'ok', matches: found.flatMap(i => describe(i.o, false)) });
+  }
+  function propose(input: z.infer<typeof proposal>, evidence: WorldEvidence[]) {
+    if (wiki) return reject('本轮已有候选。');
+    const { targetId, title, append, basis, reason, sourceIds, relation } = input;
+    const target = targetId ? rows.get(targetId) : undefined;
+    if (targetId && (!target || !matches.has(targetId) || kindOf(target) !== 'entry' || isFolder(state, target) ||
+      titleOf(state, target) !== title)) return reject('请先按名称查阅普通条目并沿用原名。');
+    const duplicate = !target && local.find(o => titleOf(state, o).trim().toLowerCase() === title.toLowerCase());
+    if (duplicate && !readable({ kind: 'object', id: duplicate.id })) return reject('需要核实条目。');
+    if (duplicate) return reject('无法按该名称新建，请先查阅同名条目。');
+    if ((basis === 'source' && !sourceIds.length) || sourceIds.some(id => !evidence.some(e => e.resourceId === id)))
+      return reject('请先读取依据原文。');
+    if (basis === 'creation' && !['create','expand'].includes(task.policy?.contribution ?? ''))
+      return reject('当前只整理既有资料。');
+    if (target && !append && !input.fields.length && !relation) return reject('没有改动。');
+    if (target && append && bodyRefs(state, target).length > 1) return reject('存在多份正文，请先人工确定。');
+    if (target && append) {
+      const ref = bodyRefs(state, target)[0];
+      if (ref && (!state.resources.some(r => r.id === ref.resource && r.worldId === worldId) || !readable({ kind: 'resource', id: ref.resource }))) return reject('需要核实正文。');
+    }
+    const fields: WikiProposal['fields'] = [];
+    for (const field of input.fields) {
+      const defs = state.definitions.filter(d => (d.scope === worldId || d.scope === 'global') && !d.system &&
+        d.name === field.name && d.type === 'text' && d.marks.every(m => m === 'summary' || m === 'classification'));
+      const d = defs[0];
+      if (!d || defs.length !== 1 || fields.some(f => f.id === d.id) || !readable({ kind: 'definition', id: d.id }))
+        return reject('请使用已有、名称唯一且不重复的普通文本字段。');
+      const old = target?.fields[d.id] ?? [];
+      if (old.length > 1 || String(old[0] ?? '').length > 1000) return reject('此字段请手动编辑。');
+      fields.push({ ...field, id: d.id, previous: old[0] as string | undefined });
+    }
+    const other = relation && matches.get(relation.otherId);
+    if (relation && (!other || relation.otherId === targetId || kindOf(rows.get(relation.otherId)!) !== 'entry'))
+      return reject('请先查阅关系另一端的条目。');
+    wiki = { revision: state.revision, targetId, title, append, fields, basis, reason, sourceIds,
+      ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
+    return JSON.stringify({ status: 'proposed' });
+  }
+  return { reference, verify, search, propose, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+    ...(wiki ? { wiki, wikiReads: [...issued.values()] } : {}) }) };
+}
+
+export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, operationId: string) {
+  const work = parent.worldAgent;
+  const reply = work?.executor === 'agents-sdk-v1' && work.reply;
+  const p = reply && reply.wiki;
+  if (!work || !reply || !p || parent.status !== 'completed') throw new AppError('TASK_STATE', '没有可采纳的 Wiki 修改。', 409);
+  const { worldId } = work.request;
+  repo.queries.assertEditableWorld(worldId);
+  const state = repo.read(false);
+  if (state.revision !== p.revision) throw stale();
+  const reads: Target[] = [...reply.wikiReads ?? []];
+  for (const e of reply.evidence) {
+    if (!reads.some(t => t.kind === 'resource' && t.id === e.resourceId)) reads.push({ kind: 'resource', id: e.resourceId });
+  }
+  const fields = Object.fromEntries(p.fields.map(f => [f.id, [f.value]]));
+  const build = () => {
+    if (!p.targetId) {
+      const created = newObject(state, worldId, p.title, 'entry', [], [], false, undefined, undefined, fields);
+      for (const c of created.command.changes) if (c.type === 'resource.put') c.content = encodeText(p.append);
+      return created;
+    }
+    const row = state.objects.find(o => o.id === p.targetId && o.worldId === worldId);
+    if (!row) throw stale();
+    const set = Object.fromEntries(Object.entries(row.fields).filter(([id]) => !id.startsWith('sys.')));
+    const bodies = [];
+    if (p.append) {
+      const ref = bodyRefs(state, row)[0];
+      if (!ref) bodies.push({ text: p.append });
+      else {
+        const file = state.resources.find(r => r.id === ref.resource && r.worldId === worldId);
+        if (!file || file.space !== false || file.version !== ref.version || !/\.md$/i.test(file.path) ||
+            repo.queries.resourceReferenceOwners(worldId, file.id).some(id => id !== row.id))
+          throw new AppError('VERSION_CONFLICT', '仅能追加独立、当前版本的 Wiki Markdown 正文。', 409);
+        const saved = repo.queries.resourceVersion(worldId, file.id, ref.version);
+        const text = resourceText({ ...state, resourceVersions: [saved] }, file.id, ref.version);
+        bodies.push({ fieldId: ref.fieldId, resourceId: file.id, sourceVersion: ref.version, text: text ? text + '\n\n' + p.append : p.append });
+      }
+    }
+    const command = saveEntry(state, row, { ...set, ...fields }, bodies);
+    for (const c of command.changes) if (c.type === 'object.update') {
+      c.set = Object.fromEntries(Object.entries(c.set ?? {}).filter(([id, value]) => JSON.stringify(value) !== JSON.stringify(row.fields[id])));
+      c.unset = [];
+    }
+    command.changes = command.changes.filter(c => c.type !== 'object.update' || Object.keys(c.set ?? {}).length);
+    return { id: row.id, command };
+  };
+  const { id, command } = build();
+  if (p.relation) {
+    const ends = [id, p.relation.otherId];
+    if (p.relation.direction === 'in') ends.reverse();
+    command.changes.push(...newObject(state, worldId, p.relation.name, 'relation', [ends[0]!], [ends[1]!]).command.changes);
+  }
+  if (!command.changes.length) throw new AppError('TASK_STATE', '内容已一致。', 409);
+  return { command: { ...command, operationId }, reads,
+    wikiEdit: { proposalId: parent.id, worldId, entryId: id, sourceIds: p.sourceIds } };
+}
+
+export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence: () => WorldEvidence[], searchOnly = false) {
+  const search = tool({
+    name: 'search_wiki', description: '按名称查当前世界 Wiki，精确同名优先，最多四项。返回字段、正式关系和可供 read_version 核实的正文编号。',
+    parameters: z.strictObject({ query: z.string().trim().min(1).max(160) }), errorFunction: unavailable,
+    execute: ({ query }) => getWiki().search(query),
+  });
+  if (searchOnly) return [search];
+  return [search, tool({
+    name: 'propose_wiki', description: '每轮一份待审候选。targetId 为已查阅条目，新增填 null。append 追加正文，fields 按名称设单值文本，relation 从本条目出发为 out。空项填空串、空数组或 null。sourceIds 填已读原文编号。',
+    parameters: proposal, errorFunction: unavailable,
+    execute: input => getWiki().propose(input, evidence()),
+  })];
+}

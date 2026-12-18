@@ -22,6 +22,7 @@ import { titleOf } from '../../client/wiki.ts';
 import { executeWorldAgentTask } from './world-agent-task.ts';
 import { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorldAgentWork } from '../../contracts/world-agent.ts';
+import { prepareWikiEdit } from './wiki-agent.ts';
 import { prepareCheckEdit } from './world-check.ts';
 import { assertCreationBaseline } from './creation-baseline.ts';
 import { assertUnclaimed, checkRework, prepareRework, reworkVersion, runRework } from './rework.ts';
@@ -88,7 +89,7 @@ export class Collaboration {
   read(): CollaborationView {
     return this.db.transaction(() => ({ eventId: (this.db.prepare('SELECT eventId FROM agent_meta WHERE id=1').get() as { eventId: number }).eventId,
       defaults: this.rows<Policy>('agent_policies')[0] ?? initialPolicy(), sessions: this.rows<Session>('agent_sessions'), protections: this.rows<Protection>('agent_protections'),
-      tasks: this.tasks().map(task => task.checkEdit ? { ...task, command: undefined } :
+      tasks: this.tasks().map(task => task.checkEdit || task.wikiEdit ? { ...task, command: undefined } :
         this.canReview(task) ? { ...task, hasSavedProposal:true as const } : task.status === 'conflict' ? comparison(this.workspace, task, this.rows<Protection>('agent_protections')) : task), worldAgentEnabled: this.worldAgentEnabled }))();
   }
   private targetExists(target: Target) {
@@ -210,6 +211,21 @@ export class Collaboration {
           if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '检查结果已改变，请重新读取。');
           if (task.status !== 'completed' || task.worldAgent?.executor !== 'typescript-check-v1') fail('TASK_STATE', '只有已完成的检查可记录处理决定。');
           this.putTask(task.id, { worldAgent: { ...task.worldAgent, decision: action.decision } });
+          break;
+        }
+        case 'task.wiki-apply': {
+          const existing = this.tasks().find(t => t.id === action.id);
+          if (existing) {
+            if (existing.wikiEdit?.proposalId !== action.proposalId) fail('OPERATION_CONFLICT', '任务编号已用于其他内容。');
+            return;
+          }
+          const parent = this.task(action.proposalId);
+          if (this.tasks().some(t => t.wikiEdit?.proposalId === parent.id && !['cancelled','failed','conflict'].includes(t.status)))
+            fail('TASK_STATE', '这份候选已有采纳任务。');
+          const prepared = prepareWikiEdit(this.workspace, parent, action.id);
+          const now = new Date().toISOString();
+          this.save('agent_tasks', action.id, { id: action.id, sessionId: parent.sessionId, title: '采纳 Wiki 修改', intent: 'change',
+            ...prepared, status: 'queued', step: '等待核对 Wiki 版本与权限', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
           break;
         }
         case 'task.check-apply': {
@@ -347,7 +363,7 @@ export class Collaboration {
             break;
           }
           if (action.type === 'task.allow-operation') {
-            const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
+            const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.wikiEdit || task.checkEdit ? task.command?.worldId : undefined);
             const cited = task.needed.filter(item => item.operation === action.operation);
             const protections = this.read().protections;
             if (!worldId || !['waiting', 'blocked'].includes(task.status) || task.policy?.permissions[action.operation] === 'deny' ||
@@ -453,7 +469,7 @@ export class Collaboration {
     }
     const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id, ...taskOrigin(task, before) }) : undefined;
     const after = prepared && 'state' in prepared ? prepared.state : before;
-    const worldId = task.conversation?.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
+    const worldId = task.conversation?.worldId ?? (task.wikiEdit || task.checkEdit ? task.command?.worldId : undefined);
     const recheckOwners = worldId ? task.reads.flatMap(target =>
       target.kind === 'resource' ? this.workspace.queries.resourceReferenceOwners(worldId, target.id).map(id => ({ kind: 'object' as const, id })) : []) : [];
     const all = requirements({ ...task, reads: [...task.reads, ...recheckOwners] }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
@@ -469,12 +485,12 @@ export class Collaboration {
     };
     const missing = missingPermissions(task, all, this.rows<Protection>('agent_protections'), item => inConversationWorld(item.target) && Boolean(
       task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
-    ), task.conversation || task.checkEdit ? before : undefined);
+    ), task.conversation || task.wikiEdit || task.checkEdit ? before : undefined);
     const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
     const needed = missing.map(item => {
       const target = item.target;
       const sessionEligible = !protectedOperations.has(item.operation) && task.policy?.permissions[item.operation] !== 'deny' && inConversationWorld(target);
-      if (!target || (task.conversation || task.checkEdit) && protectedOperations.has(item.operation)) return { ...item, sessionEligible };
+      if (!target || (task.conversation || task.wikiEdit || task.checkEdit) && protectedOperations.has(item.operation)) return { ...item, sessionEligible };
       const { id, kind } = target;
       const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
       const label = kind === 'object' ? object && titleOf(after, object)
@@ -611,7 +627,7 @@ export class Collaboration {
       if (this.active.has(session.id)) continue;
       const task = this.tasks().find(t => t.sessionId === session.id && !terminal.has(t.status));
       if (!task || task.status !== 'queued') continue;
-      const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.checkEdit ? task.command?.worldId : undefined);
+      const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.wikiEdit || task.checkEdit ? task.command?.worldId : undefined);
       const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
       const full = task.policy ? task.fullWorldGrant : worldId ? session.fullWorldGrants?.includes(worldId) : undefined;
       this.putTask(task.id, { policy: task.policy ?? session.policy, operationGrants: scoped, fullWorldGrant: full, status: 'running', step: task.policy ? '继续原任务与原授权' : '开始并保存当前会话授权' });
@@ -631,7 +647,7 @@ export class Collaboration {
           const previous = this.tasks().filter(item => item.id !== id && item.sessionId === task.sessionId && item.status === 'completed').flatMap(item => {
             const turn = item.worldAgent;
             return turn?.executor === 'agents-sdk-v1' && turn.request.worldId === work.request.worldId && turn.modelIdentity === work.modelIdentity &&
-              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.evidence.length
+              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.wiki && !turn.reply.evidence.length
               ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
           }).slice(-4);
           await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),

@@ -1,3 +1,4 @@
+import { recover } from '../backend/server/recovery.ts';
 import { nativeModel } from '../backend/server/native-model.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -595,4 +596,139 @@ test('an access error during streaming aborts the model exchange before returnin
     assert.equal(stopped, true);
     assert.equal(continued, false);
   } finally { await f.close(); }
+});
+
+test('Wiki 维护从查重、核实到采纳、按字段撤回与重复请求', async () => {
+  const f = await fixture();
+  const field = crypto.randomUUID(), sessionId = crypto.randomUUID();
+  f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'definition.put', definition: {
+    id: field, scope: f.worldId, name: '职务', type: 'text', marks: [], constraints: {},
+  } }]));
+  const other = newObject(f.repo.read(), f.worldId, '协会', 'entry');
+  f.repo.execute(other.command);
+  let turn = 0, targetId: string | null = null;
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
+    const raw = String(init?.body);
+    assert.ok(!raw.includes(foreignText));
+    switch (++turn) {
+      case 1: return toolCall('a', 'search_wiki', { query: '协会' });
+      case 2: return toolCall('b', 'search_world', { query: '资助' });
+      case 3: return toolCall('c', 'propose_wiki', { targetId, title: '伊莱恩', append: targetId ? '战时经历' : '入队',
+        fields: [{ name: '职务', value: targetId ? '骑士' : '学徒' }], basis: 'source', sourceIds: [f.approved],
+        reason: '核实旧稿', relation: targetId ? null : { name: '资助', otherId: other.id, direction: 'in' } });
+      default: assert.match(raw, /proposed/); return frame({ content: '待审' }, 'stop');
+    }
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    service.action({ type: 'session.create', id: sessionId, name: '战争史' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'respond', contribution: 'organize',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    for (const mode of ['create', 'update', 'stale']) {
+      turn = 0;
+      const proposalId = crypto.randomUUID(), id = crypto.randomUUID();
+      const before = f.repo.read();
+      const entry = before.objects.find(o => o.id === targetId);
+      service.action({ type: 'task.world-agent', id: proposalId, sessionId, request: {
+        worldId: f.worldId, prompt: '请维护 Wiki', sources: [], objects: entry ? [{ id: entry.id, version: entry.fields['sys.version']![0] }] : [], expectedModelRevision: 0 } });
+      const task = await waitFor(service, proposalId, 'completed');
+      assert.equal(task.worldAgent?.executor, 'agents-sdk-v1');
+      assert.equal(task.worldAgent.reply?.wiki?.title, '伊莱恩');
+      assert.equal(f.repo.queries.revision(), before.revision);
+      const apply = { type: 'task.wiki-apply', id, proposalId };
+      if (mode === 'stale') {
+        f.repo.execute(newObject(before, f.worldId, '新版本', 'entry').command);
+        assert.throws(() => service.action(apply), /最新内容/);
+        break;
+      }
+      if (mode === 'update') service.action({ type: 'protection.set', target: { kind: 'field', id: field, objectId: targetId }, enabled: true, expectedVersion: 0 });
+      service.action(apply);
+      service.action(apply);
+      const waiting = await waitFor(service, id, 'waiting');
+      if (mode === 'update') assert.ok(waiting.needed.some(i => i.protection));
+      assert.equal(service.read().tasks.find(t => t.id === id)?.command, undefined);
+      assert.throws(() => service.action({ ...apply, id: crypto.randomUUID() }), /已有采纳任务/);
+      service.action({ type: 'task.approve', id, expectedVersion: waiting.version });
+      const written = await waitFor(service, id, 'completed');
+      targetId = written.wikiEdit!.entryId;
+      const after = f.repo.read();
+      const row = after.objects.find(o => o.id === targetId)!;
+      assert.deepEqual(row.fields[field], [mode === 'create' ? '学徒' : '骑士']);
+      assert.equal(after.objects.filter(o => o.fields['sys.kind']?.[0] === 'relation').length, 1);
+      assert.equal(f.repo.history().filter(h => h.taskId === id).length, 1);
+      assert.ok(f.repo.history().find(h => h.taskId === id)?.sources?.some(s => s.id === f.approved && s.usage === 'citation'));
+      if (mode === 'update') {
+        service.action({ type: 'protection.set', target: { kind: 'field', id: field, objectId: targetId }, enabled: false, expectedVersion: 1 });
+        const q = { worldId: f.worldId, operationId: crypto.randomUUID(), scope: { kind: 'task', id }, selection: [{ id: targetId, fieldId: field }] };
+        const preview = recover(f.repo, service.read(), q);
+        assert.ok(preview.token, JSON.stringify(preview.blockers));
+        recover(f.repo, service.read(), { ...q, confirm: preview.token });
+        const restored = f.repo.read().objects.find(o => o.id === targetId)!;
+        assert.deepEqual(restored.fields[field], ['学徒']);
+        const ref = bodyRefs(after, restored)[0]!;
+        assert.equal((await f.reader.read({ resourceId: ref.resource, version: ref.version }, 0, 100))?.excerpt, '入队\n\n战时经历');
+      }
+    }
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('Wiki 查阅关联条目遵守保护，显式引用不可跨世界，拒绝不再发送', async () => {
+  const f = await fixture();
+  const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+  const person = newObject(f.repo.read(), f.worldId, '伊莱恩', 'entry');
+  f.repo.execute(person.command);
+  const guild = newObject(f.repo.read(), f.worldId, '隐秘协会', 'entry');
+  f.repo.execute(guild.command);
+  f.repo.execute(newObject(f.repo.read(), f.worldId, '任职', 'relation', [person.id], [guild.id]).command);
+  let calls = 0;
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async () => {
+    calls++; return frame({ content: '不应发送' }, 'stop');
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    service.action({ type: 'session.create', id: sessionId, name: '作战记录' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'respond', contribution: 'organize',
+      permissions: { read: 'allow', create: 'ask', modify: 'ask', delete: 'deny', save: 'ask', apply: 'ask' } } });
+    const ask = (objectId: string) => service.action({ type: 'task.world-agent', id, sessionId, request: { worldId: f.worldId,
+      prompt: '查找伊莱恩', sources: [], objects: [{ id: objectId, version: 1 }], expectedModelRevision: 0 } });
+    assert.throws(() => ask(f.otherWorld), /当前世界/);
+    service.action({ type: 'protection.set', target: { kind: 'object', id: guild.id }, enabled: true, expectedVersion: 0 });
+    ask(person.id);
+    const waiting = await waitFor(service, id, 'waiting');
+    assert.ok(waiting.needed.some(i => i.protection));
+    service.action({ type: 'task.reject', id, expectedVersion: waiting.version });
+    await waitFor(service, id, 'cancelled');
+    assert.equal(calls, 0);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('只读搜索仅开放读取工具，命中后新增保护会阻止交付', async () => {
+  const f = await fixture();
+  const sessionId = crypto.randomUUID(), id = crypto.randomUUID();
+  const row = newObject(f.repo.read(), f.worldId, '伊莱恩', 'entry');
+  f.repo.execute(row.command);
+  const other = newObject(f.repo.read(), f.otherWorld, '伊莱恩外传', 'entry');
+  f.repo.execute(other.command);
+  let turn = 0;
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
+    const raw = String(init?.body);
+    const tools = JSON.parse(raw).tools.map((t: { function: { name: string } }) => t.function.name);
+    assert.deepEqual(tools.sort(), ['read_version', 'search_wiki', 'search_world']);
+    if (++turn === 1) return toolCall('find', 'search_wiki', { query: '伊莱恩' });
+    assert.ok(raw.includes(row.id) && !raw.includes(other.id));
+    service.action({ type: 'protection.set', target: { kind: 'object', id: row.id }, enabled: true, expectedVersion: 0 });
+    return frame({ content: '需要拦截' }, 'stop');
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  try {
+    service.action({ type: 'session.create', id: sessionId, name: '只读' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: { configured: true, initiative: 'advance', contribution: 'create',
+      permissions: { read: 'allow', create: 'allow', modify: 'allow', delete: 'deny', save: 'allow', apply: 'allow' } } });
+    service.action({ type: 'task.world-agent', id, sessionId, request: { worldId: f.worldId, searchOnly: true,
+      prompt: '检查伊莱恩', sources: [], objects: [], expectedModelRevision: 0 } });
+    const task = await waitFor(service, id, 'waiting');
+    assert.equal(turn, 2);
+    assert.ok(task.needed.some(i => i.protection));
+    assert.ok(!JSON.stringify(task).includes('需要拦截'));
+  } finally { await service.stop(); await f.close(); }
 });

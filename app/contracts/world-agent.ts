@@ -22,6 +22,7 @@ export interface WorldEvidence extends WorldSource {
 }
 
 export interface WorldAgentRequest {
+  searchOnly?: true;
   worldId: string;
   prompt: string;
   sources: WorldCheckSource[];
@@ -52,6 +53,14 @@ export interface WorldCheckEdit {
   replacement: string;
 }
 
+export interface WikiMatch { id: string; title: string; version: number; explicit: boolean }
+export interface WikiProposal {
+  revision: number; targetId: string | null; title: string; append: string;
+  fields: { id: string; name: string; value: string; previous?: string }[];
+  relation?: { name: string; otherId: string; otherTitle: string; direction: 'in' | 'out' };
+  basis: 'source' | 'user' | 'inference' | 'creation'; reason: string; sourceIds: string[];
+}
+
 export type WorldAgentWork = {
   executor: 'agents-sdk-v1';
   modelIdentity: string;
@@ -61,7 +70,7 @@ export type WorldAgentWork = {
   completedLookups?: WorldLookup[];
   checkDeclined?: true;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
-  reply?: { message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
+  reply?: { wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {
   executor: 'typescript-check-v1';
   modelIdentity: string;

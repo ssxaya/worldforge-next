@@ -26,10 +26,10 @@ export function taskOrigin(task: AgentTask, state: WorkspaceState): Origin {
   for (const o of state.objects) versions.set(o.id, objectVersion(o));
   for (const d of state.definitions) versions.set(d.id, d.version);
   for (const q of draft?.quotes ?? []) versions.set(q.resourceId, q.version);
-  return { resolution:task.resolution, sessionId: task.sessionId, proposalId: task.adoption?.proposalId, batch: task.adoption?.batch,
+  return { resolution:task.resolution, sessionId: task.sessionId, proposalId: task.wikiEdit?.proposalId ?? task.adoption?.proposalId, batch: task.adoption?.batch,
     candidateVersion: task.adoption?.versionId,
     sources: task.reads.map(t => ({ ...t, version: versions.get(t.objectId ?? t.id),
-      usage: cited.has(t.id) || task.checkEdit && t.kind === 'resource' ? 'citation' : 'read' })) };
+      usage: task.wikiEdit?.sourceIds.includes(t.id) || cited.has(t.id) || task.checkEdit && t.kind === 'resource' ? 'citation' : 'read' })) };
 }
 
 export function belongs(change: Difference, worldId: string) {

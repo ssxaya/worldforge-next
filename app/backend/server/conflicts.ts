@@ -34,7 +34,7 @@ export function proposalState(repo: WorkspaceRepository, state: WorkspaceState, 
 export function compare(repo: WorkspaceRepository, task: AgentTask, protections: Protection[], decisions?: Decision[]) {
   const state = repo.read(false);
   const world = task.command?.worldId ?? task.conversation?.worldId;
-  if (!world || task.checkEdit) stale();
+  if (!world || task.checkEdit || task.wikiEdit) stale();
   repo.queries.assertEditableWorld(world);
   const reply = task.conversation?.reply;
   const base = task.command?.baseRevision ?? reply?.basedOnRevision;

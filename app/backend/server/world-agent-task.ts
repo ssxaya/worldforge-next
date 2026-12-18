@@ -1,9 +1,8 @@
-import { titleOf } from '../../client/wiki.ts';
+import { wikiAccess } from './wiki-agent.ts';
 import type { AgentTask, Requirement, Target } from '../../contracts/collaboration.ts';
 import type { WorldAgentWork, WorldEvidence, WorldSource } from '../../contracts/world-agent.ts';
 import { missingPermissions, requirements } from '../core/authorization.ts';
 import { AppError } from '../core/errors.ts';
-import { objectVersion } from '../core/model.ts';
 import type { CreationModel } from './creation-model.ts';
 import { askWorldAgent, evidencePosition } from './world-agent.ts';
 import { runWorldCheck } from './world-check.ts';
@@ -20,10 +19,9 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
   const seen = new Map<string, WorldSource>();
   const adapter = () => model.adapter(work.modelIdentity, currentTask().effort);
 
-  function readAllowed(targets: Target[], versionScope: string) {
+  function readAllowed(targets: Target[], versionScope: string, state = workspace.read(false)) {
     signal.throwIfAborted();
     const task = currentTask();
-    const state = workspace.read(false);
     const needed = requirements({ ...task, command: undefined, reads: targets }, [], state, state)
       .map(item => ({ ...item, key: `${item.key}:${versionScope}` }));
     const missing = missingPermissions(task, needed, protections(), () => Boolean(task.fullWorldGrant ||
@@ -42,16 +40,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     return allowed;
   }
 
-  function objectContext() {
-    if (work.executor !== 'agents-sdk-v1') return [];
-    const state = workspace.read(false);
-    return work.request.objects.flatMap(({ id, version }) => {
-      const object = state.objects.find(row => row.id === id && row.worldId === worldId);
-      if (!object) throw new AppError('NOT_FOUND', '当前世界没有此引用条目。', 404);
-      if (objectVersion(object) !== version) throw new AppError('VERSION_CONFLICT', '引用条目已变更，请重新加入引用。', 409);
-      return readAllowed([{ kind: 'object', id }], `object:v${version}`) ? [{ id, version, title: titleOf(state, object) }] : [];
-    });
-  }
+  let wiki: ReturnType<typeof wikiAccess> | undefined;
 
   function waitForPermission() {
     if (!pending.size) return false;
@@ -69,7 +58,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     if (state.status !== 'running') throw new AppError('TASK_HOLD', '任务已停止。', 409);
     const sources = [...seen.values()];
     const before = pending.size;
-    objectContext();
+    wiki?.verify();
     const permitted = sources.map(sourceAllowed).every(Boolean);
     if (!permitted || pending.size > before) throw new AppError('PERMISSION_REQUIRED', '读取权限已有变化，请重新确认。', 403);
   }
@@ -91,7 +80,9 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
       return;
     }
     for (const source of work.reviewedSources ?? []) reader.current(source);
-    const objects = objectContext();
+    // A plain text exchange should not load the Wiki catalogue.
+    const getWiki = () => wiki ??= wikiAccess(workspace, worldId, currentTask(), readAllowed);
+    const objects = work.request.objects.flatMap(item => getWiki().reference(item));
     for (const source of work.request.sources) sourceAllowed(source);
     const restored: WorldEvidence[] = [];
     for (const source of work.restoredEvidence ?? []) {
@@ -114,7 +105,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     const checkpoint = (evidence: WorldEvidence[]) => ({ ...work, toolProgress, reviewedSources: [...reviewed.values()],
       restoredEvidence: evidence.map(evidencePosition), completedLookups: [...lookups.values()].slice(-24) });
     const access = {
-      verify: verifyIssued,
+      searchOnly: work.request.searchOnly, wiki: getWiki, wikiResult: () => wiki?.result() ?? {}, verify: verifyIssued,
       search: sourceAllowed,
       read: (source: WorldSource) => workspace.queries.ownedResource(worldId, source.resourceId)?.version === source.version && sourceAllowed(source),
       beforeRequest: (evidence: WorldEvidence[]) => {
@@ -140,7 +131,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
         if (current?.executor === 'agents-sdk-v1') update({ worldAgent: { ...current, toolProgress } });
       },
       taskId: currentTask().id, sessionId: currentTask().sessionId,
-      proposeCheck: policy?.initiative === 'suggest' || policy?.initiative === 'advance' || /检查|核对|一致性/.test(work.request.prompt),
+      proposeCheck: !work.request.searchOnly && (policy?.initiative === 'suggest' || policy?.initiative === 'advance' || /检查|核对|一致性/.test(work.request.prompt)),
       priorEvidence: restored, instructions: scope, quotedSources: work.request.sources, completedLookups: work.completedLookups,
       onLookup: lookup => lookups.set(lookup.key, lookup),
     });
@@ -148,7 +139,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     try { reply = await ask(); }
     catch (error) {
       if (!(error instanceof AppError) || error.code !== 'MODEL_TOOL_UNSUPPORTED' || streamed || toolProgress?.calls ||
-          work.request.sources.length || work.request.objects.length || restored.length || /检查|核对|一致性|原文|资料|写入/.test(work.request.prompt)) throw error;
+          work.request.searchOnly || work.request.sources.length || work.request.objects.length || restored.length || /检查|核对|一致性|原文|资料|写入|搜索|查找|条目|创建|修改|wiki/i.test(work.request.prompt)) throw error;
       update({ step: '当前模型只支持文字对话' });
       const plain = await askWorldAgent(adapter(), reader, access, work.request.prompt, signal, stream, { textOnly: true });
       reply = { ...plain, message: `当前模型连接不支持资料工具。\n\n${plain.message}` };
