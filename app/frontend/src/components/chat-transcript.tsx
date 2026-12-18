@@ -1,9 +1,11 @@
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
 import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
 import type { Resource } from '../../../contracts/workspace.ts';
 import { pathFor } from '../world.ts';
+import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
+import { errorText } from '../workspace-data.ts';
 import { statuses } from './live-collaboration.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
 import { CheckReceipts, TaskRecovery } from './recovery.tsx';
@@ -61,6 +63,50 @@ function LocalLink({ href, navigate, children }: Pick<Navigation, 'navigate'> & 
     event.preventDefault();
     navigate(event.currentTarget.hash);
   }}>{children}</a>;
+}
+
+function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask }) {
+  const { view, act } = useLiveCollaboration();
+  const request = useRef<string | undefined>(undefined);
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const reply = task.worldAgent?.executor === 'agents-sdk-v1' && task.worldAgent.reply;
+  if (!reply) return null;
+  const { matches, wiki } = reply;
+  const found = matches?.filter(m => !m.explicit);
+  const attempt = view?.tasks.findLast(t => t.wikiEdit?.proposalId === task.id);
+  async function apply() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true); setError('');
+    if (!request.current || request.current === attempt?.id) request.current = crypto.randomUUID();
+    try {
+      await act({ type: 'task.wiki-apply', id: request.current, proposalId: task.id });
+    } catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); submitting.current = false; }
+  }
+  return <>
+    {!!found?.length && <details className="chat-references" open={found.length <= 4}>
+      <summary>助手查阅的条目 · {found.length}</summary>
+      <ul>{found.map(item => <li key={item.id}>
+        <LocalLink href={pathFor(worldId, 'wiki', item.id)} navigate={navigate}>{item.title} · v{item.version}</LocalLink>
+      </li>)}</ul>
+    </details>}
+    {wiki && <section className="assistant-task-state wiki-proposal" aria-label="Wiki 修改建议">
+      <strong>{wiki.targetId ? '修改' : '新建'} · {wiki.title}</strong>
+      <p>{{ source: '原文整理，待核对', user: '按用户要求', inference: '推断，待核实', creation: '创作候选' }[wiki.basis]} · {wiki.reason}</p>
+      {wiki.sourceIds.length > 0 && <p>依据 · {reply.evidence.flatMap(e => wiki.sourceIds.includes(e.resourceId) ? [e.path + ' · v' + e.version + '（' + (e.start + 1) + '–' + e.end + '）'] : []).join('、')}</p>}
+      {wiki.append && <div><strong>{wiki.targetId ? '追加正文' : '正文'}</strong><p className="whitespace-pre-wrap">{wiki.append}</p></div>}
+      {wiki.fields.map(f => <p key={f.id}>{f.name} · {f.previous ?? '未填写'} → {f.value}</p>)}
+      {wiki.relation && <p>建立关系 · {(wiki.relation.direction === 'in' ? [wiki.relation.otherTitle, wiki.title] : [wiki.title, wiki.relation.otherTitle]).join(' → ' + wiki.relation.name + ' → ')}</p>}
+      {attempt && <p role="status">{attempt.step}</p>}
+      {(!attempt || attempt.status === 'cancelled') && <Button type="button" size="sm" variant="outline" disabled={busy}
+        onClick={() => void apply()}>{busy ? '正在提交…' : '采纳 Wiki 修改'}</Button>}
+      {attempt?.receipt && attempt.wikiEdit && <LocalLink href={pathFor(worldId, 'wiki', attempt.wikiEdit.entryId)} navigate={navigate}>打开已保存的条目</LocalLink>}
+      {error && <p role="alert">{error}</p>}
+    </section>}
+  </>;
 }
 
 function TurnSources({ task, paths, titles, worldId, navigate }: Navigation & {
@@ -160,6 +206,7 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
             <strong>AI</strong><div className="live-notes"><MessagePrimitive.Parts components={complete ? { Text: ReplyText } : {}} /></div>
           </MessagePrimitive.Root>}
           {query?.reply && <>
+            <WikiResult task={task} {...navigation} />
             <EvidenceList evidence={query.reply.evidence} navigate={navigate} />
             <CheckProposal task={task} modelRevision={modelRevision} navigate={navigate} />
           </>}

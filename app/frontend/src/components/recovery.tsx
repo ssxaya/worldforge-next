@@ -30,7 +30,7 @@ export function TaskRecovery({ task, navigate }: Navigation & { task: AgentTask 
   const { view } = useLiveCollaboration();
   // Check edits intentionally omit their command. Use the exact parent check to scope the receipt.
   const parent = task.checkEdit && view?.tasks.find(item => item.id === task.checkEdit?.checkId && item.sessionId === task.sessionId);
-  const worldId = task.command?.worldId ?? task.conversation?.worldId ?? parent?.worldAgent?.request.worldId;
+  const worldId = task.wikiEdit?.worldId ?? task.command?.worldId ?? task.conversation?.worldId ?? parent?.worldAgent?.request.worldId;
   if (!task.receipt || !worldId) return null;
   const origin = task.title + ' · 修订 ' + task.receipt.revision;
   const props = { worldId, navigate, origin };

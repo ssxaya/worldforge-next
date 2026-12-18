@@ -16,7 +16,7 @@ const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as Direct
 export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
-export type CreationDraft = typeof initial & { pending?: Pending; upload?: ChatUpload };
+export type CreationDraft = typeof initial & { search?: string; pending?: Pending; upload?: ChatUpload };
 
 export { chatWorld };
 
@@ -57,9 +57,10 @@ export function useCreationChat() {
   }
   async function send(worldId: string, worldName: string, sessionId: string, modelRevision: number, act: (action: AgentAction) => Promise<unknown>, mode?: CreationRequest['mode'], turn?: ComposeTurn, worldAgent = false) {
     const current = draft(worldId);
-    const message = turn?.message ?? current.message;
+    const search = worldAgent && current.search !== undefined;
+    const message = turn?.message ?? (search ? current.search! : current.message);
     if (!worldId || current.upload || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
-    const quotes = turn?.quotes ?? current.quotes;
+    const quotes = turn?.quotes ?? (search ? [] : current.quotes);
     const limit = fileLimit(turn?.phase);
     if (!current.pending && quotes.length > limit) {
       edit(worldId, { error: '本轮最多引用 ' + limit + ' 份材料，请移除部分引用后再发送。' });
@@ -87,11 +88,11 @@ export function useCreationChat() {
       if (!pending) {
         const identity = { id: crypto.randomUUID(), sessionId: session?.id ?? sessionId };
         const task: Pending['task'] = worldAgent ? {
-          type: 'task.world-agent', ...identity, request: { worldId, prompt: message.trim(), expectedModelRevision: modelRevision,
+          type: 'task.world-agent', ...identity, request: { worldId, prompt: message.trim(), ...(search ? { searchOnly: true } : {}), expectedModelRevision: modelRevision,
             sources: quotes.map(({ resourceId, version, start, end }) => ({ resourceId, version,
               ...(start !== undefined && end !== undefined ? { range: { start, end } } : {}),
             })),
-            objects: await Promise.all(current.objectQuotes.map(async ({ id }) => {
+            objects: search ? [] : await Promise.all(current.objectQuotes.map(async ({ id }) => {
               const entry = await api.entry(worldId, id);
               return { id, version: Number(entry.object.fields['sys.version']?.[0]) };
             })),
@@ -106,7 +107,10 @@ export function useCreationChat() {
       if (pending.session) await act(pending.session);
       await act(pending.task);
       const question = pending.turn?.question;
-      edit(worldId, { sessionId: pending.task.sessionId, ...(!pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [] } : {}),
+      const clear = pending.task.type === 'task.world-agent' && pending.task.request.searchOnly
+        ? { search: undefined }
+        : !pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [] } : {};
+      edit(worldId, { sessionId: pending.task.sessionId, ...clear,
         ...(question ? { answers: { ...current.answers, [question.id]: { ...question.answers, submitted: true } } } : {}),
         pending: undefined, busy: false });
     } catch (error) {
@@ -115,7 +119,7 @@ export function useCreationChat() {
     } finally { working.current.delete(worldId); }
   }
   return {
-    draft, edit, send, attachFiles, dirty: Object.values(drafts).some(value => value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending || value.upload),
+    draft, edit, send, attachFiles, dirty: Object.values(drafts).some(value => value.search?.trim() || value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending || value.upload),
     addObjects(worldId: string, entries: DirectoryEntry[]) {
       const current = draft(worldId);
       if (!current.pending && !current.busy && !current.upload) edit(worldId, { objectQuotes: [...new Map([...current.objectQuotes, ...entries].map(item => [item.id, item])).values()].slice(0, 12) });

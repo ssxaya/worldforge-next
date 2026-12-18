@@ -417,3 +417,14 @@
   .draft-materials textarea { min-height: 60px; }
   .material-picker > .file-tree { max-height: 22dvh; }
 }
+
+.wiki-proposal {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  background: var(--card);
+}
+.wiki-proposal p { margin: 0; }
+.wiki-proposal [role="status"] { color: var(--muted-foreground); }

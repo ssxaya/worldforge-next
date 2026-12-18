@@ -1,4 +1,5 @@
-import { useState } from "react"
+import type { CreationDraft } from "@/hooks/use-creation-chat"
+import { useRef, useState } from "react"
 import { BookOpen, FileText, Search } from "lucide-react"
 import { api } from "@/api"
 import { ReadStatus } from "@/components/live-workspace"
@@ -30,18 +31,21 @@ export function WorkspaceSearch({
   world,
   navigate,
   formal = false,
-  quote,
+  quote, aiSearch, searchDraft,
 }: {
   open: boolean
   onClose: () => void
   world: World
   navigate: (path: string) => void
   formal?: boolean
+  aiSearch?: (query: string) => void
+  searchDraft?: CreationDraft
   quote?: (match: SearchMatch) => void
 }) {
   const [input, setInput] = useState("")
   const [field, setField] = useState("")
   const [submitted, submit] = useState<{ input: string; field: string }>()
+  const toComposer = useRef(false)
   const sample = world.id === sampleWorld.id
   const query = !formal ? input.trim().toLocaleLowerCase() : submitted?.field ? submitted.input : submitted?.input.trim() ?? ""
   const entries = sample
@@ -65,6 +69,8 @@ export function WorkspaceSearch({
       }))
     : []
   const definitions = useWorkspaceRead(open && formal ? world.id : "", () => api.entry(world.id, world.id))
+  const fieldName = definitions.data?.definitions.find(d => d.id === field)?.name
+  const question = fieldName ? '请查找「' + fieldName + '」为「' + input + '」的条目，并列出依据。' : input.trim()
   const live = useWorkspaceRead(open && formal && world.id && query ? JSON.stringify([world.id, query, submitted?.field]) : "",
     () => api.search(world.id, query, submitted?.field || undefined))
   const results = !formal ? [...entries, ...files].filter(({ title, text }) =>
@@ -88,7 +94,12 @@ export function WorkspaceSearch({
         if (!next) close()
       }}
     >
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={event => {
+        if (!toComposer.current) return
+        toComposer.current = false
+        event.preventDefault()
+        document.querySelector<HTMLTextAreaElement>('.assistant-dock .message-box')?.focus()
+      }}>
         <DialogHeader>
           <DialogTitle>{formal ? "搜索世界" : "搜索"}</DialogTitle>
           <DialogDescription>
@@ -120,7 +131,14 @@ export function WorkspaceSearch({
               { value: "", label: "所有内容" }, ...(definitions.data?.definitions.filter(item => !item.system)
                 .map(item => ({ value: item.id, label: item.name })) ?? []),
             ]} />
-            <Button type="submit" size="sm" variant="outline">搜索</Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" size="sm" variant="outline">搜索</Button>
+              {aiSearch && <Button type="button" size="sm"
+                disabled={!input.trim() || Boolean(field && !fieldName || searchDraft?.busy || searchDraft?.pending || searchDraft?.upload) ||
+                  (searchDraft?.search ? searchDraft.search.length + 1 : 0) + question.length > 4000}
+                onClick={() => { toComposer.current = true; aiSearch(question); close() }}>AI 搜索</Button>}
+              {aiSearch && <span className="text-xs text-muted-foreground">在对话中确认发送</span>}
+            </div>
           </>}
         </form>
         <div className="grid gap-0.5">

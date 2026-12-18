@@ -13,7 +13,7 @@ import { LiveAssistantDock } from "@/components/live-assistant-dock"
 import { LiveCollaborationSettings, LiveTasks, statuses } from "@/components/live-collaboration"
 import { SettingsDirectory } from "@/components/settings-directory"
 import { CollaborationContext, useCollaboration } from "@/hooks/use-collaboration"
-import { currentConversation, useCreationChat } from "@/hooks/use-creation-chat"
+import { chatWorld, currentConversation, useCreationChat } from "@/hooks/use-creation-chat"
 import { ReadingPage, SelectedSource } from "@/components/article-view"
 import { DirectoryTree } from "@/components/directory-tree"
 import { fileLabel, ReadStatus, wikiRows } from "@/components/live-workspace"
@@ -175,8 +175,11 @@ export default function App() {
   const collaboration = useCollaboration(!demo && (assistantOpen || searchOpen || Boolean(current.world) && area === "home" ||
     openTabs.some(tab => ["tasks", "settings", "create", "history"].includes(tab.area) || tab.area === "space" && tab.item === "checks")),
     () => setRevision(value => value + 1))
-  const worldTasks = collaboration.view?.tasks.filter(task => (task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? task.command?.worldId) === current.world) ?? []
+  const worldTasks = collaboration.view?.tasks.filter(task => chatWorld(task) === current.world) ?? []
   const lastTask = worldTasks.at(-1)
+  const currentEntry = !demo && area === "wiki" && currentSummary?.status === "created" &&
+    collaboration.view?.worldAgentEnabled !== false && entries.find(entry => entry.id === item && entry.worldId === current.world)
+  const currentDraft = chat.draft(current.world)
   useDirtyGuard(undefined, () => !demo && chat.dirty)
   const [log, setLog] = useState(() =>
     readSession<EditLog>(storage.log, {
@@ -226,7 +229,7 @@ export default function App() {
 
   async function setWorldDeleted(entry: WorldSummary, isDeleted: boolean) {
     const conversation = chat.draft(entry.id)
-    if (isDeleted && (conversation.message.trim() || conversation.quotes.length || conversation.pending ||
+    if (isDeleted && (conversation.message.trim() || conversation.search?.trim() || conversation.quotes.length || conversation.pending ||
         openTabs.some(tab => tab.world === entry.id && editors.current.get(viewKey(tab))?.dirty()))) {
       throw new Error("这个世界有未保存内容。请先保存或取消编辑。")
     }
@@ -428,6 +431,12 @@ export default function App() {
                 />
                 <div className="workspace-actions">
                   {!demo && <span className="article-toolbar-slot" ref={setToolbar} />}
+                  {currentEntry && <Button size="icon-sm" variant="ghost" aria-label="引用当前条目" title="引用当前条目（已保存版本）"
+                    disabled={currentDraft.busy || Boolean(currentDraft.pending || currentDraft.upload) || currentDraft.objectQuotes.length >= 12}
+                    onClick={() => {
+                      chat.addObjects(currentEntry.worldId, [currentEntry])
+                      setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+                    }}><Paperclip /></Button>}
                   <span role="status" className="save-notice">
                     {notice}
                   </span>
@@ -720,6 +729,12 @@ export default function App() {
             world={world}
             navigate={navigate}
             formal={!demo}
+            aiSearch={collaboration.view?.worldAgentEnabled && currentSummary?.status === "created" ? query => {
+              const draft = chat.draft(currentSummary.id)
+              chat.edit(currentSummary.id, { search: [draft.search, query].filter(Boolean).join("\n"), error: "" })
+              setAssistantMode(mode => mode === "closed" ? "docked" : mode)
+            } : undefined}
+            searchDraft={currentDraft}
             quote={collaboration.view?.worldAgentEnabled && currentSummary?.status === "created" ? match => {
               if (match.kind === "entry") {
                 const entry = entries.find(item => item.id === match.id)

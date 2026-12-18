@@ -45,7 +45,7 @@ export function WorldHistory({ worldId, revision, active, selected }: {
   const revisions = new Map(records.map(row => [row.operationId, row.revision]));
   const focused = records.find(row => row.revision === selected);
   const conflicts = view?.tasks.filter(task => task.status === 'conflict' &&
-    (task.command?.worldId ?? task.conversation?.worldId) === worldId);
+    (task.wikiEdit?.worldId ?? task.command?.worldId ?? task.conversation?.worldId) === worldId);
   return <section className="recovery-log" aria-label="世界修改记录">
     <h2>世界修改记录</h2>
     {conflicts?.map(task => <ConflictPanel key={task.id} task={task} />)}
