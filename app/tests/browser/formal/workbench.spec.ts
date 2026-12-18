@@ -485,3 +485,30 @@ test('real Wiki deep-links and narrow drawers keep the current world and item', 
   await expect(tab(page).getByRole('heading', { name: '山门' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
+
+test('Wiki quotes the second formatted name and the exact wiki link label without sending', async ({ page, request }) => {
+  const world = await seedWorld(request, '战争史');
+  const id = await seedEntry(request, world, '第一次魔法战争');
+  const current = await state(request);
+  const source = '伊莱恩在城外。**伊莱恩**入队。[[missing|伊莱恩]]。';
+  const entry = current.objects.find(o => o.id === id)!;
+  const ref = bodyRefs(current, entry)[0]!;
+  await commit(request, saveBody(current, entry, source, ref.fieldId, ref.resource));
+  await page.goto(pageFor(world, 'wiki', id));
+  const body = tab(page).getByRole('region', { name: '条目正文' });
+  for (const [selector, start] of [['strong', source.indexOf('伊莱恩', 1)], ['.wiki-missing-link', source.lastIndexOf('伊莱恩')]] as const) {
+    const name = body.locator(selector).getByText('伊莱恩', { exact: true });
+    await name.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 350, clientY: 350 }));
+    });
+    await page.getByRole('menuitem', { name: '引用所选原文' }).press('Enter');
+    const quotes = page.getByRole('list', { name: '已引用的资料' });
+    await expect(quotes).toContainText('选段 ' + (start + 1) + '–' + (start + 3));
+    await quotes.getByRole('button', { name: /移除.*的引用/ }).click();
+    await expect(quotes).toHaveCount(0);
+  }
+});

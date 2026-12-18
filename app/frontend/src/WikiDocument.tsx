@@ -13,6 +13,28 @@ export interface DocumentHandle extends DirtyHandle { collect(): BodyDraft[]; fl
 const MarkdownEditor = lazy(() => import('./MarkdownEditor.tsx').then(module => ({ default: module.MarkdownEditor })));
 const bodyKey = (ref: ReturnType<typeof bodyRefs>[number]) => `${ref.fieldId}:${ref.resource}:${ref.version}`;
 
+function selectedSource(root: HTMLElement, source: string) {
+  const selection = window.getSelection();
+  if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (!root.contains(range.commonAncestorContainer)) return;
+  const boundary = (node: Node, offset: number, end: boolean) => {
+    if (node.nodeType !== Node.TEXT_NODE) {
+      const child = node.childNodes[offset - Number(end)];
+      if (!child) return;
+      node = child;
+      while (node.firstChild) node = end ? node.lastChild! : node.firstChild;
+      offset = end ? node.textContent?.length ?? 0 : 0;
+    }
+    const start = Number(node.parentElement?.dataset.wikiOffset);
+    const value = node.textContent;
+    if (value && Number.isInteger(start) && source.startsWith(value, start)) return start + offset;
+  };
+  const start = boundary(range.startContainer, range.startOffset, false);
+  const end = boundary(range.endContainer, range.endOffset, true);
+  if (start !== undefined && end !== undefined && start < end) return { start, end, text: source.slice(start, end) };
+}
+
 export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; state: WorkspaceState; editing: boolean; workbench?: boolean; onEdit(): void; onOpen: OpenEntry; quote?(item: Quote): void; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion> }>(function WikiDocument({ object, state, editing, workbench, onEdit, onOpen, loadVersion, quote }, ref) {
   const refs = bodyRefs(state, object);
   const [selected, setSelected] = useState(refs[0] ? bodyKey(refs[0]) : 'new');
@@ -54,13 +76,10 @@ export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; 
     </select></label>}
     {readError ? <p role={loaded.loading ? 'status' : 'alert'}>{readError}{loaded.error && <Button className="ml-2" size="sm" variant="outline" onClick={loaded.retry}>重新读取正文</Button>}</p>
       : text.trim() ? quote && chosen ? <ContextMenu><ContextMenuTrigger asChild className="select-text"><div onContextMenuCapture={event => {
-        const selected = window.getSelection();
+        const selected = selectedSource(event.currentTarget, original);
         const resource = state.resources.find(item => item.id === chosen.resource && item.worldId === object.worldId);
-        const exact = selected?.toString() ?? '';
-        const start = exact ? original.indexOf(exact) : -1;
-        setSelection(resource && selected?.rangeCount && event.currentTarget.contains(selected.getRangeAt(0).commonAncestorContainer) &&
-          start >= 0 && original.lastIndexOf(exact) === start ? { worldId: object.worldId, entryId: object.id, resourceId: chosen.resource,
-            version: chosen.version, path: resource.path, text: exact, start, end: start + exact.length } : undefined);
+        setSelection(resource && selected && text === original ? { worldId: object.worldId, entryId: object.id, resourceId: chosen.resource,
+            version: chosen.version, path: resource.path, ...selected } : undefined);
       }}>{markdown}</div></ContextMenuTrigger><ContextMenuContent>
         <ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem>
       </ContextMenuContent></ContextMenu> : markdown : <p className="reading-description">还没有正文。</p>}

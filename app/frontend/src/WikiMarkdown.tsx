@@ -56,20 +56,32 @@ export function WikiPreviewCard({ id, index, state, onOpen, onClose }: { id: str
   }} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}><span>拖动</span><button onClick={() => onOpen(id)}>{titleOf(state, object)}</button><button aria-label={`取消预览${titleOf(state, object)}`} onClick={onClose}>×</button></div><PreviewText id={id} state={state} onOpen={onOpen} /></aside>;
 }
 
-interface Node { type: string; value?: string; url?: string; children?: Node[] }
+interface Node { type: string; value?: string; url?: string; children?: Node[]; position?: { start: { offset: number }; end: { offset: number } } }
+
+// Only map literal source slices. Escapes and entities can change the rendered length.
+function sourceText(value: string, start?: number) {
+  return { type: 'text', value, ...(start === undefined ? {} : {
+    data: { hName: 'span', hProperties: { 'data-wiki-offset': start } },
+  }) };
+}
 function wikiLinks() {
-  return (tree: unknown) => {
+  return (tree: unknown, file: { value: unknown }) => {
+    const source = String(file.value);
     const walk = (node: Node) => {
-      if (!node.children || ['link', 'code', 'inlineCode', 'image'].includes(node.type)) return;
+      if (!node.children || ['code', 'inlineCode', 'image'].includes(node.type)) return;
       node.children = node.children.flatMap(child => {
         if (child.type !== 'text' || !child.value) { walk(child); return [child]; }
+        const pos = child.position;
+        const literal = pos && source.slice(pos.start.offset, pos.end.offset) === child.value;
+        const part = (value: string, at: number) => sourceText(value, literal ? pos.start.offset + at : undefined);
+        if (node.type === 'link') return [part(child.value, 0)];
         const output: Node[] = []; let last = 0;
         for (const match of child.value.matchAll(/\[\[([^\n\[\]|]+)(?:\|([^\n\[\]]+))?\]\]/g)) {
-          if (match.index! > last) output.push({ type: 'text', value: child.value.slice(last, match.index) });
-          output.push({ type: 'link', url: `#entry/${encodeURIComponent(match[1]!)}`, children: [{ type: 'text', value: match[2] || match[1] }] });
+          if (match.index! > last) output.push(part(child.value.slice(last, match.index), last));
+          output.push({ type: 'link', url: `#entry/${encodeURIComponent(match[1]!)}`, children: [part(match[2] || match[1]!, match.index! + (match[2] ? match[1]!.length + 3 : 2))] });
           last = match.index! + match[0].length;
         }
-        if (last < child.value.length) output.push({ type: 'text', value: child.value.slice(last) });
+        if (last < child.value.length) output.push(part(child.value.slice(last), last));
         return output.length ? output : [child];
       });
     };
