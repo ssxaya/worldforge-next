@@ -24,6 +24,8 @@ function PreviewText({ state, id, onOpen }: { state: WorkspaceState; id: string;
 function WikiLink({ id, state, onOpen, children }: { id: string; state: WorkspaceState; onOpen: OpenEntry; children: ReactNode }) {
   const [hover, setHover] = useState(false), anchor = useRef<HTMLButtonElement>(null), card = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), pin = useContext(WikiPreviewContext);
+  const touch = useRef(false);
+  const close = () => { anchor.current?.focus({ preventScroll: true }); setHover(false); };
   const keep = () => { clearTimeout(timer.current); setHover(true); };
   const leave = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setHover(false), 250); };
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -34,8 +36,16 @@ function WikiLink({ id, state, onOpen, children }: { id: string; state: Workspac
     popup.style.top = `${Math.max(12, rect.bottom + popup.offsetHeight + 20 < innerHeight ? rect.bottom + 8 : rect.top - popup.offsetHeight - 8)}px`;
   }, [hover]);
   const object = state.objects.find(o => o.id === id)!;
-  return <><button ref={anchor} type="button" className="wiki-inline-link" title={titleOf(state, object)} onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onClick={e => { setHover(false); onOpen(id, e.ctrlKey || e.metaKey); }} onPointerDown={e => { if (e.button === 1) { e.preventDefault(); setHover(false); onOpen(id, true); } }} onAuxClick={e => { if (e.button === 1) e.preventDefault(); }}>{children}</button>
-    {hover && createPortal(<aside ref={card} className="wiki-hover-preview" aria-label="条目悬停预览" onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onKeyDown={e => { if (e.key === 'Escape') setHover(false); }}><div className="wiki-preview-heading"><button onClick={() => { setHover(false); onOpen(id); }}>{titleOf(state, object)}</button>{pin && <button onClick={() => { pin(id); setHover(false); }}>固定预览</button>}</div><PreviewText id={id} state={state} onOpen={onOpen} /></aside>, document.body)}
+  return <><button ref={anchor} type="button" className="wiki-inline-link" data-entry-link={id} aria-expanded={hover} onKeyDown={e => {
+    if (e.key === 'Escape') close();
+    if (e.key === 'ArrowDown') {
+      e.preventDefault(); keep();
+      requestAnimationFrame(() => card.current?.querySelector('button')?.focus());
+    }
+  }} title={titleOf(state, object)} onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onClick={e => {
+    if (touch.current && e.detail) { touch.current = false; keep(); return; }
+    setHover(false); onOpen(id, e.ctrlKey || e.metaKey); }} onPointerDown={e => { touch.current = e.pointerType === 'touch'; if (e.button === 1) { e.preventDefault(); setHover(false); onOpen(id, true); } }} onAuxClick={e => { if (e.button === 1) e.preventDefault(); }}>{children}</button>
+    {hover && createPortal(<aside ref={card} className="wiki-hover-preview" aria-label="条目悬停预览" onMouseEnter={keep} onMouseLeave={leave} onFocus={keep} onBlur={leave} onKeyDown={e => { if (e.key === 'Escape') close(); }}><div className="wiki-preview-heading"><button onClick={() => { setHover(false); onOpen(id); }}>{titleOf(state, object)}</button>{pin && <button onClick={() => { pin(id); setHover(false); }}>固定预览</button>}<button aria-label="关闭预览" onClick={close}>×</button></div><PreviewText id={id} state={state} onOpen={onOpen} /></aside>, document.body)}
   </>;
 }
 export function WikiPreviewCard({ id, index, state, onOpen, onClose }: { id: string; index: number; state: WorkspaceState; onOpen: OpenEntry; onClose(): void }) {
@@ -90,6 +100,7 @@ function wikiLinks() {
 }
 export function WikiMarkdown({ text, state, onOpen, unstyled }: { text: string; state: WorkspaceState; onOpen: OpenEntry; unstyled?: boolean }) {
   const body = <ReactMarkdown remarkPlugins={[remarkGfm, wikiLinks]} skipHtml components={{
+    h1: ({ children }) => unstyled ? <h2>{children}</h2> : <h1>{children}</h1>,
     img: ({ alt }) => <span className="image-placeholder">[图片：{alt || '未命名'}]</span>,
     a: ({ href, children }) => {
       if (href?.startsWith('#entry/')) {

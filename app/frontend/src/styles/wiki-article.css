@@ -38,3 +38,13 @@
   .wiki-profile-content[data-state="closed"] { display: block; }
   .wiki-columns > .rich-text { font-size: 17px; }
 }
+.wiki-outline { font-size: 14px; margin-bottom: 18px; color: var(--foreground); }
+.wiki-outline button { display: flex; align-items: center; gap: 9px; min-height: 34px; text-align: left; }
+.wiki-outline button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.wiki-outline span { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.wiki-outline [data-state="open"] svg:last-child { transform: rotate(180deg); }
+.wiki-outline nav { padding-left: 14px; margin-top: 6px; border-left: 1px solid var(--border); }
+.wiki-prose p { text-wrap: pretty; }
+.wiki-prose [tabindex="-1"] { scroll-margin-top: 26px; }
+.wiki-mentions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted-foreground); }
+.wiki-mentions button { height: auto; min-height: 32px; max-width: 100%; white-space: normal; }

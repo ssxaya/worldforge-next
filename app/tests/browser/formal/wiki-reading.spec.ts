@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
-import { command, encodeText, newObject } from '../../../client/wiki.ts';
+import { bodyRefs, command, encodeText, newObject, saveBody } from '../../../client/wiki.ts';
 import { commit, pageFor, seedEntry, seedWorld, state, tab } from './workbench-fixtures.ts';
 
 test.use({ reducedMotion: 'reduce', hasTouch: true });
@@ -45,7 +45,8 @@ test('百科阅读与关系方向', async ({ page, request }) => {
   await page.goto(pageFor(world, 'wiki', person));
   const panel = current.locator('.wiki-profile');
   await expect(panel).toContainText('北岬之灯、守夜人');
-  await expect(panel).toContainText('失守次数0退役否');
+  for (const [name, value] of [['失守次数','0'],['退役','否']] as const)
+    await expect(panel.locator('dt').filter({ hasText: name }).locator('+ dd')).toHaveText(value);
   await panel.getByRole('link', { name: '灰烬骑士团' }).first().click();
   await expect(current.getByRole('heading', { name: '灰烬骑士团' })).toBeVisible();
   await panel.getByRole('link', { name: '伊莱恩' }).first().click();
@@ -88,4 +89,50 @@ test('取消、保存与冲突时的资料栏及输入', async ({ page, request 
   await page.getByText('保存条目').click();
   await expect(tab(page).getByRole('alert')).toContainText('输入均已保留');
   await expect(input).toHaveValue('队长');
+});
+
+test('同名章节定位、正文引用、预览与阅读位置', async ({ page, request }) => {
+  const {world, war, person} = await archive(request);
+  const before = await state(request);
+  const entry = before.objects.find(o => o.id === war)!;
+  const ref = bodyRefs(before, entry)[0]!;
+  const text = '伊莱恩在城外。\n\n## **冬日**\n\n~~~\n# 不是章节\n~~~\n\n' + '灯光照亮了海岸。\n\n'.repeat(28)
+    + '## 冬日\n\n**伊莱恩**遇到[[' + person + '|守灯人]]。\n\n' + '海面结冰。\n\n'.repeat(26);
+  await commit(request, saveBody(before, entry, text, ref.fieldId, ref.resource));
+  await page.goto(pageFor(world, 'wiki', war));
+  const current = tab(page);
+  await current.getByRole('button', { name: /章节目录/ }).press('Enter');
+  const chapters = current.getByRole('navigation', {name: '章节目录'}).getByRole('button');
+  await expect(chapters).toHaveCount(2);
+  await chapters.last().press('Enter');
+  const headings = current.getByRole('heading', { name: '冬日' });
+  await expect(headings.last()).toBeFocused();
+  expect(await headings.first().getAttribute('id')).not.toBe(await headings.last().getAttribute('id'));
+  const y = await current.evaluate(el => el.scrollTop);
+  expect(y).toBeGreaterThan(400);
+  const link = current.locator('.wiki-inline-link');
+  await link.tap();
+  await page.getByRole('button', {name: '关闭预览'}).tap();
+  await link.press('ArrowDown');
+  const preview = page.getByRole('complementary', { name: '条目悬停预览' });
+  await expect(preview.getByRole('button', { name: '伊莱恩', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(link).toBeFocused();
+  await expect(preview).toHaveCount(0);
+  await current.getByRole('navigation', {name: '正文提及'}).getByRole('button').click();
+  await expect(current.getByRole('heading', {name: '伊莱恩'})).toBeVisible();
+  await page.goBack();
+  await expect(current.getByRole('heading', {name: '第一次魔法战争'})).toBeVisible();
+  await expect.poll(() => current.evaluate(el => el.scrollTop)).toBeGreaterThan(400);
+  await current.locator('strong').getByText('伊莱恩').evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 350, clientY: 350 }));
+  });
+  await page.getByRole('menuitem', { name: '引用所选原文' }).press('Enter');
+  const start = text.lastIndexOf('伊莱恩');
+  await expect(page.getByRole('list', { name: '已引用的资料' })).toContainText('选段 ' + (start + 1) + '–' + (start + 3));
+  await page.screenshot({path: 'test-results/wiki-reading/quote.png'});
 });

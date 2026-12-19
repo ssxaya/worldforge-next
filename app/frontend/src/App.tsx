@@ -203,7 +203,7 @@ export default function App() {
   const conversation = conversations[world.id] ?? emptyConversation
 
   useEffect(() => {
-    scroll.current?.scrollTo(0, 0)
+    if (!scroll.current?.querySelector(".workbench-entry-body")) scroll.current?.scrollTo(0, 0)
   }, [activeTab])
 
   useLayoutEffect(() => {
@@ -252,6 +252,8 @@ export default function App() {
     chat.addQuote(quote)
     setAssistantMode(mode => mode === "closed" ? "docked" : mode)
   }
+
+  useEffect(() => { setPins([]) }, [current.world])
 
   function pinEntry(entry: DirectoryEntry) {
     setPins(previous => previous.some(item => item.id === entry.id) ? previous : [...previous, entry])

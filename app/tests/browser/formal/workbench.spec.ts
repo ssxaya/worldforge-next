@@ -204,7 +204,8 @@ test('editing a Wiki atomically saves title, Markdown and a field, and retry reu
   expect(attempts[1]).toBe(attempts[0]);
   await page.reload();
   await expect(tab(page).getByRole('heading', { name: '新名称' })).toBeVisible();
-  await expect(tab(page).getByRole('heading', { name: '新名称' })).toHaveCSS('font-size', '20px');
+  await expect(tab(page).getByRole('heading', { name: '新名称' })).toHaveCSS('font-size', '34px');
+  await expect(tab(page).locator('.wiki-columns > .rich-text')).toHaveCSS('font-size', '17px');
   await expect(tab(page).getByRole('tab', { name: '正文' })).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(tab(page).getByText('正文最后一字是亮')).toBeVisible();
   await tab(page).getByRole('tab', { name: '字段' }).click();

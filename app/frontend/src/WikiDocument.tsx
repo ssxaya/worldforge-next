@@ -1,6 +1,7 @@
 import { forwardRef, lazy, Suspense, useImperativeHandle, useRef, useState } from 'react';
 import type { ContentObject, ResourceVersion, WorkspaceState } from '../../contracts/workspace.ts';
 import { bodyRefs, resourceText, textResourceKind, titleOf, type BodyDraft } from '../../client/wiki.ts';
+import { ArticleNavigation } from './components/article-navigation.tsx';
 import type { EditorHandle } from './MarkdownEditor.tsx';
 import { WikiMarkdown, type OpenEntry } from './WikiMarkdown.tsx';
 import type { DirtyHandle } from './hooks/useDirtyGuard.ts';
@@ -35,7 +36,7 @@ function selectedSource(root: HTMLElement, source: string) {
   if (start !== undefined && end !== undefined && start < end) return { start, end, text: source.slice(start, end) };
 }
 
-export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; state: WorkspaceState; editing: boolean; workbench?: boolean; onEdit(): void; onOpen: OpenEntry; quote?(item: Quote): void; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion> }>(function WikiDocument({ object, state, editing, workbench, onEdit, onOpen, loadVersion, quote }, ref) {
+export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; state: WorkspaceState; editing: boolean; workbench?: boolean; active?: boolean; onEdit(): void; onOpen: OpenEntry; quote?(item: Quote): void; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion> }>(function WikiDocument({ object, state, editing, workbench, active: visible, onEdit, onOpen, loadVersion, quote }, ref) {
   const refs = bodyRefs(state, object);
   const [selected, setSelected] = useState(refs[0] ? bodyKey(refs[0]) : 'new');
   const drafts = useRef(new Map<string, BodyDraft & { original: string }>());
@@ -75,14 +76,15 @@ export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; 
       {refs.map(ref => <option key={bodyKey(ref)} value={bodyKey(ref)}>{ref.fieldName} · v{ref.version}</option>)}
     </select></label>}
     {readError ? <p role={loaded.loading ? 'status' : 'alert'}>{readError}{loaded.error && <Button className="ml-2" size="sm" variant="outline" onClick={loaded.retry}>重新读取正文</Button>}</p>
-      : text.trim() ? quote && chosen ? <ContextMenu><ContextMenuTrigger asChild className="select-text"><div onContextMenuCapture={event => {
+      : text.trim() ? <ArticleNavigation identity={JSON.stringify([object.worldId,object.id,active])} active={!!visible}>
+        {quote && chosen ? <ContextMenu><ContextMenuTrigger asChild className="select-text"><div onContextMenuCapture={event => {
         const selected = selectedSource(event.currentTarget, original);
         const resource = state.resources.find(item => item.id === chosen.resource && item.worldId === object.worldId);
         setSelection(resource && selected && text === original ? { worldId: object.worldId, entryId: object.id, resourceId: chosen.resource,
             version: chosen.version, path: resource.path, ...selected } : undefined);
       }}>{markdown}</div></ContextMenuTrigger><ContextMenuContent>
-        <ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem>
-      </ContextMenuContent></ContextMenu> : markdown : <div className="wiki-write"><Button size="sm" variant="outline" onClick={onEdit}>撰写正文</Button></div>}
+        <ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>{selection ? '引用所选原文' : '请选择能对应源码的正文文字'}</ContextMenuItem>
+      </ContextMenuContent></ContextMenu> : markdown}</ArticleNavigation> : <div className="wiki-write"><Button size="sm" variant="outline" onClick={onEdit}>撰写正文</Button></div>}
   </section>;
   return <section className="wiki-document" aria-label="条目正文">
     <div className="wiki-document-toolbar">

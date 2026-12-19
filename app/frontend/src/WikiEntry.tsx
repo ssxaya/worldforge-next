@@ -61,7 +61,7 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
   const saveLabel = busy ? '正在保存…' : pending ? '核对并重试原保存' : '保存条目';
   const article = <WikiDocument key={generation} ref={document} state={visible}
     object={{ ...original, fields: { ...systemFields, ...Object.fromEntries(Object.entries(fields).filter(([id]) => base.definitions.find(d => d.id === id)?.type !== 'json')) } }}
-    editing={editing} workbench={Boolean(workbench)} onEdit={begin} onOpen={onOpen} loadVersion={loadVersion} quote={workbench?.quote} />;
+    editing={editing} active={workbench?.active} workbench={Boolean(workbench)} onEdit={begin} onOpen={onOpen} loadVersion={loadVersion} quote={workbench?.quote} />;
   const fieldList = <WikiFields state={visible} object={original} fields={fields} editing={editing} workbench={Boolean(workbench)}
     setFields={next => { document.current?.flush(); setFields(next); }} loadVersions={loadVersions} />;
   const editAction = <Button ref={editButton} variant="outline" size="sm" aria-label="编辑条目" disabled={workbench?.blocked} onClick={begin}><Pencil />编辑</Button>;
