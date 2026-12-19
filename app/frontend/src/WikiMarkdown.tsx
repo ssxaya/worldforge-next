@@ -98,11 +98,21 @@ function wikiLinks() {
     walk(tree as Node);
   };
 }
-export function WikiMarkdown({ text, state, onOpen, unstyled }: { text: string; state: WorkspaceState; onOpen: OpenEntry; unstyled?: boolean }) {
+export function WikiMarkdown({ text, state, onOpen, unstyled, decorate, readOnly }: {
+  text: string; state: WorkspaceState; onOpen: OpenEntry; unstyled?: boolean; readOnly?: boolean;
+  decorate?(offset: number, text: string): ReactNode;
+}) {
   const body = <ReactMarkdown remarkPlugins={[remarkGfm, wikiLinks]} skipHtml components={{
+    span: ({ node, children }) => {
+      const offset = Number(node?.properties?.['data-wiki-offset'] ?? node?.properties?.dataWikiOffset);
+      return <span data-wiki-offset={Number.isInteger(offset) ? offset : undefined}>
+        {decorate && Number.isInteger(offset) && typeof children === 'string' ? decorate(offset, children) : children}
+      </span>;
+    },
     h1: ({ children }) => unstyled ? <h2>{children}</h2> : <h1>{children}</h1>,
     img: ({ alt }) => <span className="image-placeholder">[图片：{alt || '未命名'}]</span>,
     a: ({ href, children }) => {
+      if (readOnly) return <span className="underline">{children}</span>;
       if (href?.startsWith('#entry/')) {
         let id: string; try { id = decodeURIComponent(href.slice(7)); } catch { return <span className="wiki-missing-link">{children}（引用格式无效）</span>; }
         const target = state.objects.find(o => o.id === id);

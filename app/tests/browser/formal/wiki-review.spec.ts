@@ -1,0 +1,62 @@
+import { expect, test } from '@playwright/test';
+import { build } from 'esbuild';
+import path from 'node:path';
+import { readFileSync } from 'node:fs';
+
+test.use({ reducedMotion: 'reduce', hasTouch: true });
+test('只读审阅三视图、逐处决定、键盘与窄屏退出', async ({ page }) => {
+  const result = await build({ stdin: { loader: 'tsx', resolveDir: process.cwd(), contents: `
+    import { createRoot } from 'react-dom/client';
+    import { RevisionReview } from './frontend/src/components/revision-review.tsx';
+    const text = '档案写着 1221 年。伊莱恩于 1221 年加入灰烬骑士团，担任先锋。' + '\\n\\n## 战时经历\\n\\n' + '她在雾海北岸守护灯塔。\\n\\n'.repeat(30);
+    const changes = [['1221','1223','以乙稿的入队年份为准。'],['先锋','斥候','调整职务措辞。']].map(([original,replacement,reason],i) => {
+      const start = text.lastIndexOf(original);
+      return { id:String(i), start, end:start+original.length, original, replacement, reason, basis:'user', evidence:[] };
+    });
+    const root = createRoot(document.getElementById('root'));
+    root.render(<RevisionReview title="伊莱恩" version={2} changes={changes} text={text} close={() => root.unmount()} />);
+  ` }, bundle: true, jsx: 'automatic', alias: { '@': path.resolve('frontend/src') }, loader: { '.css':'empty' },
+    define: { 'import.meta.env.VITE_API_BASE_URL': '""', 'process.env.NODE_ENV':'"production"' }, write: false });
+  const writes: string[] = [];
+  page.on('request', req => { if (req.method() !== 'GET') writes.push(req.url()); });
+  const html = readFileSync('dist/web/index.html','utf8').replace(/<script.*?<\/script>/g,'');
+  await page.route('**/review-fixture', route => route.fulfill({ contentType:'text/html', body: html }));
+  await page.goto('/review-fixture');
+  await page.addStyleTag({path: 'frontend/src/styles/revision-review.css'});
+  await page.addScriptTag({content: result.outputFiles[0]!.text});
+  const dialog = page.getByRole('dialog');
+  const button = (name: string) => dialog.getByRole('button',{name,exact:true});
+  const paper = dialog.locator('.revision-paper');
+  const shot = async (name: string) => page.screenshot({path: 'test-results/wiki-reading/review-' + name + '.png'});
+  await expect(paper.locator('del')).toHaveText(['1221','先锋']);
+  await shot('changes');
+  await button('原文').press('Enter');
+  const original = await paper.textContent();
+  await shot('source');
+  await button('修订').click();
+  await button('第 1 处修订').tap();
+  await button('接受').press('Enter');
+  await button('下一处').press('Enter');
+  await expect(button('第 2 处修订')).toBeFocused();
+  await button('拒绝').tap();
+  await button('采纳后').click();
+  await expect(paper).toContainText('档案写着 1221 年。伊莱恩于 1223 年加入灰烬骑士团，担任先锋。');
+  await expect(button('确认采纳 1 处')).toBeDisabled();
+  await shot('result');
+  await button('取消决定').click();
+  await button('全部接受').click();
+  await expect(paper).toContainText('担任斥候');
+  await button('全部拒绝').click();
+  expect(await paper.textContent()).toBe(original);
+  await button('修订').click();
+  await page.setViewportSize({width:320,height:780});
+  await button('上一处').tap();
+  await expect(button('第 1 处修订')).toBeFocused();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await shot('mobile');
+  page.once('dialog', d => d.accept());
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  expect(writes).toEqual([]);
+});
