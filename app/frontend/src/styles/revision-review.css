@@ -25,6 +25,13 @@
 .revision-mark small { margin-left: 6px; color: var(--muted-foreground); white-space: nowrap; font-size: 12px; }
 .revision-review footer { justify-content: space-between; padding: 14px 22px; border-top: 1px solid var(--border); }
 .revision-review [role="alert"] { padding: 10px; overflow: auto; max-height: 8rem; }
+@media (min-width: 741px) {
+  .revision-review.revision-short[data-slot="dialog-content"] { height: min(72dvh, 530px); width: min(920px, 94vw); }
+}
+.revision-review summary, .wiki-proposal summary { cursor: pointer; overflow-wrap: anywhere; }
+.revision-review blockquote mark, .wiki-proposal blockquote mark {
+  background: color-mix(in srgb, var(--foreground) 16%, transparent); color: var(--foreground);
+}
 @media (max-width: 740px) {
   .revision-review[data-slot="dialog-content"] { height: 96dvh; }
   .revision-review header, .revision-toolbar, .revision-review footer, .revision-layout aside { padding: 10px 12px; }

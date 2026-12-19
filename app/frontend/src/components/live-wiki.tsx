@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, useId, useRef, useState } from 'react';
+import { forwardRef, useId, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, Folder, History, Link2, Plus, SlidersHorizontal } from 'lucide-react';
 import { newObject, relocate, resourceText, titleOf, valuesFor } from '../../../client/wiki.ts';
 import type { DirectoryEntry, EntryHistoryRecord, HistoricalEntry } from '../../../contracts/workspace-read.ts';
@@ -234,10 +234,10 @@ function HistoryRow({ record, worldId }: { record: EntryHistoryRecord; worldId: 
     </div>
     <CollapsibleContent>
       <HistoryActions record={record} worldId={worldId} />
-      {record.changes.map(change => <Fragment key={change.id}>
+      {record.changes.map(change => <div className="wiki-history-pair" key={change.id}>
         <div><h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
         <div><h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>
-      </Fragment>)}
+      </div>)}
     </CollapsibleContent>
   </Collapsible>;
 }
@@ -246,7 +246,7 @@ function HistoryVersion({ object, snapshot }: { object: ContentObject | null; sn
   return object && snapshot ? <>
     <p>{snapshot.title}</p>
     {snapshot.bodies.map((body, index) => <HistoryBody key={index} body={body} />)}
-    <pre>{JSON.stringify(Object.fromEntries(Object.entries(object.fields).filter(([field]) => !field.startsWith('sys.'))), null, 2)}</pre>
+    <details><summary>字段原始记录</summary><pre>{JSON.stringify(Object.fromEntries(Object.entries(object.fields).filter(([field]) => !field.startsWith('sys.'))), null, 2)}</pre></details>
   </> : <p>此版本没有条目。</p>;
 }
 

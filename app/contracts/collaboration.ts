@@ -49,7 +49,8 @@ export interface AgentTask {
   creationBaseline?: { resourceId: string; version: number } | null;
   worldAgent?: WorldAgentWork;
   partialReply?: string;
-  wikiEdit?: { proposalId: string; worldId: string; entryId: string; sourceIds: string[] };
+  wikiEdit?: { proposalId: string; worldId: string; entryId: string; sourceIds: string[];
+    selectedIds?: string[]; ranges?: { resourceId: string; version: number; start: number; end: number; cited: boolean }[] };
   checkEdit?: WorldCheckEdit;
   rework?: ReworkRequest;
   reworkResult?: ReworkCandidate;
@@ -68,6 +69,7 @@ export type AgentAction =
   | { type: 'task.world-check'; id: string; sessionId: string; request: WorldCheckRequest }
   | { type: 'task.decline-check'; id: string; expectedVersion: number }
   | { type: 'task.check-decision'; id: string; expectedVersion: number; decision: 'keep' | 'dismiss' }
+  | { type: 'task.wiki-revise'; id: string; proposalId: string; selectedIds: string[] }
   | { type: 'task.wiki-apply'; id: string; proposalId: string }
   | { type: 'task.check-apply'; id: string; edit: WorldCheckEdit }
   | { type: 'task.rework'; id: string; request: ReworkRequest }

@@ -1,3 +1,4 @@
+import { proposeRevision, revisionInput } from './wiki-revision.ts';
 import { tool } from '@openai/agents-core';
 import { z } from 'zod';
 import { bodyRefs, encodeText, isFolder, kindOf, newObject, resourceText, saveEntry, titleOf, valuesFor } from '../../client/wiki.ts';
@@ -31,6 +32,19 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   const issued = new Map<string, Target>();
   const matches = new Map<string, WikiMatch>();
   let wiki: WikiProposal | undefined;
+  let wikiRevision: ReturnType<typeof proposeRevision> | undefined;
+  function revise(input: z.infer<typeof revisionInput>, evidence: WorldEvidence[]) {
+    if (wiki || wikiRevision) return reject('本轮已有候选。');
+    const row = rows.get(input.targetId);
+    if (!row || !matches.has(input.targetId) || !bodyRefs(state,row).some(r => r.resource === input.resourceId) ||
+      !readable({kind:'resource',id:input.resourceId})) return reject('请先核实目标条目和正文。');
+    try {
+      wikiRevision = proposeRevision(repo,state,worldId,task,input,evidence);
+      return JSON.stringify({status:'proposed'});
+    } catch (e) {
+      return reject(e instanceof Error ? e.message : '请重新核对原文。');
+    }
+  }
   function readable(target: Target) {
     const key = target.kind + ':' + target.id;
     if (issued.has(key)) return true;
@@ -85,7 +99,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     return JSON.stringify({ status: 'ok', matches: found.flatMap(i => describe(i.o, false)) });
   }
   function propose(input: z.infer<typeof proposal>, evidence: WorldEvidence[]) {
-    if (wiki) return reject('本轮已有候选。');
+    if (wiki || wikiRevision) return reject('本轮已有候选。');
     const { targetId, title, append, basis, reason, sourceIds, relation } = input;
     const target = targetId ? rows.get(targetId) : undefined;
     if (targetId && (!target || !matches.has(targetId) || kindOf(target) !== 'entry' || isFolder(state, target) ||
@@ -121,7 +135,8 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
       ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
     return JSON.stringify({ status: 'proposed' });
   }
-  return { reference, verify, search, propose, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+  return { reference, verify, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+    ...(wikiRevision ? { wikiRevision, wikiReads: [...issued.values()] } : {}),
     ...(wiki ? { wiki, wikiReads: [...issued.values()] } : {}) }) };
 }
 
@@ -189,6 +204,9 @@ export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence
   });
   if (searchOnly) return [search];
   return [search, tool({
+    name: 'propose_wiki_revision', description: '仅一份独占正文。before 和 after 是紧邻 original 的原样上下文，用于消歧。插入时 original 为空，删除时 replacement 为空。sources 逐段照录工具返回的 resourceId、version、start、end。只生成待审候选。',
+    parameters: revisionInput, errorFunction: unavailable, execute: input => getWiki().revise(input,evidence()),
+  }), tool({
     name: 'propose_wiki', description: '每轮一份待审候选。targetId 为已查阅条目，新增填 null。append 追加正文，fields 按名称设单值文本，relation 从本条目出发为 out。空项填空串、空数组或 null。sourceIds 填已读原文编号。',
     parameters: proposal, errorFunction: unavailable,
     execute: input => getWiki().propose(input, evidence()),

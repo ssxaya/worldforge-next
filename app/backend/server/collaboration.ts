@@ -22,6 +22,7 @@ import { titleOf } from '../../client/wiki.ts';
 import { executeWorldAgentTask } from './world-agent-task.ts';
 import { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorldAgentWork } from '../../contracts/world-agent.ts';
+import { prepareRevision } from './wiki-revision.ts';
 import { prepareWikiEdit } from './wiki-agent.ts';
 import { prepareCheckEdit } from './world-check.ts';
 import { assertCreationBaseline } from './creation-baseline.ts';
@@ -48,7 +49,9 @@ export class Collaboration {
         INSERT OR IGNORE INTO agent_meta VALUES(1,0);`);
       const tasks = this.tasks();
       const latest = new Map(tasks.map(task => [task.sessionId, task.id]));
+      const latestRevision = new Map(tasks.filter(t => t.wikiEdit?.selectedIds).map(t => [t.wikiEdit!.proposalId,t.id]));
       for (const task of tasks) {
+        if (task.wikiEdit?.selectedIds && latestRevision.get(task.wikiEdit.proposalId) !== task.id && task.status === 'failed') continue;
         // Only revive the last affected read in a session. An older failure must not block newer work.
         if (task.status === 'failed' && task.retryable === false && task.error === '模型工具调用过多。' &&
             task.conversation?.phase && task.conversation.quotes.length && task.creationExecutor === 'agents-sdk-v1' &&
@@ -213,16 +216,21 @@ export class Collaboration {
           this.putTask(task.id, { worldAgent: { ...task.worldAgent, decision: action.decision } });
           break;
         }
+        case 'task.wiki-revise':
         case 'task.wiki-apply': {
+          const selectedIds = action.type === 'task.wiki-revise' ? [...action.selectedIds].sort() : undefined;
           const existing = this.tasks().find(t => t.id === action.id);
           if (existing) {
-            if (existing.wikiEdit?.proposalId !== action.proposalId) fail('OPERATION_CONFLICT', '任务编号已用于其他内容。');
+            if (existing.wikiEdit?.proposalId !== action.proposalId || canonical(existing.wikiEdit?.selectedIds ?? null) !== canonical(selectedIds ?? null)) fail('OPERATION_CONFLICT', '任务编号已用于其他内容。');
             return;
           }
           const parent = this.task(action.proposalId);
           if (this.tasks().some(t => t.wikiEdit?.proposalId === parent.id && !['cancelled','failed','conflict'].includes(t.status)))
             fail('TASK_STATE', '这份候选已有采纳任务。');
-          const prepared = prepareWikiEdit(this.workspace, parent, action.id);
+          if (selectedIds && this.tasks().some(t => t.wikiEdit?.proposalId === parent.id &&
+              this.workspace.history().some(record => record.taskId === t.id))) fail('TASK_STATE','原任务已有写入，请先核对回执。');
+          const prepared = selectedIds ? prepareRevision(this.workspace, parent, action.id, selectedIds)
+            : prepareWikiEdit(this.workspace, parent, action.id);
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, { id: action.id, sessionId: parent.sessionId, title: '采纳 Wiki 修改', intent: 'change',
             ...prepared, status: 'queued', step: '等待核对 Wiki 版本与权限', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
@@ -385,6 +393,7 @@ export class Collaboration {
             this.modelCalls.get(task.id)?.abort();
           }
           if (action.type === 'task.resume') {
+            this.checkRevisionOwner(task);
             if (!['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
             if (action.useDefaultEffort && (!task.effort?.rejected || action.reviewOnly)) fail('TASK_STATE', '当前任务无需调整推理强度。');
             if (task.effort?.rejected && !action.useDefaultEffort && !action.reviewOnly) fail('TASK_STATE', '请确认按服务默认重试此步。');
@@ -453,10 +462,24 @@ export class Collaboration {
         : sources.length || action.request.objects.length ? 'low' : undefined),
       worldAgent: work, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
   }
+  private checkRevisionOwner(task: AgentTask) {
+    const edit = task.wikiEdit;
+    if (!edit?.selectedIds) return;
+    const attempts = this.tasks().filter(t => t.wikiEdit?.proposalId === edit.proposalId);
+    if (attempts.at(-1)?.id !== task.id || attempts.some(t => t.id !== task.id && (t.receipt || !terminal.has(t.status))))
+      fail('TASK_STATE', '已有新的采纳任务，不能继续旧选择。');
+  }
   private gate(id: string) {
     let task = this.task(id);
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
+    if (task.wikiEdit?.selectedIds) {
+      this.checkRevisionOwner(task);
+      const parent = this.task(task.wikiEdit.proposalId);
+      const fresh = prepareRevision(this.workspace, parent, task.id, task.wikiEdit.selectedIds);
+      if (parent.sessionId !== task.sessionId || canonical(fresh) !== canonical({command:task.command, reads:task.reads, wikiEdit:task.wikiEdit}))
+        fail('OPERATION_CONFLICT', '已保存的选择与原提案不一致。');
+    }
     if (task.command && task.command.baseRevision !== before.revision) {
       if (this.workspace.history().some(h=>h.operationId===task.command!.operationId)) fail('OPERATION_CONFLICT','请先核对原操作。');
       const result = compare(this.workspace,task,this.rows<Protection>('agent_protections'));

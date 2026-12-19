@@ -43,7 +43,7 @@ const scopedRead = (route: string, description: string, output: z.ZodType, query
 });
 
 export const openApiDocument = {
-  openapi: '3.1.0', info: { title: 'WorldForge 本机数据接口', version: API_VERSION, description: '支持手工世界、Wiki、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。' }, servers: [{ url: 'http://127.0.0.1:4318' }],
+  openapi: '3.1.0', info: { title: 'WorldForge 本机数据接口', version: API_VERSION, description: '支持手工世界、Wiki 正文逐处修订与按选择采纳、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。' }, servers: [{ url: 'http://127.0.0.1:4318' }],
   paths: {
     [API.openapi]: { get: endpoint('获取当前OpenAPI接口说明，正文为OpenAPI文档对象', z.record(z.string(), z.unknown())) },
     [API.health]: { get: endpoint('检查后端状态', z.object({ status: z.literal('ok'), stage: z.string(), model: z.literal('demo'), apiVersion: z.string() })) },

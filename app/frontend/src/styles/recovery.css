@@ -52,3 +52,14 @@
 @media (prefers-reduced-motion: reduce) {
   .recovery-dialog[data-slot="dialog-content"] { animation: none; }
 }
+
+.recovery-history > details { margin-block: 8px; line-height: 1.65; }
+.recovery-history summary, .wiki-history-pair summary { cursor: pointer; }
+.recovery-history blockquote { margin: 8px 0; padding-left: 12px; border-left: 2px solid var(--border); }
+.recovery-history blockquote mark { background: color-mix(in srgb, var(--foreground) 13%, transparent); color: var(--foreground); }
+.recovery-history > details > a, .wiki-history-pair summary { font-size: 13px; color: var(--muted-foreground); }
+.wiki-history-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px,100%),1fr)); gap: 14px; margin-top: 18px; }
+.wiki-history-pair > div { min-width: 0; padding: 14px; border-radius: 10px; background: var(--muted); overflow-wrap: anywhere; }
+.wiki-history-pair h3 { font-weight: 600; margin-bottom: 10px; }
+.wiki-history-pair > div > div pre { font: inherit; line-height: 1.8; white-space: pre-wrap; margin-bottom: 12px; }
+.wiki-history-pair details pre { overflow: auto; }

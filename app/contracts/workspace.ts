@@ -35,7 +35,7 @@ export interface Receipt { operationId: string; revision: number }
 export interface Difference { collection: 'worlds' | 'definitions' | 'objects' | 'resources'; id: string; before: unknown; after: unknown }
 export interface Origin {
   worldId?: string; sessionId?: string; proposalId?: string; batch?: number; candidateVersion?: string;
-  sources?: { id: string; kind: 'object' | 'resource' | 'field' | 'definition'; objectId?: string; version?: number; usage: 'read' | 'citation' }[];
+  sources?: { id: string; kind: 'object' | 'resource' | 'field' | 'definition'; objectId?: string; version?: number; start?: number; end?: number; usage: 'read' | 'citation' }[];
   resolution?: string[];
 }
 export interface ActivityQuery { worldId: string; sessionId?: string; taskId?: string; operationId?: string; batch?: number }

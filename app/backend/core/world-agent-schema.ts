@@ -25,6 +25,13 @@ const wikiProposal = z.object({
   relation: z.object({ name: z.string(), otherId: z.uuid(), otherTitle: z.string(), direction: z.enum(['in','out']) }).optional(),
   basis: z.enum(['source','user','inference','creation']), reason: z.string(), sourceIds: z.array(z.uuid()),
 });
+const wikiRevision = z.strictObject({
+  worldId: z.uuid(), revision: z.int(), targetId: z.uuid(), title: z.string(), resourceId: z.uuid(), version,
+  changes: z.array(z.strictObject({
+    id: z.uuid(), start: z.int().nonnegative(), end: z.int().nonnegative(), original: z.string(), replacement: z.string(),
+    reason: z.string(), basis: wikiProposal.shape.basis, evidence: z.array(z.int().nonnegative()),
+  })).min(1).max(20),
+});
 export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
   executor: z.literal('agents-sdk-v1'), modelIdentity: z.string(), request: worldAgentRequestSchema,
   reviewedSources: z.array(worldSourceSchema).optional(),
@@ -32,9 +39,9 @@ export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
   checkDeclined: z.literal(true).optional(),
   toolProgress: z.object({ calls: z.int().min(0).max(6), skills: z.array(z.object({ name: z.string(), version: z.int().positive() })) }).optional(),
   completedLookups: z.array(z.object({ key: z.string(), evidence: z.array(rangedSource) })).optional(),
-  reply: z.object({ wiki: wikiProposal.optional(),
+  reply: z.object({ wiki: wikiProposal.optional(), wikiRevision: wikiRevision.optional(),
     wikiReads: z.array(z.object({ kind: z.enum(['object','definition','field','resource']), id: z.uuid() })).optional(),
-    matches: z.array(z.object({ id: z.uuid(), title: z.string(), version, explicit: z.boolean() })).optional(), message: z.string(), evidence: z.array(evidence), check: check.optional() }).optional(),
+    matches: z.array(z.object({ id: z.uuid(), title: z.string(), version, explicit: z.boolean() })).optional(), message: z.string(), evidence: z.array(evidence), check: check.optional() }).refine(r => !(r.wiki && r.wikiRevision)).optional(),
 }), z.object({
   executor: z.literal('typescript-check-v1'), modelIdentity: z.string(), request: worldCheckRequestSchema,
   findings: z.array(z.object({ rule: z.enum(['source-missing', 'source-version', 'insufficient-evidence', 'meaning', 'permission-required']), message: z.string(),

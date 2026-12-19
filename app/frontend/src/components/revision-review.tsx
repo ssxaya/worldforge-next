@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { reviseText, selectedChanges, type Decision, type WikiChange } from '../../../contracts/wiki-revision.ts';
 import { WikiMarkdown } from '../WikiMarkdown.tsx';
@@ -21,6 +21,7 @@ export function RevisionReview({ title, version, text, changes, close, apply, ev
   const [choices, setChoices] = useState<Record<string, Decision>>({});
   const [comment, setComment] = useState('');
   const [error, setError] = useState('');
+  const [unmapped, setUnmapped] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const paper = useRef<HTMLDivElement>(null);
@@ -40,11 +41,16 @@ export function RevisionReview({ title, version, text, changes, close, apply, ev
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
+  useLayoutEffect(() => {
+    if (mode !== '修订' || preview.error || !paper.current) return;
+    const marks = paper.current.querySelectorAll('.revision-mark');
+    if (marks.length !== changes.length) setUnmapped(true);
+  }, [mode, changes, preview.error]);
   const leave = () => { if (!busy && (!dirty || window.confirm('退出审阅并丢弃本轮选择和意见？'))) close(); };
   const jump = (i: number) => {
     setIndex(i); setMode('修订');
     requestAnimationFrame(() => {
-      const mark = paper.current?.querySelectorAll('button')[i];
+      const mark = paper.current?.querySelectorAll<HTMLButtonElement>('.revision-mark')[i];
       mark?.focus({ preventScroll: true });
       mark?.scrollIntoView({ block: 'center' });
     });
@@ -71,7 +77,7 @@ export function RevisionReview({ title, version, text, changes, close, apply, ev
     return parts.length ? <>{parts}{value.slice(last)}</> : value;
   }
   async function submit() {
-    if (!apply || lock.current || !selected.length || preview.error) return;
+    if (!apply || lock.current || !selected.length || preview.error || unmapped) return;
     const scope = selected.map(c => (c.original || '插入') + ' → ' + (c.replacement || '删除')).join('\n');
     if (!window.confirm('只采纳以下 ' + selected.length + ' 处正文修订？其余修改需基于新版本重新提议。\n' + scope)) return;
     lock.current = true; setBusy(true); setError('');
@@ -80,14 +86,15 @@ export function RevisionReview({ title, version, text, changes, close, apply, ev
     finally { lock.current = false; setBusy(false); }
   }
   return <Dialog open onOpenChange={open => { if (!open) leave(); }}>
-    <DialogContent className="revision-review" showCloseButton={false} aria-describedby={undefined}>
+    <DialogContent className={text.length < 320 ? 'revision-review revision-short' : 'revision-review'} showCloseButton={false} aria-describedby={undefined}>
       <header><DialogTitle>{title} <span>正文 · v{version}</span></DialogTitle>
         <Button aria-label="关闭审阅" variant="ghost" size="icon-sm" onClick={leave}><X /></Button></header>
       <div className="revision-toolbar" inert={busy}>
         {modes.map(label => <Button key={label} size="sm" variant={mode === label ? 'secondary' : 'ghost'}
           aria-pressed={mode === label} onClick={() => setMode(label)}>{label}</Button>)}
       </div>
-      {preview.error || !item ? <div role="alert">{preview.error || '没有可审阅的改动。'}
+      {preview.error || !item || unmapped ? <div role="alert">{preview.error || '原文无法可靠标记，请重新选取普通文字。'}
+        {dirty && <Button onClick={() => setChoices({})}>清除选择</Button>}
         {reselect && <Button onClick={reselect}>重新选段</Button>}</div> :
       <div className="revision-layout" inert={busy}>
         <div className="revision-paper rich-text" ref={paper}>
@@ -121,7 +128,7 @@ export function RevisionReview({ title, version, text, changes, close, apply, ev
       </div>}
       <footer><span role="status">接受 {selected.length} · 拒绝 {rejected} · 待定 {changes.length-selected.length-rejected}</span>
         {error && <p role="alert">{error}</p>}
-        <Button disabled={!apply || !selected.length || busy || !!preview.error} onClick={() => void submit()}>确认采纳 {selected.length} 处</Button></footer>
+        <Button disabled={!apply || !selected.length || busy || !!preview.error || unmapped} onClick={() => void submit()}>确认采纳 {selected.length} 处</Button></footer>
     </DialogContent>
   </Dialog>;
 }

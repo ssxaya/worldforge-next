@@ -1,3 +1,4 @@
+import { RevisionEvidence } from './revision-evidence.tsx';
 import type { HistoryRecord } from '../../../contracts/workspace.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { api } from '../api.ts';
@@ -12,6 +13,8 @@ export function HistoryActions({ record, worldId }: { record: HistoryRecord; wor
   const task = view?.tasks.find(item => item.id === record.taskId);
   const sessionId = record.sessionId ?? task?.sessionId;
   const session = view?.sessions.find(item => item.id === sessionId);
+  const parent = view?.tasks.find(t => t.id === task?.wikiEdit?.proposalId)?.worldAgent;
+  const evidence = parent?.executor === 'agents-sdk-v1' ? parent.reply?.evidence : undefined;
   const origin = '修订 ' + record.revision;
   const props = { worldId, origin };
   return <div className="recovery-history">
@@ -23,6 +26,13 @@ export function HistoryActions({ record, worldId }: { record: HistoryRecord; wor
     {record.resolution?.map((line, index) => <p key={index}>{line}</p>)}
     {!!record.sources?.length && <p>引用 {record.sources.filter(source => source.usage === 'citation').length} 项 ·
       仅阅读 {record.sources.filter(source => source.usage === 'read').length} 项</p>}
+    {record.sources?.map((s,i) => {
+      if (s.start === undefined || s.end === undefined) return null;
+      const label = s.usage === 'citation' ? '采纳依据' : '仅查阅';
+      const source = evidence?.find(e => e.worldId === worldId && e.resourceId === s.id && e.version === s.version && e.start === s.start && e.end === s.end);
+      return source ? <RevisionEvidence key={i} source={source} label={label} />
+        : <p key={i}>{label} · v{s.version} · 字符 {s.start+1}–{s.end}</p>;
+    })}
     {record.taskId && <a href={pathFor(worldId, 'tasks', record.taskId)}>查看原任务</a>}
     <div className="recovery-actions">
       <RecoveryButton {...props} label="撤回本次操作" scope={{ kind: 'operation', id: record.operationId }} />

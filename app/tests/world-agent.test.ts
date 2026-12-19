@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { bodyRefs, command, encodeText, newObject, newWorld, resourceChange } from '../client/wiki.ts';
+import { bodyRefs, command, encodeText, newObject, newWorld, resourceChange, saveBody } from '../client/wiki.ts';
 import { CreationModel } from '../backend/server/creation-model.ts';
 import { Store } from '../backend/server/store.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
@@ -730,5 +730,155 @@ test('只读搜索仅开放读取工具，命中后新增保护会阻止交付',
     assert.equal(turn, 2);
     assert.ok(task.needed.some(i => i.protection));
     assert.ok(!JSON.stringify(task).includes('需要拦截'));
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('正文修订要求精确来源、独占正文、授权与唯一任务，重启后只采纳第二个年份', async () => {
+  const f = await fixture();
+  const worldId = f.worldId, sessionId = crypto.randomUUID();
+  const text = '档案写着 1221 年。伊莱恩于 1221 年加入灰烬骑士团，担任先锋。';
+  const entry = newObject(f.repo.read(),worldId,'伊莱恩','entry');
+  for (const c of entry.command.changes) if (c.type === 'resource.put') c.content = encodeText(text);
+  f.repo.execute(entry.command);
+  f.repo.execute(newObject(f.repo.read(), f.otherWorld,'伊莱恩','entry').command);
+  const state = f.repo.read(), ref = bodyRefs(state,state.objects.find(o => o.id === entry.id)!)[0]!;
+  const resourceId = ref.resource, version = ref.version;
+  const target = {resourceId, version};
+  const sources = [{resourceId:f.approved, version:1, start:0, end:3},{resourceId:f.approved, version:1, start:3, end:claim.length}];
+  let turn = 0, failId = '', forged = false;
+  const model = new CreationModel(undefined,{baseUrl:'http://127.0.0.1:1234',apiKey:'',model:'fixture'},async (_,init) => {
+    const raw = String(init?.body);
+    assert.ok(!raw.includes(foreignText));
+    switch (++turn) {
+      case 1: return toolCall('a','search_wiki',{query:'伊莱恩'});
+      case 2: return toolCall('b','read_version',{...target,start:0,length:100});
+      case 3: return toolCall('c','read_version',{resourceId:f.approved,version:1,start:0,length:3});
+      case 4: return toolCall('d','read_version',{resourceId:f.approved,version:1,start:3,length:100});
+      case 5: return toolCall('e','propose_wiki_revision',{...target,targetId:entry.id,changes:[
+        {before:'伊莱恩于 ',original:'1221',after:' 年',replacement:'1223',basis:'source',reason:'乙稿',sources:[forged ? {...sources[0],end:2} : sources[0]]},
+        {before:'担任',original:'先锋',after:'。',replacement:'斥候',basis:'source',reason:'职务',sources:[sources[1]]},
+      ]});
+      default: return frame({content:'核对完成'},'stop');
+    }
+  });
+  const create = () => new Collaboration(f.store.db,f.repo,async (id,phase) => {
+    if (id === failId && phase === 'beforeApply') throw new Error('暂时中断');
+  },model);
+  let service = create();
+  async function propose() {
+    turn = 0;
+    const id = crypto.randomUUID();
+    service.action({type:'task.world-agent', id, sessionId, request:{worldId,prompt:'修订伊莱恩的年份和职务',objects:[],sources:[],expectedModelRevision:0}});
+    const task = await waitFor(service,id,'completed');
+    assert.equal(task.worldAgent?.executor,'agents-sdk-v1');
+    return {proposalId:id, revision:task.worldAgent.reply?.wikiRevision};
+  }
+  try {
+    service.action({type:'session.create',id:sessionId,name:'北境'});
+    service.action({type:'policy.update',sessionId,expectedVersion:0,policy:{configured:true,initiative:'respond',contribution:'organize',
+      permissions:{read:'allow',create:'ask',modify:'ask',delete:'deny',save:'ask',apply:'ask'}}});
+    forged = true;
+    assert.equal((await propose()).revision,undefined);
+    forged = false;
+    const shared = newObject(f.repo.read(),worldId,'共用资料','entry');
+    f.repo.execute(shared.command);
+    const backup = f.repo.read().objects.find(o => o.id === shared.id)!.fields[ref.fieldId]!;
+    const bind = (value: unknown[]) => f.repo.execute(command(f.repo.read(),worldId,[
+      {type:'object.update',id:shared.id,set:{[ref.fieldId]:value}},
+    ]));
+    bind([{resource:resourceId,version}]);
+    assert.equal((await propose()).revision,undefined);
+    bind(backup);
+    const {proposalId,revision} = await propose();
+    assert.ok(revision);
+    const baseline = f.repo.read();
+    const year = revision.changes[0]!.id, role = revision.changes[1]!.id;
+    const action = {type:'task.wiki-revise',id:crypto.randomUUID(),proposalId,selectedIds:[year]};
+    assert.throws(() => service.action({type:'task.wiki-apply', id:action.id,proposalId}));
+    for (const selectedIds of [[],[year,year],[crypto.randomUUID()]]) assert.throws(() => service.action({...action,selectedIds}));
+    const cancelled = crypto.randomUUID();
+    service.action({...action,id:cancelled,selectedIds:[year,role]});
+    service.action({...action,id:cancelled,selectedIds:[role,year]});
+    const pending = await waitFor(service,cancelled,'waiting');
+    service.action({type:'task.cancel',id:cancelled,expectedVersion:pending.version});
+    failId = crypto.randomUUID();
+    service.action({...action,id:failId,selectedIds:[role]});
+    const old = await waitFor(service,failId,'waiting');
+    service.action({type:'task.approve',id:failId,expectedVersion:old.version});
+    const failed = await waitFor(service,failId,'failed');
+    assert.equal(failed.retryable,true);
+    service.action(action);
+    service.action(action);
+    assert.throws(() => service.action({...action,selectedIds:[role]}),/其他内容/);
+    assert.throws(() => service.action({...action,id:crypto.randomUUID()}),/已有采纳/);
+    assert.throws(() => service.action({type:'task.resume',id:failed.id,expectedVersion:failed.version}),/新的采纳/);
+    const waiting = await waitFor(service,action.id,'waiting');
+    assert.equal(f.repo.read().revision,baseline.revision);
+    await service.stop();
+    service = create();
+    assert.throws(() => service.action({type:'task.resume',id:failed.id,expectedVersion:failed.version}),/新的采纳/);
+    service.action({type:'protection.set',target:{kind:'resource',id:resourceId},enabled:true,expectedVersion:0});
+    service.action({type:'task.approve',id:action.id,expectedVersion:waiting.version});
+    const protectedTask = await waitFor(service,action.id,'waiting');
+    assert.ok(protectedTask.needed.some(n => n.protection));
+    assert.equal(f.repo.read().revision,baseline.revision);
+    service.action({type:'task.approve',id:action.id,expectedVersion:protectedTask.version});
+    await waitFor(service,action.id,'completed');
+    service.action(action);
+    const history = f.repo.history().filter(h => h.taskId === action.id);
+    assert.equal(history.length,1);
+    assert.deepEqual(history[0]!.sources?.filter(s => s.id === f.approved).map(s => [s.start,s.end,s.usage]),[[0,3,'citation'],[3,claim.length,'read']]);
+    assert.equal(f.repo.read().revision,baseline.revision+1);
+    assert.equal((await f.reader.read({...target,version:2},0,100))?.excerpt,text.replace('于 1221','于 1223'));
+    service.action({type:'protection.set',target:{kind:'resource',id:resourceId},enabled:false,expectedVersion:1});
+    const q = {worldId,operationId:crypto.randomUUID(),scope:{kind:'task',id:action.id}};
+    const preview = recover(f.repo,service.read(),q);
+    assert.ok(preview.token, JSON.stringify(preview.blockers));
+    recover(f.repo,service.read(),{...q,confirm:preview.token});
+    const restored = f.repo.read();
+    const body = bodyRefs(restored,restored.objects.find(o => o.id === entry.id)!)[0]!;
+    assert.equal(Buffer.from(restored.resourceVersions.find(v => v.id === body.resource && v.version === body.version)!.content,'base64').toString(),text);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('正文提交前和授权中手改均不覆盖，旧提案不写历史', async () => {
+  const f = await fixture();
+  const sessionId = crypto.randomUUID(), worldId = f.worldId;
+  const entry = newObject(f.repo.read(),worldId,'伊莱恩','entry');
+  for (const c of entry.command.changes) if (c.type === 'resource.put') c.content = encodeText('先锋在北方。');
+  f.repo.execute(entry.command);
+  const before = f.repo.read(), row = before.objects.find(o => o.id === entry.id)!;
+  const ref = bodyRefs(before,row)[0]!, target = {resourceId:ref.resource, version:ref.version};
+  let turn = 0;
+  const model = new CreationModel(undefined,{baseUrl:'http://127.0.0.1:1234',apiKey:'',model:'fixture'},async () => {
+    switch (++turn) {
+      case 1: return toolCall('a','search_wiki',{query:'伊莱恩'});
+      case 2: return toolCall('b','read_version',{...target,start:0,length:100});
+      case 3: return toolCall('c','propose_wiki_revision',{...target,targetId:entry.id,changes:[
+        {before:'',original:'先锋',after:'在',replacement:'斥候',basis:'user',reason:'指定',sources:[]},
+      ]});
+      default: return frame({content:'可审阅'},'stop');
+    }
+  });
+  const service = new Collaboration(f.store.db,f.repo,undefined,model);
+  try {
+    service.action({type:'session.create',id:sessionId,name:'北境'});
+    service.action({type:'policy.update',sessionId,expectedVersion:0,policy:{configured:true,initiative:'respond',contribution:'organize',
+      permissions:{read:'allow',create:'ask',modify:'ask',delete:'deny',save:'ask',apply:'ask'}}});
+    const proposalId = crypto.randomUUID();
+    service.action({type:'task.world-agent',id:proposalId,sessionId,request:{worldId,prompt:'修改先锋',objects:[],sources:[],expectedModelRevision:0}});
+    const task = await waitFor(service,proposalId,'completed');
+    assert.equal(task.worldAgent?.executor,'agents-sdk-v1');
+    const id = crypto.randomUUID();
+    const apply = {type:'task.wiki-revise',id,proposalId,selectedIds:[task.worldAgent.reply!.wikiRevision!.changes[0]!.id]};
+    service.action(apply);
+    const waiting = await waitFor(service,id,'waiting');
+    f.repo.execute(saveBody(before,row,'作者手稿。',ref.fieldId,ref.resource));
+    service.action({type:'task.approve',id,expectedVersion:waiting.version});
+    await waitFor(service,id,'conflict');
+    assert.throws(() => service.action({...apply,id:crypto.randomUUID()}),/已变化/);
+    assert.equal(f.repo.history().filter(h => h.taskId === id).length,0);
+    assert.equal(f.repo.read().revision,before.revision+1);
+    assert.equal((await f.reader.read({...target,version:2},0,100))?.excerpt,'作者手稿。');
   } finally { await service.stop(); await f.close(); }
 });

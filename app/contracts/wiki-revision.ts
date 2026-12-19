@@ -48,6 +48,8 @@ export function reviseText(text: string, changes: WikiChange[]) {
         wiki.some(m => start < m.index! + m[0].length && end > m.index!)) throw invalid();
     const span = nodes.find(n => n.start <= start && end <= n.end);
     if (!span || !span.node.value) throw invalid();
+    if (start === end && wiki.some(m => start === m.index && start === span.start ||
+      start === m.index! + m[0].length && start === span.end)) throw invalid();
     const value = span.node.value;
     span.node.value = value.slice(0, start - span.start) + replacement + value.slice(end - span.start);
     output = output.slice(0, start) + replacement + output.slice(end);

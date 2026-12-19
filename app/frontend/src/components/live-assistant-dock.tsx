@@ -250,8 +250,9 @@ export function LiveAssistantDock({
   const pendingChoices = latest && latest.needed.length > 0 && ["waiting", "blocked", "interrupted"].includes(latest.status)
   const canResume = latest && (["interrupted", "paused"].includes(latest.status) || latest.status === "failed" && latest.retryable !== false)
   const searching = draft.search !== undefined;
-  const message = searching ? draft.search! : draft.message;
-  const changeMessage = (value: string) => edit(searching ? { search: value } : { message: value });
+  const revising = !searching && draft.revisionDraft !== undefined;
+  const message = searching ? draft.search! : revising ? draft.revisionDraft! : draft.message;
+  const changeMessage = (value: string) => edit(searching ? { search: value } : revising ? { revisionDraft: value } : { message: value });
   const quotes = draft.quotes;
   const limit = fileLimit(worldAgent ? undefined : previousTurn?.phase);
   const attachable = useMemo(() => files.filter(file => file.worldId === worldId && /\.(txt|md|markdown|docx|pdf)$/i.test(file.path)), [files, worldId]);
@@ -407,7 +408,7 @@ export function LiveAssistantDock({
               </div>
             </> : <p role="status">{draft.upload.progress}</p>}
           </div>}
-          {!searching && referenceCount > 0 && <details className="draft-references" key={worldId} open={referenceCount <= 2}>
+          {!searching && !revising && referenceCount > 0 && <details className="draft-references" key={worldId} open={referenceCount <= 2}>
           <summary>本轮引用 {referenceCount} · 资料 {quotes.length} / {limit}{worldAgent && ' · 条目 ' + draft.objectQuotes.length + ' / 12'}</summary>
           {worldAgent && draft.objectQuotes.length > 0 && <ul aria-label="已引用的条目" className="quote-list">
             {draft.objectQuotes.map(entry => <li key={entry.id}>
@@ -440,6 +441,12 @@ export function LiveAssistantDock({
           )}
           {quotes.length > visibleQuotes && <Button size="xs" variant="ghost" onClick={() => setVisibleQuotes(visibleQuotes + 50)}>再显示 50 份</Button>}
           </details>}
+          {revising && <div className="flex items-center justify-between gap-2 text-xs">
+            <span>正文返工 · 不附带草稿引用，原草稿已保留</span>
+            <Button variant="ghost" size="xs" disabled={inputLocked} onClick={() => {
+              if (window.confirm('放弃本轮返工意见？')) edit({revisionDraft:undefined});
+            }}>退出返工</Button>
+          </div>}
           {searching && <div className="flex items-center justify-between gap-2 text-xs">
             <span>AI 搜索 · 仅查阅{referenceCount ? ' · 不附带草稿引用' : draft.message && ' · 原草稿已保留'}</span>
             <Button type="button" size="xs" variant="ghost" disabled={inputLocked} onClick={() => {
@@ -462,9 +469,9 @@ export function LiveAssistantDock({
             className="message-box"
           />
           <div className="composer-actions">
-            {worldId && !searching && <QuotePicker key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
+            {worldId && !searching && !revising && <QuotePicker key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
               worldName={worldName} attachFiles={attachFiles} add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
-            {worldAgent && !searching && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
+            {worldAgent && !searching && !revising && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
               onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
               changed={model.retry} locked={locked || Boolean(active)}
@@ -475,7 +482,7 @@ export function LiveAssistantDock({
               title={draft.pending ? '重试原发送' : 'Enter 发送，Ctrl+Enter 换行'}
               size="icon-sm"
               className="send-message"
-              disabled={draft.busy || Boolean(draft.upload) || searching && !worldAgent || !worldId || !draft.pending && (!message.trim() || !model.data?.configured) || !view || Boolean(active)}
+              disabled={draft.busy || Boolean(draft.upload) || (searching || revising) && !worldAgent || !worldId || !draft.pending && (!message.trim() || !model.data?.configured) || !view || Boolean(active)}
               aria-label={draft.pending ? '重试原发送' : '发送给 AI'}
               onClick={submitMessage}
             >

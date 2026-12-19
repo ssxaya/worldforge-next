@@ -61,6 +61,11 @@ export interface WikiProposal {
   basis: 'source' | 'user' | 'inference' | 'creation'; reason: string; sourceIds: string[];
 }
 
+export interface WikiRevision {
+  worldId: string; revision: number; targetId: string; title: string; resourceId: string; version: number;
+  changes: import('./wiki-revision.ts').WikiChange[];
+}
+
 export type WorldAgentWork = {
   executor: 'agents-sdk-v1';
   modelIdentity: string;
@@ -70,7 +75,7 @@ export type WorldAgentWork = {
   completedLookups?: WorldLookup[];
   checkDeclined?: true;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
-  reply?: { wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
+  reply?: { wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {
   executor: 'typescript-check-v1';
   modelIdentity: string;

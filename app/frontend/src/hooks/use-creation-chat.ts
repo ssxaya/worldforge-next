@@ -15,8 +15,8 @@ const quoteKey = (quote: SourceQuote) => [quote.worldId, quote.resourceId, quote
 const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as DirectoryEntry[], sessionId: '', mode: 'suggest' as CreationRequest['mode'], busy: false, error: '', answers: {} as Record<string, QuestionAnswers> };
 export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
-type Pending = { session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
-export type CreationDraft = typeof initial & { search?: string; pending?: Pending; upload?: ChatUpload };
+type Pending = { revision?: boolean; session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
+export type CreationDraft = typeof initial & { search?: string; revisionDraft?: string; pending?: Pending; upload?: ChatUpload };
 
 export { chatWorld };
 
@@ -58,9 +58,10 @@ export function useCreationChat() {
   async function send(worldId: string, worldName: string, sessionId: string, modelRevision: number, act: (action: AgentAction) => Promise<unknown>, mode?: CreationRequest['mode'], turn?: ComposeTurn, worldAgent = false) {
     const current = draft(worldId);
     const search = worldAgent && current.search !== undefined;
-    const message = turn?.message ?? (search ? current.search! : current.message);
+    const revision = worldAgent && !turn && !search && current.revisionDraft !== undefined;
+    const message = turn?.message ?? (search ? current.search! : revision ? current.revisionDraft! : current.message);
     if (!worldId || current.upload || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
-    const quotes = turn?.quotes ?? (search ? [] : current.quotes);
+    const quotes = turn?.quotes ?? (search || revision ? [] : current.quotes);
     const limit = fileLimit(turn?.phase);
     if (!current.pending && quotes.length > limit) {
       edit(worldId, { error: '本轮最多引用 ' + limit + ' 份材料，请移除部分引用后再发送。' });
@@ -92,7 +93,7 @@ export function useCreationChat() {
             sources: quotes.map(({ resourceId, version, start, end }) => ({ resourceId, version,
               ...(start !== undefined && end !== undefined ? { range: { start, end } } : {}),
             })),
-            objects: search ? [] : await Promise.all(current.objectQuotes.map(async ({ id }) => {
+            objects: search || revision ? [] : await Promise.all(current.objectQuotes.map(async ({ id }) => {
               const entry = await api.entry(worldId, id);
               return { id, version: Number(entry.object.fields['sys.version']?.[0]) };
             })),
@@ -101,13 +102,13 @@ export function useCreationChat() {
           request: { worldId, prompt: message.trim(), phase: turn?.phase, materials: turn?.materials, mode: mode ?? current.mode, expectedModelRevision: modelRevision,
             ...(turn?.workbench ? { workbench: true, entryIds: current.objectQuotes.map(item => item.id) } : {}),
             quotes: quotes.map(({ path: _path, text: _text, entryId: _entryId, ...item }) => item) } };
-        pending = { session, task, turn };
+        pending = { session, task, turn, revision };
       }
       edit(worldId, { pending, ...(pending.task.type === 'task.compose' ? { mode: pending.task.request.mode } : {}) });
       if (pending.session) await act(pending.session);
       await act(pending.task);
       const question = pending.turn?.question;
-      const clear = pending.task.type === 'task.world-agent' && pending.task.request.searchOnly
+      const clear = pending.revision ? { revisionDraft: undefined } : pending.task.type === 'task.world-agent' && pending.task.request.searchOnly
         ? { search: undefined }
         : !pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [] } : {};
       edit(worldId, { sessionId: pending.task.sessionId, ...clear,
@@ -119,7 +120,7 @@ export function useCreationChat() {
     } finally { working.current.delete(worldId); }
   }
   return {
-    draft, edit, send, attachFiles, dirty: Object.values(drafts).some(value => value.search?.trim() || value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending || value.upload),
+    draft, edit, send, attachFiles, dirty: Object.values(drafts).some(value => value.revisionDraft?.trim() || value.search?.trim() || value.message.trim() || value.quotes.length > 0 || value.objectQuotes.length > 0 || value.pending || value.upload),
     addObjects(worldId: string, entries: DirectoryEntry[]) {
       const current = draft(worldId);
       if (!current.pending && !current.busy && !current.upload) edit(worldId, { objectQuotes: [...new Map([...current.objectQuotes, ...entries].map(item => [item.id, item])).values()].slice(0, 12) });

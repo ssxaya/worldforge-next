@@ -7,6 +7,7 @@ import { pathFor } from '../world.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText } from '../workspace-data.ts';
 import { statuses } from './live-collaboration.tsx';
+import { RevisionResult } from './revision-result.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
 import { CheckReceipts, TaskRecovery } from './recovery.tsx';
 import { ConflictPanel } from './conflict-panel.tsx';
@@ -207,7 +208,8 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
           </MessagePrimitive.Root>}
           {query?.reply && <>
             <WikiResult task={task} {...navigation} />
-            <EvidenceList evidence={query.reply.evidence} navigate={navigate} />
+            {query.reply.wikiRevision ? <RevisionResult task={task} proposal={query.reply.wikiRevision} evidence={query.reply.evidence} {...navigation} />
+              : <EvidenceList evidence={query.reply.evidence} navigate={navigate} />}
             <CheckProposal task={task} modelRevision={modelRevision} navigate={navigate} />
           </>}
           {completedCheck && <section className="assistant-task-state" data-task-id={task.id}>

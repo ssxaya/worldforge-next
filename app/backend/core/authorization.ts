@@ -61,6 +61,7 @@ export const agentActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('task.world-check'), id: z.uuid(), sessionId: z.uuid(), request: worldCheckRequestSchema }).strict(),
   z.object({ type: z.literal('task.decline-check'), id: z.uuid(), expectedVersion: z.int().nonnegative() }).strict(),
   z.object({ type: z.literal('task.check-decision'), id: z.uuid(), expectedVersion: z.number().int().nonnegative(), decision: z.enum(['keep', 'dismiss']) }).strict(),
+  z.strictObject({ type: z.literal('task.wiki-revise'), id: z.uuid(), proposalId: z.uuid(), selectedIds: z.array(z.uuid()).min(1).max(20) }),
   z.strictObject({ type: z.literal('task.wiki-apply'), id: z.uuid(), proposalId: z.uuid() }),
   z.object({ type: z.literal('task.check-apply'), id: z.uuid(), edit: worldCheckEditSchema }).strict(),
   creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),

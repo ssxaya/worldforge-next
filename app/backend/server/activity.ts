@@ -13,7 +13,7 @@ export const originSchema = z.object({
   worldId: z.uuid().optional(), sessionId: z.uuid().optional(), proposalId: z.uuid().optional(),
   batch: z.int().optional(), candidateVersion: z.uuid().optional(), resolution: z.array(z.string()).optional(),
   sources: z.array(z.object({ kind: z.enum(['resource','object','definition','field']), id: z.string(),
-    objectId: z.uuid().optional(), version: z.int().optional(), usage: z.enum(['citation','read']) })).optional(),
+    objectId: z.uuid().optional(), version: z.int().optional(), start: z.int().optional(), end: z.int().optional(), usage: z.enum(['citation','read']) })).optional(),
 });
 
 export function taskOrigin(task: AgentTask, state: WorkspaceState): Origin {
@@ -28,7 +28,11 @@ export function taskOrigin(task: AgentTask, state: WorkspaceState): Origin {
   for (const q of draft?.quotes ?? []) versions.set(q.resourceId, q.version);
   return { resolution:task.resolution, sessionId: task.sessionId, proposalId: task.wikiEdit?.proposalId ?? task.adoption?.proposalId, batch: task.adoption?.batch,
     candidateVersion: task.adoption?.versionId,
-    sources: task.reads.map(t => ({ ...t, version: versions.get(t.objectId ?? t.id),
+    sources: task.wikiEdit?.ranges ? task.reads.flatMap<NonNullable<Origin['sources']>[number]>(t => {
+      const ranges = task.wikiEdit!.ranges!.filter(r => t.kind === 'resource' && r.resourceId === t.id);
+      return ranges.length ? ranges.map(({version, start, end, cited}) => ({ ...t, version, start, end, usage: cited ? 'citation' as const : 'read' as const }))
+        : [{ ...t, version: versions.get(t.objectId ?? t.id), usage: 'read' as const }];
+    }) : task.reads.map(t => ({ ...t, version: versions.get(t.objectId ?? t.id),
       usage: task.wikiEdit?.sourceIds.includes(t.id) || cited.has(t.id) || task.checkEdit && t.kind === 'resource' ? 'citation' : 'read' })) };
 }
 

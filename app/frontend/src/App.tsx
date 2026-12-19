@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react"
 import { AssistantDock, type Quote } from "@/components/assistant-dock"
+import { RevisionContext } from "./components/revision-context"
 import { LiveAssistantDock } from "@/components/live-assistant-dock"
 import { LiveCollaborationSettings, LiveTasks, statuses } from "@/components/live-collaboration"
 import { SettingsDirectory } from "@/components/settings-directory"
@@ -676,7 +677,16 @@ export default function App() {
               </TabsContent>}
             </Tabs>
           </main>
-          {assistantOpen && !demo && <LiveAssistantDock
+          {assistantOpen && !demo && <RevisionContext.Provider value={{
+            dirty: id => Boolean(editors.current.get(pathFor(current.world, "wiki", id))?.dirty()),
+            rework: message => {
+              const draft = chat.draft(current.world)
+              if (message.length > 4000) throw new Error("返工内容超过 4000 字，请缩短意见或减少选择。")
+              if (draft.busy || draft.pending || draft.upload || draft.revisionDraft || draft.search !== undefined)
+                throw new Error("请先处理当前发送、搜索或返工草稿。")
+              chat.edit(current.world, { revisionDraft: message, error: "" })
+            },
+          }}><LiveAssistantDock
             worldName={currentSummary?.name ?? ""}
             attachFiles={(limit, selected) => { if (currentSummary) void chat.attachFiles(currentSummary.id, limit, selected) }}
             worldId={currentSummary?.id ?? ""} revision={revision} navigate={navigate}
@@ -698,7 +708,7 @@ export default function App() {
             openFile={quote => navigate(quote.entryId ? pathFor(quote.worldId, "wiki", quote.entryId) : pathFor(quote.worldId, "space", quote.resourceId, quote.version,
               quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined))}
             entries={entries} files={files.data?.files ?? []} quoteFile={quoteResource}
-          />}
+          /></RevisionContext.Provider>}
           {assistantOpen && demo && (
             <AssistantDock
               key={world.id}
