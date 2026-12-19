@@ -239,7 +239,10 @@ export function LiveAssistantDock({
   const sessionId = currentConversation(worldId, draft, view);
   const tasks = useMemo(() => view?.tasks.filter(task => chatWorld(task) === worldId && task.sessionId === sessionId) ?? [],
     [view?.tasks, worldId, sessionId]);
-  const active = tasks.find(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status))
+  // An automatic write inherits its parent’s queue position, including after a restart.
+  const pending = new Map(tasks.filter(task => !["completed", "cancelled", "conflict", "failed"].includes(task.status)).map(task => [task.id, task]))
+  const active = tasks.map(task => pending.get(task.id) ?? (task.worldAgent?.executor === 'agents-sdk-v1'
+    ? pending.get(task.worldAgent.delegation?.executionId ?? '') : undefined)).find(Boolean)
   const latest = active ?? tasks.at(-1)
   const running = active?.status === "queued" || active?.status === "running"
   const replyTask = tasks.findLast(task => !task.adoption && !task.rework && task.conversation?.reply)

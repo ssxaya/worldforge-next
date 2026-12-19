@@ -40,7 +40,7 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
     await page.goto(pageFor(world, 'wiki', entry));
     await page.getByRole('button', { name: '引用当前条目' }).tap();
     const input = page.getByLabel('向 AI 提问');
-    const draft = '补充伊莱恩曾参加第一次魔法战争';
+    const draft = '先给我看看补充伊莱恩曾参加第一次魔法战争的建议';
     await input.fill(draft);
     await page.getByRole('button', { name: '收起 AI' }).click();
     await page.getByRole('link', { name: '主页', exact: true }).first().click();
@@ -60,7 +60,7 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
     await expect(input).toHaveValue(draft);
     const view = await (await request.get(API.collaboration)).json() as CollaborationView;
     const turn = view.tasks.find(t => t.worldAgent?.request.worldId === world)?.worldAgent;
-    expect(turn?.request).toMatchObject({ searchOnly: true, objects: [], sources: [] });
+    expect(turn?.request).toMatchObject({ delivery: 'read', searchOnly: true, objects: [], sources: [] });
     await expect(page.getByRole('list', { name: '已引用的条目' })).toContainText('伊莱恩');
     await page.locator('.chat-references').getByRole('link', { name: /伊莱恩/ }).click();
     await expect(tab(page).getByRole('heading', { name: '伊莱恩' })).toBeVisible();
@@ -143,7 +143,7 @@ test('工作台从主页审阅正文、只采纳年份、重开并预览撤回',
     await page.goto(pageFor(world,'wiki','overview'));
     await page.getByRole('button',{name:'AI',exact:true}).click();
     const input = page.getByLabel('向 AI 提问');
-    await input.fill('只改伊莱恩第二句为 1223 年，另把先锋改为斥候');
+    await input.fill('先给我看修订建议，只改伊莱恩第二句为 1223 年，另把先锋改为斥候');
     await input.press('Enter');
     const suggestions = page.getByRole('region',{name:'正文修订建议'});
     const proposal = suggestions.last();
@@ -172,7 +172,7 @@ test('工作台从主页审阅正文、只采纳年份、重开并预览撤回',
     await expect(suggestions).toHaveCount(2);
     const tasks = (await (await request.get(API.collaboration)).json() as CollaborationView).tasks;
     const retry = tasks.findLast(t => t.worldAgent?.request.worldId === world)?.worldAgent;
-    expect(retry?.request).toMatchObject({objects:[],sources:[],prompt:expect.stringContaining('请核实纪年')});
+    expect(retry?.request).toMatchObject({delivery:'preview',objects:[],sources:[],prompt:expect.stringContaining('请核实纪年')});
     await expect(input).toHaveValue('另一份对话草稿');
     await expect(page.getByRole('list',{name:'已引用的条目'})).toContainText('伊莱恩');
     await review.press('Enter');

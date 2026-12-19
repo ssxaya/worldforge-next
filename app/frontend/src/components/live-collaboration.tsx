@@ -9,6 +9,7 @@ import { errorText, useWorkspaceRead } from '../workspace-data.ts';
 import { ReadStatus } from './live-workspace.tsx';
 import { ModelSettingsPanel } from './live-model-settings.tsx';
 import { TaskPermission } from './task-permission.tsx';
+import { TaskPolicy } from './wiki-delivery.tsx';
 import { pathFor, settingSections, type SettingSection } from '../world.ts';
 import { TaskRecovery } from './recovery.tsx';
 import { ConflictPanel } from './conflict-panel.tsx';
@@ -144,6 +145,7 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
       <summary>查看蓝图建议</summary><pre className="live-notes">{task.conversation.reply.blueprint}</pre>
     </details>}
     <CreationProposal task={task} />
+    {(task.wikiEdit || task.worldAgent) && <TaskPolicy task={task} />}
     <TaskPermission task={task} />
     {task.status === 'conflict' && <ConflictPanel task={task} />}
     <TaskRecovery task={task} />
@@ -167,6 +169,12 @@ export function LiveTasks({ worldId, selected }: { worldId?: string; selected?: 
     <CollaborationStatus />
     {view && ordered.length === 0 && <p className="panel-empty">暂无任务。</p>}
     {ordered.map(task => <LiveTaskCard key={task.id} task={task}>
+      {worldId && task.wikiEdit && <a className="source-link" href={pathFor(worldId, 'tasks', task.wikiEdit.proposalId)}>查看原委托</a>}
+      {worldId && task.worldAgent?.executor === 'agents-sdk-v1' && <>
+        <p className="live-notes">{task.worldAgent.request.prompt}</p>
+        {task.worldAgent.delegation?.executionId &&
+          <a className="source-link" href={pathFor(worldId, 'tasks', task.worldAgent.delegation.executionId)}>查看执行任务</a>}
+      </>}
       {task.conversation?.reply && <p className="live-notes">{task.conversation.reply.message}</p>}
       {directory && task.command?.changes.filter(change => change.type === 'object.update').map(change => <p key={change.id}>拟修改 {directory.entries.find(entry => entry.id === change.id)?.title ?? change.id}</p>)}
     </LiveTaskCard>)}

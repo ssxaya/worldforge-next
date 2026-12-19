@@ -8,6 +8,7 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText } from '../workspace-data.ts';
 import { statuses } from './live-collaboration.tsx';
 import { RevisionResult } from './revision-result.tsx';
+import { WikiDelivery, wikiAttempt } from './wiki-delivery.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
 import { CheckReceipts, TaskRecovery } from './recovery.tsx';
 import { ConflictPanel } from './conflict-panel.tsx';
@@ -35,6 +36,9 @@ function transcript(tasks: AgentTask[]) {
   const messages: ThreadMessageLike[] = [];
   const owners = new Map<string, AgentTask>();
   for (const task of tasks) {
+    // The original card owns the change, execution status and recovery controls.
+    const proposal = task.wikiEdit && byId.get(task.wikiEdit.proposalId)?.worldAgent;
+    if (proposal?.executor === 'agents-sdk-v1' && (proposal.reply?.wiki || proposal.reply?.wikiRevision)) continue;
     const parent = task.adoption && byId.get(task.adoption.proposalId);
     if (parent?.conversation && !parent.adoption) {
       const group = attempts.get(parent.id) ?? [];
@@ -72,11 +76,11 @@ function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask 
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { attempt, editable } = wikiAttempt(task, view);
   const reply = task.worldAgent?.executor === 'agents-sdk-v1' && task.worldAgent.reply;
   if (!reply) return null;
   const { matches, wiki } = reply;
   const found = matches?.filter(m => !m.explicit);
-  const attempt = view?.tasks.findLast(t => t.wikiEdit?.proposalId === task.id);
   async function apply() {
     if (submitting.current) return;
     submitting.current = true;
@@ -101,8 +105,8 @@ function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask 
       {wiki.append && <div><strong>{wiki.targetId ? '追加正文' : '正文'}</strong><p className="whitespace-pre-wrap">{wiki.append}</p></div>}
       {wiki.fields.map(f => <p key={f.id}>{f.name} · {f.previous ?? '未填写'} → {f.value}</p>)}
       {wiki.relation && <p>建立关系 · {(wiki.relation.direction === 'in' ? [wiki.relation.otherTitle, wiki.title] : [wiki.title, wiki.relation.otherTitle]).join(' → ' + wiki.relation.name + ' → ')}</p>}
-      {attempt && <p role="status">{attempt.step}</p>}
-      {(!attempt || attempt.status === 'cancelled') && <Button type="button" size="sm" variant="outline" disabled={busy}
+      <WikiDelivery task={task} attempt={attempt} worldId={worldId} navigate={navigate} />
+      {editable && <Button type="button" size="sm" variant="outline" disabled={busy}
         onClick={() => void apply()}>{busy ? '正在提交…' : '采纳 Wiki 修改'}</Button>}
       {attempt?.receipt && attempt.wikiEdit && <LocalLink href={pathFor(worldId, 'wiki', attempt.wikiEdit.entryId)} navigate={navigate}>打开已保存的条目</LocalLink>}
       {error && <p role="alert">{error}</p>}

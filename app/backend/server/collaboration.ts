@@ -18,7 +18,8 @@ import { CreationModel } from './creation-model.ts';
 import { askCreationModel, creationContext, creationTargets, validateDraft } from './creation-work.ts';
 import { creationCommand } from './creation-structure.ts';
 import { prepareReading, type ReadingCheckpoint } from './creation-reading.ts';
-import { titleOf } from '../../client/wiki.ts';
+import { delegationDecision } from './delegation.ts';
+import { resourceText, titleOf } from '../../client/wiki.ts';
 import { executeWorldAgentTask } from './world-agent-task.ts';
 import { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorldAgentWork } from '../../contracts/world-agent.ts';
@@ -49,9 +50,9 @@ export class Collaboration {
         INSERT OR IGNORE INTO agent_meta VALUES(1,0);`);
       const tasks = this.tasks();
       const latest = new Map(tasks.map(task => [task.sessionId, task.id]));
-      const latestRevision = new Map(tasks.filter(t => t.wikiEdit?.selectedIds).map(t => [t.wikiEdit!.proposalId,t.id]));
+      const latestRevision = new Map(tasks.filter(t => t.wikiEdit).map(t => [t.wikiEdit!.proposalId,t.id]));
       for (const task of tasks) {
-        if (task.wikiEdit?.selectedIds && latestRevision.get(task.wikiEdit.proposalId) !== task.id && task.status === 'failed') continue;
+        if (task.wikiEdit && latestRevision.get(task.wikiEdit.proposalId) !== task.id && task.status === 'failed') continue;
         // Only revive the last affected read in a session. An older failure must not block newer work.
         if (task.status === 'failed' && task.retryable === false && task.error === '模型工具调用过多。' &&
             task.conversation?.phase && task.conversation.quotes.length && task.creationExecutor === 'agents-sdk-v1' &&
@@ -227,7 +228,7 @@ export class Collaboration {
           const parent = this.task(action.proposalId);
           if (this.tasks().some(t => t.wikiEdit?.proposalId === parent.id && !['cancelled','failed','conflict'].includes(t.status)))
             fail('TASK_STATE', '这份候选已有采纳任务。');
-          if (selectedIds && this.tasks().some(t => t.wikiEdit?.proposalId === parent.id &&
+          if (this.tasks().some(t => t.wikiEdit?.proposalId === parent.id &&
               this.workspace.history().some(record => record.taskId === t.id))) fail('TASK_STATE','原任务已有写入，请先核对回执。');
           const prepared = selectedIds ? prepareRevision(this.workspace, parent, action.id, selectedIds)
             : prepareWikiEdit(this.workspace, parent, action.id);
@@ -464,7 +465,7 @@ export class Collaboration {
   }
   private checkRevisionOwner(task: AgentTask) {
     const edit = task.wikiEdit;
-    if (!edit?.selectedIds) return;
+    if (!edit) return;
     const attempts = this.tasks().filter(t => t.wikiEdit?.proposalId === edit.proposalId);
     if (attempts.at(-1)?.id !== task.id || attempts.some(t => t.id !== task.id && (t.receipt || !terminal.has(t.status))))
       fail('TASK_STATE', '已有新的采纳任务，不能继续旧选择。');
@@ -473,8 +474,8 @@ export class Collaboration {
     let task = this.task(id);
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
+    if (task.wikiEdit) this.checkRevisionOwner(task);
     if (task.wikiEdit?.selectedIds) {
-      this.checkRevisionOwner(task);
       const parent = this.task(task.wikiEdit.proposalId);
       const fresh = prepareRevision(this.workspace, parent, task.id, task.wikiEdit.selectedIds);
       if (parent.sessionId !== task.sessionId || canonical(fresh) !== canonical({command:task.command, reads:task.reads, wikiEdit:task.wikiEdit}))
@@ -644,11 +645,74 @@ export class Collaboration {
       this.modelCalls.delete(task.id);
     }
   }
+  // Keep the read task immutable after delivery. Its execution is a separate
+  // command, inserted before the completion event can expose a clickable proposal.
+  private finishWorldTurn(id: string, patch: Partial<AgentTask>) {
+    const work = patch.worldAgent;
+    if (patch.status !== 'completed' || work?.executor !== 'agents-sdk-v1' ||
+        !work.request.delivery || !work.reply || !(work.reply.wiki || work.reply.wikiRevision)) {
+      this.putTask(id, patch);
+      return;
+    }
+    this.db.transaction(() => {
+      const current = this.task(id);
+      if (current.status !== 'running') return;
+      const parent = { ...current, ...patch };
+      const state = this.workspace.read(false);
+      const decision = delegationDecision(parent, state, (world, resource, version) =>
+        resourceText({ ...state, resourceVersions: [this.workspace.queries.resourceVersion(world, resource, version)] }, resource, version));
+      if (decision.kind !== 'execute' || work.request.delivery !== 'delegate') {
+        const reply = decision.kind === 'read'
+          ? { ...work.reply!, wiki: undefined, wikiRevision: undefined, wikiReads: undefined, message: decision.reason }
+          : work.reply;
+        this.putTask(id, { ...patch, worldAgent: { ...work, reply, delegation: decision }, step: decision.reason });
+        return;
+      }
+      const executionId = crypto.randomUUID();
+      const selected = work.reply!.wikiRevision?.changes.map(c => c.id).sort();
+      let prepared;
+      try {
+        prepared = selected ? prepareRevision(this.workspace, parent, executionId, selected)
+          : prepareWikiEdit(this.workspace, parent, executionId);
+      } catch (error) {
+        if (!(error instanceof AppError) || error.status >= 500) throw error;
+        this.putTask(id, { ...patch, worldAgent: { ...work, delegation: { kind:'preview', reason:error.message } }, step:error.message });
+        return;
+      }
+      const now = new Date().toISOString();
+      // Translate only version-bound read grants for targets actually used by
+      // this proposal. Write grants and later protection versions never match.
+      const grants = prepared.reads.flatMap(target => {
+        const key = 'read:' + targetKey(target);
+        const scopes = ['wiki:' + state.revision];
+        if (target.kind === 'resource') {
+          const file = state.resources.find(r => r.id === target.id && r.worldId === work.request.worldId);
+          if (file) scopes.push('resource:' + file.id + ':v' + file.version);
+        }
+        return scopes.flatMap(scope => parent.grants.flatMap(g => {
+          const prefix = key + ':' + scope;
+          return g === prefix || g.startsWith(prefix + ':protection:') ? [key + g.slice(prefix.length)] : [];
+        }));
+      });
+      this.save('agent_tasks', executionId, {
+        id:executionId, sessionId:parent.sessionId, title:'执行 Wiki 委托', intent:'change',
+        ...prepared, policy:parent.policy, operationGrants:parent.operationGrants, fullWorldGrant:parent.fullWorldGrant,
+        status:'queued', step:'核对委托范围、版本与授权', version:1, grants, needed:[], createdAt:now, updatedAt:now,
+      } satisfies AgentTask);
+      this.putTask(id, { ...patch, worldAgent: { ...work, reply:{ ...work.reply!, message:decision.reason },
+        delegation: { ...decision, executionId } }, step:'已交执行任务，结果见执行回执' });
+    })();
+  }
+
   private async pump() {
     if (this.closing) return;
     for (const session of this.read().sessions) {
       if (this.active.has(session.id)) continue;
-      const task = this.tasks().find(t => t.sessionId === session.id && !terminal.has(t.status));
+      // A delegated child occupies its parent's queue position, even on restart.
+      const queue = this.tasks().filter(t => t.sessionId === session.id);
+      const pending = new Map(queue.filter(t => !terminal.has(t.status)).map(t => [t.id,t]));
+      const task = queue.map(t => pending.get(t.id) ?? (t.worldAgent?.executor === 'agents-sdk-v1'
+        ? pending.get(t.worldAgent.delegation?.executionId ?? '') : undefined)).find(Boolean);
       if (!task || task.status !== 'queued') continue;
       const worldId = task.conversation?.worldId ?? task.worldAgent?.request.worldId ?? (task.wikiEdit || task.checkEdit ? task.command?.worldId : undefined);
       const scoped = task.policy ? task.operationGrants ?? [] : worldId ? session.operationGrants?.[worldId] ?? [] : [];
@@ -670,11 +734,11 @@ export class Collaboration {
           const previous = this.tasks().filter(item => item.id !== id && item.sessionId === task.sessionId && item.status === 'completed').flatMap(item => {
             const turn = item.worldAgent;
             return turn?.executor === 'agents-sdk-v1' && turn.request.worldId === work.request.worldId && turn.modelIdentity === work.modelIdentity &&
-              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.wiki && !turn.reply.evidence.length
+              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.evidence.length
               ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
           }).slice(-4);
           await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),
-            () => this.rows<Protection>('agent_protections'), patch => this.putTask(id, patch), controller.signal, previous);
+            () => this.rows<Protection>('agent_protections'), patch => this.finishWorldTurn(id, patch), controller.signal, previous);
         } finally { this.modelCalls.delete(id); }
         return;
       }

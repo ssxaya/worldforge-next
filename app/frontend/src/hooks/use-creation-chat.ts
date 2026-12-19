@@ -90,6 +90,7 @@ export function useCreationChat() {
         const identity = { id: crypto.randomUUID(), sessionId: session?.id ?? sessionId };
         const task: Pending['task'] = worldAgent ? {
           type: 'task.world-agent', ...identity, request: { worldId, prompt: message.trim(), ...(search ? { searchOnly: true } : {}), expectedModelRevision: modelRevision,
+            delivery: search ? 'read' : revision || quotes.some(q => q.start !== undefined) ? 'preview' : 'delegate',
             sources: quotes.map(({ resourceId, version, start, end }) => ({ resourceId, version,
               ...(start !== undefined && end !== undefined ? { range: { start, end } } : {}),
             })),

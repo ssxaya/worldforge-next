@@ -18,7 +18,8 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
   const [limit,setLimit] = useState(100)
   const [expanded, setExpanded] = useState(false)
   if (!["waiting", "blocked", "interrupted"].includes(task.status) || !task.needed.length) return null
-  const allowed = task.needed.find(item => item.sessionEligible)?.operation
+  const blocked = task.status === 'blocked' || task.needed.some(item => !item.protection && task.policy?.permissions[item.operation] === 'deny')
+  const allowed = task.needed.find(item => item.sessionEligible && task.policy?.permissions[item.operation] !== 'deny')?.operation
   const control = async (action: AgentAction) => {
     setBusy(true)
     setError("")
@@ -54,7 +55,9 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
       {error && <p role="alert">{error}</p>}
       <div className="permission-actions">
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void control({ ...base, type: "task.reject" })}>不授权</Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void control({ ...base, type: "task.approve" })}>仅本次</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void control({ ...base, type: "task.approve" })}>
+          {blocked && task.wikiEdit ? '仅本次例外授权' : '仅本次'}
+        </Button>
         {allowed && <Button size="sm" disabled={busy} onClick={() => void control({ ...base, type: "task.allow-operation", operation: allowed })}>本对话允许{operationLabels[allowed]}</Button>}
       </div>
     </CardContent>

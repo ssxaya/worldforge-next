@@ -104,8 +104,9 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     let toolProgress = work.toolProgress;
     const checkpoint = (evidence: WorldEvidence[]) => ({ ...work, toolProgress, reviewedSources: [...reviewed.values()],
       restoredEvidence: evidence.map(evidencePosition), completedLookups: [...lookups.values()].slice(-24) });
+    const searchOnly = work.request.searchOnly || work.request.delivery === 'read';
     const access = {
-      searchOnly: work.request.searchOnly, wiki: getWiki, wikiResult: () => wiki?.result() ?? {}, verify: verifyIssued,
+      searchOnly, wiki: getWiki, wikiResult: () => wiki?.result() ?? {}, verify: verifyIssued,
       search: sourceAllowed,
       read: (source: WorldSource) => workspace.queries.ownedResource(worldId, source.resourceId)?.version === source.version && sourceAllowed(source),
       beforeRequest: (evidence: WorldEvidence[]) => {
@@ -115,6 +116,8 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     };
     let streamed = '', sentAt = 0;
     const stream = (delta: string) => {
+      // A model cannot know whether a pending write will be authorized.
+      if (work.request.delivery === 'delegate' && (wiki?.result().wiki || wiki?.result().wikiRevision)) return;
       streamed = (streamed + delta).slice(0, 16000);
       if (Date.now() - sentAt < 180 || pending.size) return;
       verifyIssued();
@@ -124,6 +127,12 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     const policy = currentTask().policy;
     const scope = policy?.contribution === 'create' ? '可以提出新设定并明确标为创作候选。' : policy?.contribution === 'expand'
       ? '在用户要求时拓展已有设定并说明依据。' : '以整理和核对已有材料为主。';
+    const initiative = policy?.initiative === 'advance'
+      ? '主动拆解目标，查阅并复核必要的关联影响，遇到歧义只询问相关部分。'
+      : policy?.initiative === 'suggest' ? '完成委托后可另提下一步建议，建议不得混入委托修改。' : '只完成本轮明确目标，可自主选择必要的查阅和核实步骤。';
+    const delivery = work.request.delivery === 'delegate'
+      ? '仅以当轮用户指令决定目标。明确执行时用工具提交范围最小的变更，由服务端核权执行。不要宣称写入成功或要求再次采纳。'
+      : '本轮不自动执行。';
     const ask = () => askWorldAgent(adapter(), reader, access, prompt, signal, stream, {
       progress: toolProgress, onProgress: value => {
         toolProgress = value;
@@ -131,8 +140,8 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
         if (current?.executor === 'agents-sdk-v1') update({ worldAgent: { ...current, toolProgress } });
       },
       taskId: currentTask().id, sessionId: currentTask().sessionId,
-      proposeCheck: !work.request.searchOnly && (policy?.initiative === 'suggest' || policy?.initiative === 'advance' || /检查|核对|一致性/.test(work.request.prompt)),
-      priorEvidence: restored, instructions: scope, quotedSources: work.request.sources, completedLookups: work.completedLookups,
+      proposeCheck: !searchOnly && (policy?.initiative === 'suggest' || policy?.initiative === 'advance' || /检查|核对|一致性/.test(work.request.prompt)),
+      priorEvidence: restored, instructions: [scope, initiative, delivery].join('\n'), quotedSources: work.request.sources, completedLookups: work.completedLookups,
       onLookup: lookup => lookups.set(lookup.key, lookup),
     });
     let reply: Awaited<ReturnType<typeof askWorldAgent>>;

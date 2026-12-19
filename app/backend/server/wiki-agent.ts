@@ -144,7 +144,7 @@ export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, op
   const work = parent.worldAgent;
   const reply = work?.executor === 'agents-sdk-v1' && work.reply;
   const p = reply && reply.wiki;
-  if (!work || !reply || !p || parent.status !== 'completed') throw new AppError('TASK_STATE', '没有可采纳的 Wiki 修改。', 409);
+  if (work?.executor !== 'agents-sdk-v1' || work.request.searchOnly || work.request.delivery === 'read' || !reply || !p || parent.status !== 'completed') throw new AppError('TASK_STATE', '没有可采纳的 Wiki 修改。', 409);
   const { worldId } = work.request;
   repo.queries.assertEditableWorld(worldId);
   const state = repo.read(false);

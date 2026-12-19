@@ -69,7 +69,7 @@ export function proposeRevision(repo: WorkspaceRepository, state: WorkspaceState
 
 export function prepareRevision(repo: WorkspaceRepository, parent: AgentTask, operationId: string, selectedIds: string[]) {
   const work = parent.worldAgent;
-  if (work?.executor !== 'agents-sdk-v1' || parent.status !== 'completed' || work.request.searchOnly ||
+  if (work?.executor !== 'agents-sdk-v1' || parent.status !== 'completed' || work.request.searchOnly || work.request.delivery === 'read' ||
       !work.reply?.wikiRevision || work.reply.wiki) throw new AppError('TASK_STATE','没有可采纳的正文修订。',409);
   const p = work.reply.wikiRevision;
   const {worldId} = work.request;

@@ -9,6 +9,7 @@ import { errorText, emptyState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
 import { RevisionContext } from './revision-context.ts';
 import { RevisionReview } from './revision-review.tsx';
+import { WikiDelivery, wikiAttempt } from './wiki-delivery.tsx';
 import { Button } from './ui/button.tsx';
 
 export function RevisionResult({ task, worldId, proposal, evidence, navigate }: {
@@ -16,7 +17,7 @@ export function RevisionResult({ task, worldId, proposal, evidence, navigate }: 
 }) {
   const context = useContext(RevisionContext);
   const { view, act } = useLiveCollaboration();
-  const attempt = view?.tasks.findLast(t => t.wikiEdit?.proposalId === task.id);
+  const { attempt, editable } = wikiAttempt(task, view);
   const [source, setSource] = useState<string>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -25,7 +26,6 @@ export function RevisionResult({ task, worldId, proposal, evidence, navigate }: 
   const {targetId,resourceId,version,title,changes} = proposal;
   if (!context || worldId !== proposal.worldId) return null;
   const entry = pathFor(worldId,'wiki',targetId);
-  const editable = !attempt || ['cancelled','failed'].includes(attempt.status);
   const dirty = () => {
     if (context.dirty(targetId)) throw new Error('此条目有未保存的手稿。请先保存，或保留手稿并返回编辑。');
   };
@@ -74,8 +74,8 @@ export function RevisionResult({ task, worldId, proposal, evidence, navigate }: 
   return <section className="assistant-task-state wiki-proposal" aria-label="正文修订建议">
     <strong>{title} · 正文 v{version} · {changes.length} 处修订</strong>
     <details><summary>查看原提案</summary>{changes.map(c => <p key={c.id}>第 {c.start+1} 字 · {c.original || '插入'} → {c.replacement || '删除'} · {c.reason}</p>)}</details>
-    {attempt && <p role="status">{attempt.step}</p>}
-    {attempt?.receipt && <p>已采纳 {attempt.wikiEdit?.selectedIds?.length} 处。其余修改需基于新版本重新提议。</p>}
+    <WikiDelivery task={task} attempt={attempt} worldId={worldId} navigate={navigate} />
+    {attempt?.receipt && <p>已采纳 {attempt.wikiEdit?.selectedIds?.length} 处。{attempt.wikiEdit?.selectedIds?.length !== changes.length && '其余修改需基于新版本重新提议。'}</p>}
     {editable && <Button ref={trigger} size="sm" variant="outline" disabled={loading} onClick={() => void open()}>在正文审阅</Button>}
     <a className="source-link" href={entry} onClick={event => { event.preventDefault(); navigate(entry); }}>{attempt?.receipt ? '打开已保存的条目' : '打开条目'}</a>
     {attempt?.receipt && cited.size > 0 && <details><summary>采纳依据</summary>{evidence.map((e,i) => cited.has(i) && reference(e,i))}</details>}

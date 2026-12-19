@@ -22,6 +22,7 @@ export interface WorldEvidence extends WorldSource {
 }
 
 export interface WorldAgentRequest {
+  delivery?: 'read' | 'preview' | 'delegate';
   searchOnly?: true;
   worldId: string;
   prompt: string;
@@ -70,6 +71,7 @@ export type WorldAgentWork = {
   executor: 'agents-sdk-v1';
   modelIdentity: string;
   request: WorldAgentRequest;
+  delegation?: { kind: 'read' | 'preview' | 'execute'; reason: string; executionId?: string };
   reviewedSources?: WorldSource[];
   restoredEvidence?: WorldCheckSource[];
   completedLookups?: WorldLookup[];

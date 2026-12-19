@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { bodyRefs, command, encodeText, newObject, newWorld, resourceChange, saveBody } from '../client/wiki.ts';
+import { bodyRefs, command, encodeText, newObject, newWorld, resourceChange, saveBody, titleOf, valuesFor } from '../client/wiki.ts';
 import { CreationModel } from '../backend/server/creation-model.ts';
 import { Store } from '../backend/server/store.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
@@ -595,6 +595,317 @@ test('an access error during streaming aborts the model exchange before returnin
     (error: unknown) => error instanceof AppError && error.code === 'PERMISSION_REQUIRED');
     assert.equal(stopped, true);
     assert.equal(continued, false);
+  } finally { await f.close(); }
+});
+
+async function fieldDelegation(save: 'allow' | 'ask' | 'deny' = 'allow', loseReceipt = false) {
+  const f = await fixture();
+  const field = crypto.randomUUID(), sessionId = crypto.randomUUID();
+  f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'definition.put', definition: {
+    id: field, scope: f.worldId, name: '职务', type: 'text', marks: [], constraints: {},
+  } }]));
+  const entry = newObject(f.repo.read(), f.worldId, '洛塔', 'entry', [], [], false, undefined, undefined, { [field]: ['先锋'] });
+  f.repo.execute(entry.command);
+  const foreign = newObject(f.repo.read(), f.otherWorld, '洛塔', 'entry');
+  f.repo.execute(foreign.command);
+  let calls = 0;
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
+    const raw = String(init?.body);
+    assert.ok(!raw.includes(foreign.id));
+    switch (++calls % 3) {
+      case 1: return toolCall('find', 'search_wiki', { query: '洛塔' });
+      case 2:
+        assert.ok(raw.includes(entry.id));
+        return toolCall('proposal', 'propose_wiki', { targetId: entry.id, title: '洛塔', append: '',
+          fields: [{ name: '职务', value: '守灯人' }], relation: null, basis: 'user', reason: '按本轮指定职务更新', sourceIds: [] });
+      default: assert.match(raw, /proposed/); return frame({ content: '已准备修改。' }, 'stop');
+    }
+  });
+  const workspace = new WorkspaceRepository(f.store.db, () => {}, phase => {
+    if (loseReceipt && phase === 'afterCommit') {
+      loseReceipt = false;
+      throw new Error('模拟写入后回执丢失');
+    }
+  });
+  let service = new Collaboration(f.store.db, workspace, undefined, model);
+  service.action({ type: 'session.create', id: sessionId, name: '雾海档案' });
+  const policy = { configured: true, initiative: 'respond', contribution: 'organize',
+    permissions: { read: 'allow', create: 'allow', modify: 'allow', delete: 'allow', save, apply: 'allow' } };
+  service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy });
+  const request = { worldId: f.worldId, delivery: 'delegate', prompt: '把洛塔的职务改成守灯人。', sources: [], objects: [], expectedModelRevision: 0 };
+  const action = { type: 'task.world-agent', id: crypto.randomUUID(), sessionId, request };
+  const job = () => f.repo.read().objects.find(o => o.id === entry.id)!.fields[field];
+  async function executionId() {
+    const parent = await waitFor(service, action.id, 'completed');
+    assert.equal(parent.worldAgent?.executor, 'agents-sdk-v1');
+    assert.equal(parent.worldAgent.delegation?.kind, 'execute');
+    assert.ok(parent.worldAgent.delegation.executionId);
+    return parent.worldAgent.delegation.executionId;
+  }
+  return { ...f, field, entry, get service() { return service; }, action, policy, job, executionId, calls: () => calls,
+    async restart() { await service.stop(); service = new Collaboration(f.store.db, workspace, undefined, model); },
+    async close() { await service.stop(); await f.close(); } };
+}
+
+test('旧只读搜索与预览、执行交付互斥', async () => {
+  const f = await fieldDelegation();
+  try {
+    for (const delivery of ['delegate','preview']) {
+      assert.throws(() => f.service.action({ ...f.action, request:{ ...f.action.request, searchOnly:true, delivery } }));
+    }
+    assert.equal(f.service.tasks().length, 0);
+    assert.equal(f.calls(), 0);
+  } finally { await f.close(); }
+});
+
+test('明确委托且六项允许时自动改洛塔职务，写入一次并可按任务撤回', async () => {
+  const f = await fieldDelegation();
+  try {
+    const { service, action } = f;
+    const before = f.repo.read();
+    service.action(action);
+    service.action(action);
+    const parent = await waitFor(service, action.id, 'completed');
+    assert.equal(parent.worldAgent?.executor, 'agents-sdk-v1');
+    assert.equal(parent.worldAgent.reply?.wiki?.fields[0]?.previous, '先锋');
+    assert.equal(parent.command, undefined);
+    assert.equal(parent.worldAgent.reply?.message, parent.worldAgent.delegation?.reason);
+    const child = service.read().tasks.find(t => t.wikiEdit?.proposalId === action.id);
+    assert.ok(child, '已准备字段修改，却未产生执行任务');
+    assert.equal(child.id, await f.executionId());
+    assert.equal(child.command, undefined);
+    const written = await waitFor(service, child.id, 'completed');
+    assert.ok(written.receipt);
+    assert.deepEqual(f.job(), ['守灯人']);
+    assert.equal(f.repo.queries.revision(), before.revision + 1);
+    assert.equal(f.repo.history().filter(h => h.taskId === child.id).length, 1);
+    const repeated = { ...action, id: crypto.randomUUID() };
+    service.action(repeated);
+    await waitFor(service, repeated.id, 'completed');
+    assert.equal(service.tasks().filter(t => t.wikiEdit).length, 1);
+    assert.equal(f.repo.queries.revision(), before.revision + 1);
+    const undo = { worldId: f.worldId, operationId: crypto.randomUUID(), scope: { kind: 'task', id: child.id } };
+    const preview = recover(f.repo, service.read(), undo);
+    assert.ok(preview.token, JSON.stringify(preview.blockers));
+    recover(f.repo, service.read(), { ...undo, confirm: preview.token });
+    assert.deepEqual(f.job(), ['先锋']);
+  } finally { await f.close(); }
+});
+
+test('自动执行沿用委托启动时的权限，在后续同会话任务之前等待授权并完成', async () => {
+  const f = await fieldDelegation('ask');
+  try {
+    const { service, action, policy } = f;
+    service.action(action);
+    const laterId = crypto.randomUUID();
+    service.action({ type: 'task.enqueue', sessionId: action.sessionId, id: laterId, title: '确认职务',
+      intent: 'read', reads: [{ kind: 'field', id: f.field, objectId: f.entry.id }] });
+    service.action({ type: 'policy.update', sessionId: action.sessionId, expectedVersion: 1,
+      policy: { ...policy, permissions: { ...policy.permissions, save: 'deny' } } });
+    const id = await f.executionId();
+    const pending = await waitFor(service, id, 'waiting');
+    assert.equal(pending.policy?.permissions.save, 'ask');
+    assert.deepEqual(pending.needed.map(i => i.operation), ['save']);
+    assert.equal(service.task(laterId).status, 'queued');
+    assert.deepEqual(f.job(), ['先锋']);
+    assert.throws(() => service.action({ type: 'task.wiki-apply', proposalId: action.id, id: crypto.randomUUID() }));
+    service.action({ type: 'task.approve', id, expectedVersion: pending.version });
+    assert.ok((await waitFor(service, id, 'completed')).receipt);
+    const later = await waitFor(service, laterId, 'completed');
+    assert.deepEqual(later.result?.[0]?.value, ['守灯人']);
+    assert.equal(later.policy?.permissions.save, 'deny');
+    assert.equal(f.repo.history().filter(h => h.taskId === id).length, 1);
+  } finally { await f.close(); }
+});
+
+for (const save of ['ask', 'deny'] as const) {
+  test(`保存为 ${save} 时不能直接继续，拒绝后重启及重复发送同一任务不写入`, async () => {
+    const f = await fieldDelegation(save);
+    try {
+      const { service, action } = f;
+      const before = f.repo.queries.revision();
+      service.action(action);
+      const id = await f.executionId();
+      const pending = await waitFor(service, id, save === 'ask' ? 'waiting' : 'blocked');
+      assert.deepEqual(pending.needed.map(i => i.operation), ['save']);
+      assert.equal(pending.needed[0]?.sessionEligible, save === 'ask');
+      const control = { id, expectedVersion: pending.version };
+      assert.throws(() => service.action({ type: 'task.resume', ...control }));
+      if (save === 'deny') assert.throws(() => service.action({ type: 'task.allow-operation', ...control, operation: 'save' }));
+      service.action({ type: 'task.reject', ...control });
+      await f.restart();
+      f.service.action(action);
+      assert.equal(f.service.task(id).status, 'cancelled');
+      assert.equal(f.calls(), 3);
+      assert.equal(f.repo.queries.revision(), before);
+      assert.deepEqual(f.job(), ['先锋']);
+    } finally { await f.close(); }
+  });
+}
+
+test('提交前加入保护，记住同类保存授权也不能越过保护版本', async () => {
+  const f = await fieldDelegation('ask');
+  try {
+    const { action, service } = f;
+    service.action(action);
+    const id = await f.executionId();
+    const waiting = await waitFor(service, id, 'waiting');
+    const target = { kind: 'field', id: f.field, objectId: f.entry.id };
+    service.action({ type: 'protection.set', target, enabled: true, expectedVersion: 0 });
+    service.action({ type: 'task.allow-operation', id, expectedVersion: waiting.version, operation: 'save' });
+    const first = await waitFor(service, id, 'waiting');
+    assert.ok(first.needed.some(i => i.operation === 'modify' && i.protection && !i.sessionEligible));
+    assert.ok(first.needed.every(i => i.operation !== 'save'));
+    assert.throws(() => service.action({ type: 'task.allow-operation', id, expectedVersion: first.version, operation: 'modify' }));
+    service.action({ type: 'protection.set', target, enabled: false, expectedVersion: 1 });
+    service.action({ type: 'protection.set', target, enabled: true, expectedVersion: 2 });
+    service.action({ type: 'task.approve', id, expectedVersion: first.version });
+    const second = await waitFor(service, id, 'waiting');
+    assert.ok(second.needed.some(i => i.protection && !first.needed.some(old => old.key === i.key)));
+    assert.deepEqual(f.job(), ['先锋']);
+    service.action({ type: 'task.approve', id, expectedVersion: second.version });
+    assert.ok((await waitFor(service, id, 'completed')).receipt);
+    assert.deepEqual(f.job(), ['守灯人']);
+    service.action({ type: 'session.clear-operation-grants', id: action.sessionId, worldId: f.worldId });
+    assert.equal(service.read().sessions[0]?.operationGrants?.[f.worldId], undefined);
+  } finally { await f.close(); }
+});
+
+test('委托回执中断，重启后继续只对账，不重跑模型或写第二条历史', async () => {
+  const f = await fieldDelegation('allow', true);
+  try {
+    f.service.action(f.action);
+    const id = await f.executionId();
+    const interrupted = await waitFor(f.service, id, 'interrupted');
+    assert.equal(interrupted.receipt, undefined);
+    assert.deepEqual(f.job(), ['守灯人']);
+    await f.restart();
+    assert.equal(f.service.task(id).status, 'interrupted');
+    assert.throws(() => f.service.action({ type: 'task.wiki-apply', proposalId: f.action.id, id: crypto.randomUUID() }));
+    f.service.action({ type: 'task.resume', id, expectedVersion: f.service.task(id).version });
+    const written = await waitFor(f.service, id, 'completed');
+    assert.equal(written.receipt?.operationId, interrupted.command?.operationId);
+    assert.equal(f.calls(), 3);
+    assert.equal(f.repo.history().filter(h => h.taskId === id).length, 1);
+  } finally { await f.close(); }
+});
+
+test('授权等待中有人改了职务，批准旧委托不能覆盖手改', async () => {
+  const f = await fieldDelegation('ask');
+  try {
+    f.service.action(f.action);
+    const id = await f.executionId();
+    const waiting = await waitFor(f.service, id, 'waiting');
+    f.repo.execute(command(f.repo.read(), f.worldId,
+      [{ type: 'object.update', id: f.entry.id, set: { [f.field]: ['领航员'] } }]));
+    f.service.action({ type: 'task.approve', id, expectedVersion: waiting.version });
+    await waitFor(f.service, id, 'conflict');
+    assert.deepEqual(f.job(), ['领航员']);
+    assert.ok(!f.repo.history().some(h => h.taskId === id));
+  } finally { await f.close(); }
+});
+
+test('委托执行继承同会话同世界全部授权，收回只影响后续任务', async () => {
+  const f = await fieldDelegation('ask');
+  try {
+    const { service, action, worldId } = f;
+    const setup = crypto.randomUUID();
+    service.action({ type: 'task.compose', sessionId: action.sessionId, id: setup, authorizeWorld: true,
+      request: { worldId, prompt: '准备蓝图', mode: 'apply', quotes: [], expectedModelRevision: 0 } });
+    service.action({ type: 'task.cancel', id: setup, expectedVersion: service.task(setup).version });
+    service.action(action);
+    await waitFor(service, action.id, 'running');
+    service.action({ type: 'session.clear-operation-grants', id: action.sessionId, worldId });
+    const id = await f.executionId();
+    const written = await waitFor(service, id, 'completed');
+    assert.ok(written.fullWorldGrant && written.receipt);
+    assert.deepEqual(f.job(), ['守灯人']);
+    f.repo.execute(command(f.repo.read(), worldId, [{ type: 'object.update', id: f.entry.id, set: { [f.field]: ['先锋'] } }]));
+    const next = { ...action, id: crypto.randomUUID() };
+    service.action(next);
+    await waitFor(service, next.id, 'completed');
+    const nextId = service.tasks().find(t => t.wikiEdit?.proposalId === next.id)!.id;
+    const pending = await waitFor(service, nextId, 'waiting');
+    assert.ok(!pending.fullWorldGrant);
+    assert.deepEqual(pending.needed.map(i => i.operation), ['save']);
+    assert.deepEqual(f.job(), ['先锋']);
+  } finally { await f.close(); }
+});
+
+test('普通新建、正文追加、正文局部替换与有向关系共用委托授权和历史', async () => {
+  const f = await fixture();
+  const sessionId = crypto.randomUUID(), worldId = f.worldId;
+  const dock = newObject(f.repo.read(), worldId, '渡口', 'entry');
+  f.repo.execute(dock.command);
+  const replies: Response[] = [];
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async () => {
+    const next = replies.shift();
+    assert.ok(next);
+    return next;
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  async function delegate(prompt: string, ids: string[], ...tools: Response[]) {
+    const id = crypto.randomUUID(), state = f.repo.read();
+    const objects = ids.map(id => ({ id, version: state.objects.find(o => o.id === id)!.fields['sys.version']![0] }));
+    replies.push(...tools, frame({ content: '已准备' }, 'stop'));
+    service.action({ type: 'task.world-agent', sessionId, id, request: {
+      delivery: 'delegate', worldId, prompt, objects, sources: [], expectedModelRevision: 0,
+    } });
+    const parent = await waitFor(service, id, 'completed');
+    assert.equal(parent.worldAgent?.executor, 'agents-sdk-v1');
+    const childId = parent.worldAgent.delegation?.executionId;
+    assert.ok(childId, parent.worldAgent.delegation?.reason ?? parent.step);
+    const written = await waitFor(service, childId, 'completed');
+    assert.equal(written.receipt?.revision, state.revision + 1);
+    assert.equal(f.repo.history().filter(h => h.taskId === childId).length, 1);
+    return written.wikiEdit!.entryId;
+  }
+  try {
+    service.action({ type: 'session.create', id: sessionId, name: '港口' });
+    service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: {
+      configured: true, initiative: 'advance', contribution: 'organize',
+      permissions: { read: 'allow', create: 'allow', modify: 'allow', delete: 'deny', save: 'allow', apply: 'allow' },
+    } });
+    const proposal = { targetId: null, title: '阿青', append: '', fields: [], relation: null,
+      basis: 'user', reason: '按本轮指定内容更新', sourceIds: [] };
+    const targetId = await delegate('新建条目《阿青》', [], toolCall('create', 'propose_wiki', proposal));
+    await delegate('给阿青追加正文：他是船长。', [targetId],
+      toolCall('append', 'propose_wiki', { ...proposal, targetId, append: '他是船长。' }));
+    const state = f.repo.read();
+    const { resource: resourceId, version } = bodyRefs(state, state.objects.find(o => o.id === targetId)!)[0]!;
+    assert.equal((await f.reader.read({ resourceId, version }, 0, 100))?.excerpt, '他是船长。');
+    await delegate('把阿青正文中的船长改为水手', [targetId],
+      toolCall('read', 'read_version', { resourceId, version, start: 0, length: 100 }),
+      toolCall('revise', 'propose_wiki_revision', { targetId, resourceId, version, changes: [{
+        before: '他是', original: '船长', after: '。', replacement: '水手', basis: 'user', reason: '按本轮指定', sources: [],
+      }] }));
+    assert.equal((await f.reader.read({ resourceId, version: version + 1 }, 0, 100))?.excerpt, '他是水手。');
+    await delegate('为阿青添加指向渡口的驻守关系', [targetId, dock.id],
+      toolCall('link', 'propose_wiki', { ...proposal, targetId, relation: { name: '驻守', otherId: dock.id, direction: 'out' } }));
+    const after = f.repo.read();
+    const relation = after.objects.find(o => titleOf(after, o) === '驻守')!;
+    assert.deepEqual(valuesFor(after, relation, 'source'), [{ ref: targetId }]);
+    assert.deepEqual(valuesFor(after, relation, 'target'), [{ ref: dock.id }]);
+  } finally { await service.stop(); await f.close(); }
+});
+
+test('旧请求、仅预览、含否定与同名歧义的委托都不能被模型提案升级为执行', async () => {
+  const f = await fieldDelegation();
+  try {
+    const { action, service } = f;
+    const { delivery: _, ...legacy } = action.request;
+    assert.throws(() => service.action({ ...action, request: { ...action.request, searchOnly: true } }));
+    for (const request of [legacy, { ...legacy, delivery: 'preview' },
+      { ...action.request, prompt: '如果把洛塔的职务改成守灯人，会怎样？先别动。' }, action.request]) {
+      if (request === action.request) f.repo.execute(newObject(f.repo.read(), f.worldId, '洛塔', 'entry').command);
+      const id = crypto.randomUUID();
+      service.action({ ...action, request, id });
+      const parent = await waitFor(service, id, 'completed');
+      assert.equal(parent.worldAgent?.executor, 'agents-sdk-v1');
+      assert.equal(parent.worldAgent.delegation?.executionId, undefined);
+      assert.ok(!service.tasks().some(t => t.wikiEdit));
+      assert.deepEqual(f.job(), ['先锋']);
+    }
   } finally { await f.close(); }
 });
 

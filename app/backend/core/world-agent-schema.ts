@@ -9,10 +9,11 @@ const range = z.object({ start: z.number().int().nonnegative(), end: z.number().
 const rangedSource = worldSourceSchema.extend({ range: range.optional() });
 const check = z.object({ question, sources: z.array(rangedSource).min(1).max(12) }).strict();
 export const worldAgentRequestSchema = z.object({
+  delivery: z.enum(['read','preview','delegate']).optional().describe('仅查、预览或按本轮明确委托执行。缺省只交候选。searchOnly 只能搭配 read。'),
   searchOnly: z.literal(true).optional(),
   worldId: z.uuid(), prompt: question, objects: z.array(z.object({ id: z.uuid(), version }).strict()).max(12),
   sources: z.array(rangedSource).max(12), expectedModelRevision: z.number().int().nonnegative(),
-}).strict();
+}).strict().refine(r => !r.searchOnly || !r.delivery || r.delivery === 'read', '只读搜索不能同时要求交付修改。');
 export const worldCheckRequestSchema = check.extend({
   worldId: z.uuid(), proposalId: z.uuid().optional(), expectedModelRevision: z.number().int().nonnegative(),
 });
@@ -34,6 +35,7 @@ const wikiRevision = z.strictObject({
 });
 export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
   executor: z.literal('agents-sdk-v1'), modelIdentity: z.string(), request: worldAgentRequestSchema,
+  delegation: z.strictObject({ kind:z.enum(['read','preview','execute']), reason:z.string(), executionId:z.uuid().optional() }).optional(),
   reviewedSources: z.array(worldSourceSchema).optional(),
   restoredEvidence: z.array(rangedSource).optional(),
   checkDeclined: z.literal(true).optional(),
