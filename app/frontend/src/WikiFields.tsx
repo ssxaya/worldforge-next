@@ -11,6 +11,20 @@ import { Input } from './components/ui/input.tsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.tsx';
 import { Textarea } from './components/ui/textarea.tsx';
 
+export function formatWikiValue(state: WorkspaceState, d: Definition, value: unknown) {
+  if (d.type === 'reference') {
+    const target = state.objects.find(o => o.id === (value as { ref?: string })?.ref);
+    return target ? titleOf(state, target) : '条目不可用';
+  }
+  if (d.type === 'boolean') return value ? '是' : '否';
+  if (d.type === 'resource') {
+    const ref = value as { resource?: string; version?: number };
+    const resource = state.resources.find(row => row.id === ref?.resource);
+    return resource ? (d.marks.includes('body') ? d.name : resource.path) + ' · v' + ref.version : '资源不可用';
+  }
+  return String(value);
+}
+
 export function writableFields(state: WorkspaceState, object: ContentObject): Record<string, unknown[]> {
   return Object.fromEntries(Object.entries(object.fields).filter(([key]) => !key.startsWith('sys.')).map(([key, values]) => [key, state.definitions.find(d => d.id === key)?.type === 'json' ? values.map(v => JSON.stringify(v, null, 2)) : values]));
 }
@@ -66,9 +80,7 @@ export function WikiFields({ object, state, fields, setFields, editing, workbenc
     return <Input aria-label={label} type={d.type === 'number' ? 'number' : 'text'} step={d.type === 'number' ? 'any' : undefined}
       value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={e => set(d.id, index, d.type === 'number' && e.target.value !== '' ? Number(e.target.value) : e.target.value)} />;
   };
-  const display = (d: Definition, value: unknown) => d.type === 'reference'
-    ? titleOf(state, state.objects.find(o => o.id === (value as { ref?: string })?.ref) ?? object)
-    : d.type === 'resource' ? JSON.stringify(value) : String(value);
+  const display = (d: Definition, value: unknown) => formatWikiValue(state, d, value);
   const system = <details className="wiki-disclosure">
     <summary>系统维护信息<ChevronRight aria-hidden /></summary>
     <dl className="wiki-disclosure-body property-list">

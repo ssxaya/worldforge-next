@@ -166,23 +166,25 @@ type Link = { href: string; title: string }
 export type Article = { title: string; section: string; kind?: string; location?: string }
 
 export function LiveReadingPage({
-  article, status, tab, changeTab, body, fields, related, relations, editor,
+  article, status, tab, changeTab, body, profile, fields, related, relations, editor,
 }: {
   article: Article
   status?: ReactNode
   tab: string
   changeTab(value: string): void
   body: ReactNode
+  profile?: ReactNode
   fields: ReactNode
-  related: Link[]
+  related: (Link & { relation?: boolean })[]
   relations: ReactNode
   editor?: ReactNode
 }) {
   const title = useId()
   const relatedTitle = useId()
-  const edges = (
+  const readingLinks = profile ? related.filter(link => !link.relation) : related
+  const edges = (links: Link[]) => (
     <div className="flex flex-wrap gap-2">
-      {related.map((other) => (
+      {links.map((other) => (
         <Button key={other.href} variant="outline" size="sm" asChild>
           <a href={other.href}>
             <BookOpenText />
@@ -193,7 +195,7 @@ export function LiveReadingPage({
     </div>
   )
   return (
-    <article className="reading-page entry-page" aria-labelledby={title}>
+    <article className="reading-page entry-page wiki-article" aria-labelledby={title}>
       <header className="reading-header">
         <div className="reading-kicker">
           <BookOpenText aria-hidden /> {article.section}
@@ -214,14 +216,14 @@ export function LiveReadingPage({
             <TabsTrigger value="links">关系</TabsTrigger>
           </TabsList>
           <TabsContent value="reading">
-            {editor === undefined && <div className="rich-text">{body}</div>}
-            {related.length > 0 && (
+            {editor === undefined && <div className="wiki-columns">{profile}<div className="rich-text">{body}</div></div>}
+            {readingLinks.length > 0 && (
               <section className="entry-related" aria-labelledby={relatedTitle}>
                 <h2 id={relatedTitle}>
                   <Link2 className="size-4" aria-hidden />
                   关联条目
                 </h2>
-                {edges}
+                {edges(readingLinks)}
               </section>
             )}
           </TabsContent>
@@ -230,7 +232,7 @@ export function LiveReadingPage({
             <div className="wiki-relation-tools">
               <section className="wiki-relation-overview" aria-label="关联条目">
                 <h2><Link2 aria-hidden />关联条目</h2>
-                {related.length ? edges : <p className="wiki-note">暂无结构化关系。</p>}
+                {related.length ? edges(related) : <p className="wiki-note">暂无结构化关系。</p>}
               </section>
               {relations}
             </div>

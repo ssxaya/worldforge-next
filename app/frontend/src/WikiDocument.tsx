@@ -82,7 +82,7 @@ export const WikiDocument = forwardRef<DocumentHandle, { object: ContentObject; 
             version: chosen.version, path: resource.path, ...selected } : undefined);
       }}>{markdown}</div></ContextMenuTrigger><ContextMenuContent>
         <ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem>
-      </ContextMenuContent></ContextMenu> : markdown : <p className="reading-description">还没有正文。</p>}
+      </ContextMenuContent></ContextMenu> : markdown : <div className="wiki-write"><Button size="sm" variant="outline" onClick={onEdit}>撰写正文</Button></div>}
   </section>;
   return <section className="wiki-document" aria-label="条目正文">
     <div className="wiki-document-toolbar">

@@ -128,7 +128,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
   }
   const locations = summary?.locations.map(parent => entries.find(entry => entry.id === parent)?.title).filter(Boolean) ?? [];
   const classification = valuesFor(state, detail.object, 'classification').find(value => typeof value === 'string');
-  const related = detail.linked.map(link => ({ href: pathFor(link.worldId, 'wiki', link.id), title: link.title }));
+  const related = detail.linked.map(link => ({ relation: link.kind === 'relation', href: pathFor(link.worldId, 'wiki', link.id), title: link.title }));
   const details = <>
     {detail.object.fields['sys.kind']?.[0] !== 'relation' && <AddRelation ref={relation} state={state} worldId={worldId} id={id} entries={entries} execute={execute} />}
     <details className="wiki-disclosure">
@@ -154,7 +154,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
   return <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
     <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
       <WikiEntry ref={editor} object={detail.object} state={state} execute={execute} onOpen={open} loadVersion={entryVersion} loadVersions={api.versions}
-        workbench={{ toolbar, active, blocked: busy || Boolean(pending), details, related, quote, readStatus: <ReadStatus {...item} />,
+        workbench={{ toolbar, active, linked: detail.linked, blocked: busy || Boolean(pending), details, related, quote, readStatus: <ReadStatus {...item} />,
           article: { section: locations[0] ?? 'Wiki', title: summary?.title ?? titleOf(state, detail.object),
             kind: summary?.folder ? '文件夹' : classification, location: locations.slice(1).join('、') || undefined } }} />
     </WikiPreviewLoader.Provider>

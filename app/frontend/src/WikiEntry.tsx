@@ -2,7 +2,8 @@ import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { createPortal } from 'react-dom';
 import { Pencil } from 'lucide-react';
 import type { ContentObject, ResourceVersion, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
-import type { FileVersions } from '../../contracts/workspace-read.ts';
+import { EntryProfile } from './components/entry-profile.tsx';
+import type { DirectoryEntry, FileVersions } from '../../contracts/workspace-read.ts';
 import { isFolder, locationsOf, saveEntry, titleOf } from '../../client/wiki.ts';
 import { WikiDocument, type DocumentHandle } from './WikiDocument.tsx';
 import { WikiFields, writableFields, decodeFields } from './WikiFields.tsx';
@@ -13,7 +14,7 @@ import { Button } from './components/ui/button.tsx';
 import type { Quote } from './hooks/use-creation-chat.ts';
 import { LiveReadingPage as ReadingPage, type Article } from './components/article-view.tsx';
 
-type WorkbenchEntry = { toolbar: HTMLElement | null; active: boolean; blocked: boolean; article: Article; readStatus: ReactNode; related: { href: string; title: string }[]; details: ReactNode; quote?(item: Quote): void };
+type WorkbenchEntry = { toolbar: HTMLElement | null; active: boolean; blocked: boolean; article: Article; readStatus: ReactNode; linked: DirectoryEntry[]; related: { relation: boolean; href: string; title: string }[]; details: ReactNode; quote?(item: Quote): void };
 
 export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state: WorkspaceState; execute(c: WorkspaceCommand): Promise<WorkspaceState>; onOpen: OpenEntry; loadVersion?(state: WorkspaceState, id: string, version: number): Promise<ResourceVersion>; loadVersions?(worldId: string, id: string): Promise<FileVersions>; workbench?: WorkbenchEntry }>(function WikiEntry({ object, state, execute, onOpen, loadVersion, loadVersions, workbench }, ref) {
   const [base, setBase] = useState(state), [fields, setFields] = useState(() => writableFields(state, object));
@@ -78,6 +79,9 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
       {workbench.active && (workbench.toolbar ? createPortal(actions, workbench.toolbar) : actions)}
       <ReadingPage article={workbench.article} status={<>{workbench.readStatus}{status}</>}
         tab={readingTab} changeTab={setReadingTab} body={article} fields={fieldList}
+        profile={!editing && !isFolder(visible, original) && original.fields['sys.kind']?.[0] === 'entry'
+          ? <EntryProfile key={JSON.stringify([original.worldId, original.id, base.revision])} state={visible} object={original}
+              linked={workbench.linked} active={workbench.active && readingTab === 'reading'} showFields={() => setReadingTab('fields')} /> : undefined}
         related={workbench.related} relations={workbench.details}
         editor={editing ? <section className="wiki-entry-editor" aria-label="条目阅读与编辑">
           <header className="wiki-editor-heading">
