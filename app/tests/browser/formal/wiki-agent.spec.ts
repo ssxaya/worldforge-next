@@ -56,7 +56,7 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
     expect(offered).toHaveLength(0);
     await input.press('Enter');
     await expect(page.getByText('已有同名条目。')).toBeVisible();
-    expect(offered[0]?.sort()).toEqual(['read_version','search_wiki','search_world']);
+    expect(offered[0]?.sort()).toEqual(['query_text','query_wiki','read_version','search_wiki','search_world']);
     await expect(input).toHaveValue(draft);
     const view = await (await request.get(API.collaboration)).json() as CollaborationView;
     const turn = view.tasks.find(t => t.worldAgent?.request.worldId === world)?.worldAgent;

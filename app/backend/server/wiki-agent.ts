@@ -1,3 +1,4 @@
+import { queryWiki, type wikiQueryInput } from './wiki-query.ts';
 import { proposeRevision, revisionInput } from './wiki-revision.ts';
 import { tool } from '@openai/agents-core';
 import { z } from 'zod';
@@ -23,7 +24,7 @@ function endpoints(state: WorkspaceState, row: ContentObject, mark: 'source' | '
 }
 
 export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: AgentTask,
-  allow: (targets: Target[], scope: string, snapshot: WorkspaceState) => boolean) {
+  allow: (targets: Target[], scope: string, snapshot: WorkspaceState, probe?: boolean) => boolean) {
   const state = repo.read(false);
   const local = state.objects.filter(o => o.worldId === worldId);
   const rows = new Map(local.map(o => [o.id, o]));
@@ -92,6 +93,14 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     if (objectVersion(o) !== version) throw stale();
     return describe(o, true);
   }
+  function query(input: z.infer<typeof wikiQueryInput>) {
+    const page = queryWiki(state,worldId,input,t => allow([t],'wiki:' + state.revision,state,true));
+    for (const target of page.reads) if (!readable(target))
+      throw new AppError('PERMISSION_REQUIRED','读取权限已变化，请重新确认。',403);
+    const matches = page.rows.flatMap(row => summary(row) ?? []);
+    verify();
+    return { matches, next:page.next, partial:page.partial, details:page.details };
+  }
   function search(query: string) {
     const key = query.toLowerCase();
     const found = local.map(o => ({ o, name: titleOf(state, o).toLowerCase() })).filter(i => i.name.includes(key))
@@ -135,7 +144,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
       ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
     return JSON.stringify({ status: 'proposed' });
   }
-  return { reference, verify, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+  return { reference, verify, query, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
     ...(wikiRevision ? { wikiRevision, wikiReads: [...issued.values()] } : {}),
     ...(wiki ? { wiki, wikiReads: [...issued.values()] } : {}) }) };
 }

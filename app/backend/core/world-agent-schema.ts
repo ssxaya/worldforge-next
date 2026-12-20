@@ -41,7 +41,12 @@ export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
   checkDeclined: z.literal(true).optional(),
   toolProgress: z.object({ calls: z.int().min(0).max(6), skills: z.array(z.object({ name: z.string(), version: z.int().positive() })) }).optional(),
   completedLookups: z.array(z.object({ key: z.string(), evidence: z.array(rangedSource) })).optional(),
-  reply: z.object({ wiki: wikiProposal.optional(), wikiRevision: wikiRevision.optional(),
+  reply: z.object({
+    coverage: z.array(z.strictObject({
+      key:z.string(), query:z.string(), kind:z.enum(['wiki','text']), mode:z.enum(['all','link','mention']).optional(),
+      offset:z.int().nonnegative(), next:z.int().nonnegative().nullable(), ids:z.array(z.uuid()), partial:z.boolean(),
+    })).optional(),
+    wiki: wikiProposal.optional(), wikiRevision: wikiRevision.optional(),
     wikiReads: z.array(z.object({ kind: z.enum(['object','definition','field','resource']), id: z.uuid() })).optional(),
     matches: z.array(z.object({ id: z.uuid(), title: z.string(), version, explicit: z.boolean() })).optional(), message: z.string(), evidence: z.array(evidence), check: check.optional() }).refine(r => !(r.wiki && r.wikiRevision)).optional(),
 }), z.object({

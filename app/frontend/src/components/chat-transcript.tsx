@@ -1,6 +1,7 @@
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
+import type { QueryCoverage } from '../../../contracts/world-agent.ts';
 import type { DirectoryEntry } from '../../../contracts/workspace-read.ts';
 import type { Resource } from '../../../contracts/workspace.ts';
 import { pathFor } from '../world.ts';
@@ -70,6 +71,36 @@ function LocalLink({ href, navigate, children }: Pick<Navigation, 'navigate'> & 
   }}>{children}</a>;
 }
 
+function SearchCoverage({ coverage }: { coverage?: QueryCoverage[] }) {
+  if (!coverage?.length) return null;
+  const groups = new Map<string, typeof coverage>();
+  for (const page of coverage) {
+    const group = groups.get(page.key) ?? [];
+    group.push(page);
+    groups.set(page.key, group);
+  }
+  const searches = [...groups].map(([key, pages]) => {
+    const first = pages[0]!;
+    const offsets = new Set(pages.map(p => p.offset));
+    const missing = !offsets.has(0) || pages.some(p => p.next !== null && !offsets.has(p.next));
+    const truncated = pages.some(p => p.partial);
+    const count = new Set(pages.flatMap(p => p.ids)).size;
+    const label = first.kind === 'wiki' ? '条目' : first.mode === 'link' ? '双链' :
+      first.mode === 'mention' ? '可能的文字提及' : '原文';
+    return { key, query:first.query, label, count, pages:offsets.size, missing, truncated };
+  });
+  return <details className="chat-references">
+    <summary>查阅范围 · {searches.length} 组检索
+      {searches.some(s => s.missing) ? ' · 还有未查页' : searches.some(s => s.truncated) && ' · 部分结果'}
+    </summary>
+    <ul>{searches.map(s => <li key={s.key}>
+      {s.label}「{s.query}」 · {s.pages} 页 · {s.count} 项
+      {s.missing && ' · 还有未查页'}{s.truncated && ' · 内容不完整'}
+    </li>)}</ul>
+    <p>仅统计获准查阅的范围，按条目或资料去重。</p>
+  </details>;
+}
+
 function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask }) {
   const { view, act } = useLiveCollaboration();
   const request = useRef<string | undefined>(undefined);
@@ -92,6 +123,7 @@ function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask 
     finally { setBusy(false); submitting.current = false; }
   }
   return <>
+    <SearchCoverage coverage={reply.coverage} />
     {!!found?.length && <details className="chat-references" open={found.length <= 4}>
       <summary>助手查阅的条目 · {found.length}</summary>
       <ul>{found.map(item => <li key={item.id}>

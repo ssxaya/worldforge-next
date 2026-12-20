@@ -54,6 +54,11 @@ export interface WorldCheckEdit {
   replacement: string;
 }
 
+export interface QueryCoverage {
+  key: string; query: string; kind: 'wiki' | 'text'; mode?: 'all' | 'link' | 'mention';
+  offset: number; next: number | null; ids: string[]; partial: boolean;
+}
+
 export interface WikiMatch { id: string; title: string; version: number; explicit: boolean }
 export interface WikiProposal {
   revision: number; targetId: string | null; title: string; append: string;
@@ -77,7 +82,7 @@ export type WorldAgentWork = {
   completedLookups?: WorldLookup[];
   checkDeclined?: true;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
-  reply?: { wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
+  reply?: { coverage?: QueryCoverage[]; wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {
   executor: 'typescript-check-v1';
   modelIdentity: string;

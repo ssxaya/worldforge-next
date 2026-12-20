@@ -1,3 +1,4 @@
+import { textHits } from './text-hits.ts';
 import { textResourceKind } from '../../client/wiki.ts';
 import type { WorldEvidence, WorldSource } from '../../contracts/world-agent.ts';
 import { AppError } from '../core/errors.ts';
@@ -5,6 +6,8 @@ import type { WorkspaceRepository } from './workspace.ts';
 
 export class WorldEvidenceReader {
   constructor(private workspace: WorkspaceRepository, readonly worldId: string) {}
+
+  revision() { return this.workspace.queries.revision(); }
 
   sources(): WorldSource[] {
     this.workspace.queries.assertEditableWorld(this.worldId);
@@ -38,6 +41,28 @@ export class WorldEvidenceReader {
     const objectId = resource.space === false ? this.workspace.queries.resourceBodyOwner(this.worldId, resource.id) : undefined;
     return { resourceId: source.resourceId, version: source.version, worldId: this.worldId, path: resource.path, excerpt, start, end: start + excerpt.length,
       ...(objectId ? { objectId } : {}) };
+  }
+
+  async *occurrences(source: WorldSource, query: string, mode: 'all'|'link'|'mention',
+    range: { start:number; end:number } | undefined, signal:AbortSignal) {
+    const ready = await this.text(source);
+    if (!ready) { yield null; return; }
+    const {resource,file} = ready;
+    const end = Math.min(range?.end ?? file.size,file.size);
+    const first = range?.start ?? 0;
+    // Markdown needs a complete parse for code fences. Report skipped material
+    // instead of classifying a fragment of a large file as a verified backlink.
+    if (mode !== 'all' && end-first > 512_000) { yield null; return; }
+    const size = mode === 'all' ? 65536 : end-first || 1;
+    for (let start=first; start<end; start+=size) {
+      signal.throwIfAborted();
+      const text = this.workspace.index.read(file,start,Math.min(end,start+size+query.length));
+      for (const hit of textHits(text,query,mode)) {
+        if (hit.start >= size) break;
+        if (hit.end-hit.start > 1500) { yield null; continue; }
+        yield this.evidence(source,resource,text.slice(hit.start,hit.end),start+hit.start);
+      }
+    }
   }
 
   async search(source: WorldSource, query: string, range?: { start: number; end: number }) {

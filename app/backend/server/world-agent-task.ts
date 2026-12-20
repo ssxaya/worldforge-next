@@ -19,24 +19,35 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
   const seen = new Map<string, WorldSource>();
   const adapter = () => model.adapter(work.modelIdentity, currentTask().effort);
 
-  function readAllowed(targets: Target[], versionScope: string, state = workspace.read(false)) {
+  const queryGrant = 'read:query:' + worldId;
+  function canRead(task: AgentTask) {
+    return Boolean(task.fullWorldGrant || task.grants.includes(queryGrant) ||
+      task.policy?.permissions.read !== 'deny' && task.operationGrants?.includes('read'));
+  }
+  function authorizeQuery() {
+    const task = currentTask();
+    if (canRead(task) || task.policy?.configured && task.policy.permissions.read === 'allow') return;
+    pending.set(queryGrant, {key:queryGrant,operation:'read',label:'本轮查询当前世界未保护的内容',
+      sessionEligible:task.policy?.permissions.read !== 'deny'});
+    throw new AppError('PERMISSION_REQUIRED','需要授权查询当前世界。',403);
+  }
+  function readAllowed(targets: Target[], versionScope: string, state = workspace.read(false), probe = false) {
     signal.throwIfAborted();
     const task = currentTask();
     const needed = requirements({ ...task, command: undefined, reads: targets }, [], state, state)
       .map(item => ({ ...item, key: `${item.key}:${versionScope}` }));
-    const missing = missingPermissions(task, needed, protections(), () => Boolean(task.fullWorldGrant ||
-      task.policy?.permissions.read !== 'deny' && task.operationGrants?.includes('read')), state);
-    for (const item of missing) pending.set(item.key, { ...item, sessionEligible: !item.protection && task.policy?.permissions.read !== 'deny' });
+    const missing = missingPermissions(task, needed, protections(), () => canRead(task), state);
+    if (!probe) for (const item of missing) pending.set(item.key, { ...item, sessionEligible: !item.protection && task.policy?.permissions.read !== 'deny' });
     return missing.length === 0;
   }
 
-  function sourceAllowed(source: WorldSource) {
+  function sourceAllowed(source: WorldSource, probe = false) {
     reader.current(source);
-    reviewed.set(source.resourceId, source);
+    if (!probe) reviewed.set(source.resourceId, source);
     const owners = workspace.queries.resourceReferenceOwners(worldId, source.resourceId);
     const targets: Target[] = [{ kind: 'resource', id: source.resourceId }, ...owners.map(id => ({ kind: 'object' as const, id }))];
-    const allowed = readAllowed(targets, `resource:${source.resourceId}:v${source.version}`);
-    if (allowed) seen.set(source.resourceId, source);
+    const allowed = readAllowed(targets, `resource:${source.resourceId}:v${source.version}`, undefined, probe);
+    if (allowed && !probe) seen.set(source.resourceId, source);
     return allowed;
   }
 
@@ -59,7 +70,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     const sources = [...seen.values()];
     const before = pending.size;
     wiki?.verify();
-    const permitted = sources.map(sourceAllowed).every(Boolean);
+    const permitted = sources.map(s => sourceAllowed(s)).every(Boolean);
     if (!permitted || pending.size > before) throw new AppError('PERMISSION_REQUIRED', '读取权限已有变化，请重新确认。', 403);
   }
 
@@ -106,8 +117,8 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
       restoredEvidence: evidence.map(evidencePosition), completedLookups: [...lookups.values()].slice(-24) });
     const searchOnly = work.request.searchOnly || work.request.delivery === 'read';
     const access = {
-      searchOnly, wiki: getWiki, wikiResult: () => wiki?.result() ?? {}, verify: verifyIssued,
-      search: sourceAllowed,
+      searchOnly, authorizeQuery, wiki: getWiki, wikiResult: () => wiki?.result() ?? {}, verify: verifyIssued,
+      search: sourceAllowed, probe: (source: WorldSource) => sourceAllowed(source,true),
       read: (source: WorldSource) => workspace.queries.ownedResource(worldId, source.resourceId)?.version === source.version && sourceAllowed(source),
       beforeRequest: (evidence: WorldEvidence[]) => {
         verifyIssued();

@@ -1024,7 +1024,7 @@ test('只读搜索仅开放读取工具，命中后新增保护会阻止交付',
   const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
     const raw = String(init?.body);
     const tools = JSON.parse(raw).tools.map((t: { function: { name: string } }) => t.function.name);
-    assert.deepEqual(tools.sort(), ['read_version', 'search_wiki', 'search_world']);
+    assert.deepEqual(tools.sort(), ['query_text', 'query_wiki', 'read_version', 'search_wiki', 'search_world']);
     if (++turn === 1) return toolCall('find', 'search_wiki', { query: '伊莱恩' });
     assert.ok(raw.includes(row.id) && !raw.includes(other.id));
     service.action({ type: 'protection.set', target: { kind: 'object', id: row.id }, enabled: true, expectedVersion: 0 });
@@ -1042,6 +1042,250 @@ test('只读搜索仅开放读取工具，命中后新增保护会阻止交付',
     assert.ok(task.needed.some(i => i.protection));
     assert.ok(!JSON.stringify(task).includes('需要拦截'));
   } finally { await service.stop(); await f.close(); }
+});
+
+async function queryFixture(read: 'allow' | 'ask' | 'deny' = 'allow') {
+  const f = await fixture();
+  const sessionId = crypto.randomUUID();
+  const sent: string[] = [];
+  const replies: (() => Response)[] = [];
+  const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
+    sent.push(String(init?.body));
+    const reply = replies.shift();
+    assert.ok(reply, '不应发出额外请求');
+    return reply();
+  });
+  const service = new Collaboration(f.store.db, f.repo, undefined, model);
+  service.action({ type: 'session.create', id: sessionId, name: '分页查阅' });
+  service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy: {
+    configured: true, initiative: 'advance', contribution: 'organize',
+    permissions: { read, create: 'deny', modify: 'deny', delete: 'deny', save: 'deny', apply: 'deny' },
+  } });
+  function run(sources: {resourceId: string; version: number; range?: {start: number; end: number}}[] = []) {
+    const id = crypto.randomUUID();
+    service.action({ type: 'task.world-agent', id, sessionId, request: {
+      worldId: f.worldId, delivery: 'read', prompt: '查找获准的资料。', sources, objects: [], expectedModelRevision: 0,
+    } });
+    return id;
+  }
+  async function complete(sources?: Parameters<typeof run>[0]) {
+    const task = await waitFor(service, run(sources), 'completed');
+    assert.equal(task.worldAgent?.executor, 'agents-sdk-v1');
+    assert.ok(task.worldAgent.reply);
+    return task.worldAgent.reply;
+  }
+  function protect(kind: 'object' | 'resource', id: string) {
+    service.action({ type: 'protection.set', target: { kind, id }, enabled: true, expectedVersion: 0 });
+  }
+  function output() {
+    return JSON.stringify([sent, service.read().tasks, service.log.export('full', service.tasks())]);
+  }
+  return { ...f, service, replies, sent, protect, run, complete, output,
+    async close() { await service.stop(); await f.close(); } };
+}
+
+const wikiPage = { query: '北岬', id: null, fields: [], locationId: null, relation: null, source: null, offset: 0, detailOffset: null };
+const textPage = { query: '渡口', mode: 'all', offset: 0, resourceId: null, version: null };
+
+test('query_wiki 只在可读结果内翻页，组合零值、否和有向关系，排除未知、同名和反向', async () => {
+  const f = await queryFixture();
+  try {
+    const { repo, worldId } = f;
+    const loss = crypto.randomUUID(), retired = crypto.randomUUID();
+    repo.execute(command(repo.read(), worldId, [
+      { type: 'definition.put', definition: { id: loss, scope: worldId, name: '失守次数', type: 'number', marks: [], constraints: {} } },
+      { type: 'definition.put', definition: { id: retired, scope: worldId, name: '退役', type: 'boolean', marks: [], constraints: {} } },
+    ]));
+    function add(title: string, fields: Record<string, unknown[]> = {}) {
+      const entry = newObject(repo.read(), worldId, title, 'entry', [], [], false, undefined, undefined, fields);
+      repo.execute(entry.command);
+      return entry.id;
+    }
+    const order = add('骑士团');
+    const values = { [loss]: [0], [retired]: [false] };
+    const hidden = add('北岬雪线禁阅', values);
+    f.protect('object', hidden);
+    const unknown = add('北岬09', { [loss]: [0] });
+    const reverse = add('北岬01', values);
+    const others = Array.from({ length: 6 }, (_, i) => add('北岬0' + (i + 2), { [loss]: [1], [retired]: [false] }));
+    const target = add('北岬09', values);
+    for (const id of [hidden, unknown, reverse, target]) {
+      const ends = id === reverse ? [order, id] : [id, order];
+      repo.execute(newObject(repo.read(), worldId, '受训于', 'relation', [ends[0]!], [ends[1]!]).command);
+    }
+    const foreign = newObject(repo.read(), f.otherWorld, '北岬外传', 'entry');
+    repo.execute(foreign.command);
+    const baseline = repo.read().revision;
+    for (const offset of [0, 4, 8]) f.replies.push(() => toolCall('page' + offset, 'query_wiki', { ...wikiPage, offset }));
+    f.replies.push(() => toolCall('filter', 'query_wiki', { ...wikiPage,
+      fields: [{ name: '失守次数', value: 0 }, { name: '退役', value: false }],
+      relation: { name: '受训于', otherId: order, direction: 'out' },
+    }), () => frame({ content: '已按条件核实。' }, 'stop'));
+    const reply = await f.complete();
+    const pages = reply.coverage?.filter(c => c.kind === 'wiki') ?? [];
+    assert.deepEqual(pages.map(p => [p.offset, p.next, p.ids.length]), [[0,4,4],[4,8,4],[8,null,1],[0,null,1]]);
+    assert.deepEqual(new Set(pages.slice(0,3).flatMap(p => p.ids)), new Set([unknown, reverse, ...others, target]));
+    assert.deepEqual(pages[3]!.ids, [target]);
+    assert.ok(!pages[0]!.ids.includes(target));
+    assert.deepEqual(new Set(reply.matches?.filter(m => m.title === '北岬09').map(m => m.id)), new Set([target, unknown]));
+    const raw = f.output();
+    assert.doesNotMatch(raw, /雪线禁阅|北岬外传/);
+    assert.ok(!raw.includes(hidden) && !raw.includes(foreign.id));
+    assert.equal(repo.read().revision, baseline);
+  } finally { await f.close(); }
+});
+
+test('query_text 分开核对双链、文字提及和版本，选段外与受保护资料不进模型、任务或日志', async () => {
+  const f = await queryFixture();
+  try {
+    const first = '[[渡口]]、[[编号|渡口]]。';
+    const selected = first + '渡口在西岸。';
+    const text = selected + '渡口外侧禁阅。';
+    const file = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [
+      { type: 'resource.put', id: file, worldId: f.worldId, path: '资料/航道.md', mime: 'text/markdown', content: encodeText(text) },
+      { type: 'resource.put', id: crypto.randomUUID(), worldId: f.worldId, path: '资料/渡口秘闻.md', mime: 'text/markdown', content: encodeText('渡口' + protectedText) },
+    ]));
+    const secret = f.repo.read().resources.find(r => r.path === '资料/渡口秘闻.md')!;
+    f.protect('resource', secret.id);
+    f.replies.push(() => toolCall('link', 'query_text', { ...textPage, mode: 'link' }),
+      () => toolCall('mention', 'query_text', { ...textPage, mode: 'mention', resourceId:file, version:1 }),
+      () => frame({ content: '已核对。' }, 'stop'));
+    const reply = await f.complete([{ resourceId:file, version:1, range:{ start:0, end:selected.length } }]);
+    assert.deepEqual(reply.coverage?.map(c => [c.mode,c.next]), [['link',null],['mention',null]]);
+    assert.deepEqual(reply.evidence.map(e => e.excerpt), ['[[渡口]]','[[编号|渡口]]','渡口']);
+    for (const evidence of reply.evidence) {
+      assert.equal(evidence.resourceId, file);
+      assert.equal(evidence.version, 1);
+      assert.ok(evidence.start >= 0 && evidence.end <= selected.length);
+      assert.equal(evidence.excerpt, text.slice(evidence.start, evidence.end));
+    }
+    const raw = f.output();
+    assert.ok(!raw.includes(secret.id) && !raw.includes(protectedText));
+    assert.doesNotMatch(raw, /渡口秘闻|外侧禁阅/);
+  } finally { await f.close(); }
+});
+
+test('query_text 重查使用编辑、撤回和删除后的当前索引，旧版本不冒充现行依据', async () => {
+  const f = await queryFixture();
+  try {
+    const { repo, service, worldId, approved } = f;
+    async function hits(query:string, version:number | null = null) {
+      f.replies.push(() => toolCall('lookup', 'query_text', { ...textPage, query, resourceId:approved, version }),
+        () => frame({ content:'已核对。' }, 'stop'));
+      return (await f.complete()).evidence.map(e => [e.excerpt,e.version]);
+    }
+    assert.deepEqual(await hits('协会'), [['协会',1]]);
+    const original = repo.read().resources.find(r => r.id === approved)!;
+    const edit = repo.execute(command(repo.read(), worldId, [resourceChange(original, encodeText('新港资料'), 'text/markdown')]));
+    assert.deepEqual(await hits('协会'), []);
+    assert.deepEqual(await hits('新港', 1), []);
+    assert.deepEqual(await hits('新港', 2), [['新港',2]]);
+    const request = {worldId, operationId:crypto.randomUUID(), scope:{kind:'operation',id:edit.operationId}};
+    const preview = recover(repo,service.read(),request);
+    assert.ok(preview.token, JSON.stringify(preview.blockers));
+    recover(repo,service.read(),{...request,confirm:preview.token});
+    assert.deepEqual(await hits('新港'), []);
+    assert.deepEqual(await hits('协会'), [['协会',3]]);
+    repo.execute(command(repo.read(), worldId, [{type:'resource.delete', id:approved}]));
+    assert.deepEqual(await hits('协会'), []);
+  } finally { await f.close(); }
+});
+
+test('query_wiki 和 query_text 无读取授权时只请求当前世界的普通查询许可，批准后仍过滤保护', async () => {
+  for (const read of ['ask','deny'] as const) {
+    const f = await queryFixture(read);
+    try {
+      const secret = newObject(f.repo.read(), f.worldId, '北岬雪线禁阅', 'entry');
+      f.repo.execute(secret.command);
+      f.protect('object', secret.id);
+      f.protect('resource', f.protectedId);
+      const first = () => read === 'ask' ? toolCall('wiki', 'query_wiki', wikiPage)
+        : toolCall('text', 'query_text', { ...textPage, query:'协会' });
+      f.replies.push(first);
+      const id = f.run();
+      const pending = await waitFor(f.service,id,read === 'ask' ? 'waiting' : 'blocked');
+      assert.deepEqual(pending.needed.map(n => n.key), ['read:query:' + f.worldId]);
+      assert.equal(pending.needed[0]?.sessionEligible, read === 'ask');
+      if (read === 'ask') {
+        f.replies.length = 0;
+        f.replies.push(first, () => toolCall('text','query_text',{ ...textPage,query:'协会' }),
+          () => frame({content:'查阅完成。'},'stop'));
+        f.service.action({type:'task.approve',id,expectedVersion:pending.version});
+        const done = await waitFor(f.service,id,'completed');
+        assert.equal(done.worldAgent?.executor,'agents-sdk-v1');
+        assert.deepEqual(done.worldAgent.reply?.evidence.map(e => e.resourceId), [f.approved]);
+        assert.equal(done.worldAgent.reply?.coverage?.length, 2);
+      } else {
+        assert.throws(() => f.service.action({type:'task.allow-operation',id,operation:'read',expectedVersion:pending.version}));
+        f.service.action({type:'task.reject',id,expectedVersion:pending.version});
+        assert.equal(f.service.task(id).status,'cancelled');
+      }
+      assert.doesNotMatch(f.output(), /雪线禁阅|青铜暗纹|私密文件/);
+    } finally { await f.close(); }
+  }
+});
+
+test('query_text 用尽工具额度只交付已查范围，不再读取第七页', async () => {
+  const f = await queryFixture();
+  try {
+    const id = crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(), f.worldId, [
+      { type: 'resource.put', id, worldId:f.worldId, path:'资料/地图.md', mime:'text/markdown', content:encodeText('渡口。'.repeat(30)) },
+    ]));
+    for (let offset = 0; offset <= 24; offset += 4)
+      f.replies.push(() => toolCall('page' + offset, 'query_text', { ...textPage, offset }));
+    const reply = await f.complete();
+    assert.deepEqual(reply.coverage?.map(c => c.next), [4,8,12,16,20,24]);
+    assert.match(reply.message, /上限|额度|预算|部分/);
+    assert.deepEqual(reply.evidence.map(e => e.start), Array.from({ length:24 }, (_, i) => i * 3));
+    assert.ok(f.sent.length <= 7);
+    const task = f.service.tasks().at(-1)!;
+    assert.equal(task.worldAgent?.executor, 'agents-sdk-v1');
+    assert.equal(task.worldAgent.toolProgress?.calls, 6);
+  } finally { await f.close(); }
+});
+
+test('query_wiki 交付前新增保护，不能返回已失去授权的条目或回复', async () => {
+  const f = await queryFixture();
+  try {
+    const entry = newObject(f.repo.read(), f.worldId, '北岬旧城', 'entry');
+    f.repo.execute(entry.command);
+    f.replies.push(() => toolCall('find', 'query_wiki', wikiPage), () => {
+      f.protect('object', entry.id);
+      return frame({ content:'不可交付的旧城回复' }, 'stop');
+    });
+    const pending = await waitFor(f.service, f.run(), 'waiting');
+    assert.ok(f.sent[1]!.includes(entry.id));
+    assert.ok(pending.needed.some(item => item.protection && item.target?.id === entry.id));
+    assert.doesNotMatch(JSON.stringify(f.service.read().tasks), /北岬旧城|不可交付/);
+    assert.doesNotMatch(JSON.stringify(f.service.log.export('full', f.service.tasks())), /北岬旧城|不可交付/);
+    assert.equal(f.sent.length, 2);
+  } finally { await f.close(); }
+});
+
+test('query_text 失败后继续前复核缓存证据的保护和版本，不重复发送已失效原文', async () => {
+  for (const protect of [true, false]) {
+    const f = await queryFixture();
+    try {
+      f.replies.push(() => toolCall('find', 'query_text', { ...textPage, query: '协会' }), () => new Response('', {status:503}));
+      const id = f.run();
+      const failed = await waitFor(f.service, id, 'failed');
+      assert.equal(failed.retryable, true);
+      assert.ok(f.sent[1]!.includes('协会'));
+      assert.equal(failed.worldAgent?.executor, 'agents-sdk-v1');
+      assert.ok(failed.worldAgent.restoredEvidence?.some(e => e.resourceId === f.approved));
+      if (protect) f.protect('resource', f.approved);
+      else {
+        const state = f.repo.read(), file = state.resources.find(r => r.id === f.approved)!;
+        f.repo.execute(command(state, f.worldId, [resourceChange(file, encodeText('修订后的航海图'), 'text/markdown')]));
+      }
+      f.service.action({ type:'task.resume', id, expectedVersion:failed.version });
+      const stopped = await waitFor(f.service, id, protect ? 'waiting' : 'conflict');
+      assert.equal(f.sent.length, 2);
+      assert.doesNotMatch(JSON.stringify(stopped), /协会/);
+    } finally { await f.close(); }
+  }
 });
 
 test('正文修订要求精确来源、独占正文、授权与唯一任务，重启后只采纳第二个年份', async () => {

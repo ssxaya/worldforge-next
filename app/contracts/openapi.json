@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.32.0",
+    "version": "1.33.0",
     "description": "支持手工世界、Wiki 正文逐处修订与按选择采纳、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -3601,6 +3601,73 @@
                                   "reply": {
                                     "type": "object",
                                     "properties": {
+                                      "coverage": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "key": {
+                                              "type": "string"
+                                            },
+                                            "query": {
+                                              "type": "string"
+                                            },
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "wiki",
+                                                "text"
+                                              ]
+                                            },
+                                            "mode": {
+                                              "type": "string",
+                                              "enum": [
+                                                "all",
+                                                "link",
+                                                "mention"
+                                              ]
+                                            },
+                                            "offset": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "next": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "ids": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              }
+                                            },
+                                            "partial": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "key",
+                                            "query",
+                                            "kind",
+                                            "offset",
+                                            "next",
+                                            "ids",
+                                            "partial"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
                                       "wiki": {
                                         "type": "object",
                                         "properties": {
@@ -9627,6 +9694,73 @@
                                   "reply": {
                                     "type": "object",
                                     "properties": {
+                                      "coverage": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "key": {
+                                              "type": "string"
+                                            },
+                                            "query": {
+                                              "type": "string"
+                                            },
+                                            "kind": {
+                                              "type": "string",
+                                              "enum": [
+                                                "wiki",
+                                                "text"
+                                              ]
+                                            },
+                                            "mode": {
+                                              "type": "string",
+                                              "enum": [
+                                                "all",
+                                                "link",
+                                                "mention"
+                                              ]
+                                            },
+                                            "offset": {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            "next": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "integer",
+                                                  "minimum": 0,
+                                                  "maximum": 9007199254740991
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "ids": {
+                                              "type": "array",
+                                              "items": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              }
+                                            },
+                                            "partial": {
+                                              "type": "boolean"
+                                            }
+                                          },
+                                          "required": [
+                                            "key",
+                                            "query",
+                                            "kind",
+                                            "offset",
+                                            "next",
+                                            "ids",
+                                            "partial"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
                                       "wiki": {
                                         "type": "object",
                                         "properties": {

@@ -6,7 +6,7 @@ import { API_VERSION } from '../../contracts/api.ts';
 import { AppError } from '../core/errors.ts';
 
 type Run = AgentLogExport['runs'][number];
-type Entry = { run: Run; events: string[]; size: number };
+type Entry = { redacted?: boolean; run: Run; events: string[]; size: number };
 type Scope = { log: AgentLog; taskId?: string; provider: string; revision: number; model: string; entry?: Entry };
 const context = new AsyncLocalStorage<Scope>();
 const now = () => new Date().toISOString();
@@ -57,8 +57,18 @@ export class AgentLog {
     return entry;
   }
 
+  // A tool result can already be in the SDK trace when its protection changes.
+  // Retain timing and counts, never replay the discarded input on a later retry.
+  redactTask(taskId: string) {
+    for (const entry of this.entries) if (entry.run.taskId === taskId) {
+      this.size -= entry.size;
+      entry.events.length = entry.size = 0;
+      entry.redacted = entry.run.truncated = true;
+    }
+  }
+
   append(entry: Entry, event: string, data: unknown) {
-    if (!this.entries.includes(entry)) return;
+    if (entry.redacted || !this.entries.includes(entry)) return;
     try {
       let json = serialize(event, data);
       if (Buffer.byteLength(json) > maxEventBytes) {

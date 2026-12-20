@@ -51,7 +51,7 @@ export function EvidenceList({ evidence, navigate }: { evidence: WorldEvidence[]
       <a className="source-link break-all" href={item.objectId ? pathFor(item.worldId, 'wiki', item.objectId) : pathFor(item.worldId, 'space', item.resourceId, item.version, item)} onClick={navigate ? event => {
         if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         event.preventDefault(); navigate(event.currentTarget.hash);
-      } : undefined}>{item.path} · v{item.version}</a>
+      } : undefined}>{item.path} · v{item.version} · 字符 {item.start + 1}–{item.end}{item.objectId && ' · 查看当前条目'}</a>
       <blockquote className="live-notes mt-1 whitespace-pre-wrap">{item.excerpt}</blockquote>
     </li>)}
   </ul>;

@@ -649,6 +649,7 @@ export class Collaboration {
   // command, inserted before the completion event can expose a clickable proposal.
   private finishWorldTurn(id: string, patch: Partial<AgentTask>) {
     const work = patch.worldAgent;
+    if (patch.needed?.some(item => item.operation === 'read' && item.protection)) this.log.redactTask(id);
     if (patch.status !== 'completed' || work?.executor !== 'agents-sdk-v1' ||
         !work.request.delivery || !work.reply || !(work.reply.wiki || work.reply.wikiRevision)) {
       this.putTask(id, patch);
@@ -684,15 +685,16 @@ export class Collaboration {
       // this proposal. Write grants and later protection versions never match.
       const grants = prepared.reads.flatMap(target => {
         const key = 'read:' + targetKey(target);
+        const ordinary = parent.grants.includes('read:query:' + work.request.worldId) ? [key] : [];
         const scopes = ['wiki:' + state.revision];
         if (target.kind === 'resource') {
           const file = state.resources.find(r => r.id === target.id && r.worldId === work.request.worldId);
           if (file) scopes.push('resource:' + file.id + ':v' + file.version);
         }
-        return scopes.flatMap(scope => parent.grants.flatMap(g => {
+        return ordinary.concat(scopes.flatMap(scope => parent.grants.flatMap(g => {
           const prefix = key + ':' + scope;
           return g === prefix || g.startsWith(prefix + ':protection:') ? [key + g.slice(prefix.length)] : [];
-        }));
+        })));
       });
       this.save('agent_tasks', executionId, {
         id:executionId, sessionId:parent.sessionId, title:'执行 Wiki 委托', intent:'change',
@@ -734,7 +736,7 @@ export class Collaboration {
           const previous = this.tasks().filter(item => item.id !== id && item.sessionId === task.sessionId && item.status === 'completed').flatMap(item => {
             const turn = item.worldAgent;
             return turn?.executor === 'agents-sdk-v1' && turn.request.worldId === work.request.worldId && turn.modelIdentity === work.modelIdentity &&
-              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.evidence.length
+              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.coverage && !turn.reply.evidence.length
               ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
           }).slice(-4);
           await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),
