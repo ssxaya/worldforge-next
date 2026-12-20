@@ -16,6 +16,15 @@ export function matchesComposite(command:string, edit:WikiEditProposal, state:Wo
   request:WorldAgentRequest, readBody?:(world:string,id:string,version:number)=>string) {
   if (edit.basis !== 'user' || edit.revision !== state.revision || !safe(edit.title)) return false;
   const {worldId,objects} = request;
+  if (edit.input.action==='space') {
+    const {op,path,text,targetId}=edit.input;
+    if (objects.length || path && !safe(path)) return false;
+    const file=state.resources.find(r=>r.id===targetId&&r.worldId===worldId&&r.space);
+    if(op==='save')return !!path && !!text && command==='将以下原文保存到'+path+'：'+text;
+    if(!file || !safe(file.path) || state.resources.filter(r=>r.worldId===worldId&&r.path===file.path).length!==1)return false;
+    if(op==='archive'||op==='delete')return command===(op==='archive'?'归档':'删除')+'空间文件'+file.path;
+    return (op==='move'||op==='copy')&&command==='把空间文件'+file.path+(op==='move'?'移动到':'复制到')+path;
+  }
   if (edit.input.action==='batch') {
     const {fill,definition,edits,identities}=edit.input;
     if (edit.input.template || !fill || definition || edits.length || identities.length || objects.length ||

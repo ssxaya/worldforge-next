@@ -87,9 +87,13 @@ export interface BatchInput {
   definition:{op:'create'|'alter'|'delete';id:string|null;name:string;type:'number'|'text'|'boolean'|'choice';
     comment:string|null;constraints:string|null;replace:{from:string;to:string}[]}|null;
 }
+export interface SpaceInput {
+  action:'space';op:'save'|'move'|'copy'|'replace'|'archive'|'delete';
+  targetId:string|null;version:number|null;path:string|null;text:string|null;
+}
 export interface WikiEditProposal {
   revision:number; entryId:string; title:string; basis:WikiProposal['basis']; reason:string;
-  input:CompositeInput | IdentityInput | BatchInput; notes?:string[];
+  input:CompositeInput | IdentityInput | BatchInput | SpaceInput; notes?:string[];
   items:{id:string;label:string;before:string;after:string}[];
 }
 
@@ -108,7 +112,7 @@ export type WorldAgentWork = {
   completedLookups?: WorldLookup[];
   checkDeclined?: true;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
-  reply?: { edit?: WikiEditProposal; coverage?: QueryCoverage[]; wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
+  reply?: { historyHits?:{revision:number;operationId:string}[];graphIds?:string[]; edit?: WikiEditProposal; coverage?: QueryCoverage[]; wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {
   executor: 'typescript-check-v1';
   modelIdentity: string;

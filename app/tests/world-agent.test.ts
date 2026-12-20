@@ -1024,7 +1024,7 @@ test('只读搜索仅开放读取工具，命中后新增保护会阻止交付',
   const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
     const raw = String(init?.body);
     const tools = JSON.parse(raw).tools.map((t: { function: { name: string } }) => t.function.name);
-    assert.deepEqual(tools.sort(), ['query_text', 'query_wiki', 'read_version', 'search_wiki', 'search_world']);
+    assert.deepEqual(tools.sort(), ['inspect_world', 'query_text', 'query_wiki', 'read_version', 'search_wiki', 'search_world']);
     if (++turn === 1) return toolCall('find', 'search_wiki', { query: '伊莱恩' });
     assert.ok(raw.includes(row.id) && !raw.includes(other.id));
     service.action({ type: 'protection.set', target: { kind: 'object', id: row.id }, enabled: true, expectedVersion: 0 });

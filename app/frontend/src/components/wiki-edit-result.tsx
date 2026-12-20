@@ -22,7 +22,8 @@ export function WikiEditResult({ proposal, task, worldId, navigate }: {
   const sending = useRef(false);
   const selected = editable ? chosen : attempt?.wikiEdit?.selectedItems;
   const all = chosen.length === proposal.items.length;
-  const removed = proposal.input.action==='identity' && ['delete','unlink'].includes(proposal.input.op);
+  const file=proposal.input.action==='space';
+  const removed = proposal.input.action==='space' && proposal.input.op==='delete' || proposal.input.action==='identity' && ['delete','unlink'].includes(proposal.input.op);
   const target = attempt?.receipt && removed ? undefined : attempt?.receipt ? attempt.wikiEdit?.entryId : proposal.input.targetId;
   const dirty = () => proposal.input.action==='batch' ?
     task.worldAgent?.executor==='agents-sdk-v1' && task.worldAgent.reply?.wikiReads?.some(t=>t.kind==='object'&&context?.dirty(t.id))
@@ -80,10 +81,10 @@ export function WikiEditResult({ proposal, task, worldId, navigate }: {
       <Button size="sm" disabled={busy || !chosen.length} onClick={() => void apply()}>采纳 {chosen.length} 项</Button>
       {context && <Button size="sm" variant="outline" disabled={busy || !chosen.length} onClick={rework}>返工所选</Button>}
     </div>}
-    {target && <a className="source-link" href={pathFor(worldId,'wiki',target)} onClick={e => {
+    {target && <a className="source-link" href={pathFor(worldId,file?'space':'wiki',target)} onClick={e => {
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       e.preventDefault(); navigate(e.currentTarget.hash);
-    }}>{attempt?.receipt ? '打开已保存的条目' : '打开原条目'}</a>}
+    }}>{file ? '打开空间文件' : attempt?.receipt ? '打开已保存的条目' : '打开原条目'}</a>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

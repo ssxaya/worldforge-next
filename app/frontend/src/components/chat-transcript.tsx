@@ -9,6 +9,8 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText } from '../workspace-data.ts';
 import { statuses } from './live-collaboration.tsx';
 import { RevisionResult } from './revision-result.tsx';
+import { focusGraph } from './graph-focus.ts';
+import { RecoveryButton } from './recovery.tsx';
 import { WikiEditResult } from './wiki-edit-result.tsx';
 import { WikiDelivery, wikiAttempt } from './wiki-delivery.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
@@ -125,6 +127,14 @@ function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask 
   }
   return <>
     <SearchCoverage coverage={reply.coverage} />
+    {!!reply.graphIds?.length && <Button size="sm" variant="outline" onClick={()=>{
+      focusGraph(worldId,reply.graphIds!);
+      navigate(pathFor(worldId,'wiki','graph'));
+    }}>查看相关关系图</Button>}
+    {!!reply.historyHits?.length && <details open><summary>相关变更 · {reply.historyHits.length}</summary>
+      {reply.historyHits.map(hit=><RecoveryButton key={hit.operationId} worldId={worldId} origin={'修订 '+hit.revision}
+        label={'预览撤回修订 '+hit.revision} scope={{kind:'operation',id:hit.operationId}} />)}
+    </details>}
     {!!found?.length && <details className="chat-references" open={found.length <= 4}>
       <summary>助手查阅的条目 · {found.length}</summary>
       <ul>{found.map(item => <li key={item.id}>

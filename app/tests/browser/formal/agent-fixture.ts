@@ -15,12 +15,13 @@ export async function withAgent(page:Page,request:APIRequestContext,testInfo:Tes
       res.end('data: '+JSON.stringify({choices:[{delta,finish_reason:next ? 'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
     });
     await new Promise<void>(resolve => provider.listen(0,'127.0.0.1',resolve));
+    const baseline=await (await request.get(API.collaboration)).json() as CollaborationView;
     try {
       const address = provider.address();
       if (!address || typeof address === 'string') throw new Error('Missing port');
       const previous = await (await request.get('/api/agent/model')).json();
       expect((await request.put('/api/agent/model',{data:{provider:'custom',baseUrl:'http://127.0.0.1:'+address.port,
-        model:'edit-test',noApiKey:true,expectedRevision:previous.revision}})).ok()).toBe(true);
+        model:'edit-test',apiKey:'fixture-key',expectedRevision:previous.revision}})).ok()).toBe(true);
       const current = await (await request.get(API.collaboration)).json() as CollaborationView;
       expect((await request.post('/api/agent/actions',{data:{type:'policy.update',expectedVersion:current.defaults.version,
         policy:{configured:true,initiative:'respond',contribution:'organize',permissions:{read:'allow',create:'allow',
@@ -38,7 +39,10 @@ export async function withAgent(page:Page,request:APIRequestContext,testInfo:Tes
       await input.press('Enter');
       await verify();
     } finally {
+      const {version,...policy}=baseline.defaults;
+      const restore=await request.post('/api/agent/actions',{data:{type:'policy.update',expectedVersion:version+1,policy:{...policy,configured:true}}});
       provider.closeAllConnections();
       await new Promise<void>(resolve => provider.close(() => resolve()));
+      expect(restore.ok()).toBe(true);
     }
 }

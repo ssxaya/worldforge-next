@@ -38,3 +38,9 @@ export const batchInput=z.strictObject({
     constraints:z.string().max(4000).nullable().describe('完整约束 JSON 或 null 保持已有约束。'),
     replace:z.array(z.strictObject({from:z.string(),to:z.string()})).max(300)}).nullable(),
 });
+
+export const spaceInput=z.strictObject({
+  action:z.literal('space'),op:z.enum(['save','move','copy','replace','archive','delete']),
+  targetId:z.uuid().nullable(),version:z.int().positive().nullable(),path:z.string().trim().min(1).max(500).nullable(),
+  text:z.string().min(1).max(32000).nullable(),
+});

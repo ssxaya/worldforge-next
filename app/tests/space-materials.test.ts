@@ -1,3 +1,7 @@
+import { compileSpace } from '../backend/server/agent-space.ts';
+import type { SpaceInput } from '../contracts/world-agent.ts';
+import { recover } from '../backend/server/recovery.ts';
+import { initialPolicy } from '../backend/core/authorization.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -179,4 +183,40 @@ test('semantic search binds the displayed service, skips selected ranges and reu
     server.close();
     db.close();
   }
+});
+
+test('删除分块原件后仅从确认过的历史恢复相同身份和字节',t=>{
+  const {db,repo,worldId,stage}=workspace();t.after(()=>db.close());
+  const bytes=Buffer.from('旧日志'.repeat(140000)),file=stage(bytes,'旧稿/日志.md');
+  repo.execute(command(repo.read(),worldId,[file]));
+  const removal=command(repo.read(),worldId,[{type:'resource.delete',id:file.id}]);
+  repo.execute(removal);
+  assert.ok(!repo.read().resources.some(r=>r.id===file.id));
+  assert.equal(repo.queries.resourceVersion(worldId,file.id,1).hash,file.blobHash);
+  assert.throws(()=>repo.queries.resourceVersion(randomUUID(),file.id,1));
+  const view={eventId:0,defaults:initialPolicy(),sessions:[],tasks:[],protections:[]};
+  const request={worldId,operationId:randomUUID(),scope:{kind:'operation' as const,id:removal.operationId}};
+  const preview=recover(repo,view,request);
+  assert.ok(preview.token,JSON.stringify(preview.blockers));
+  assert.ok(recover(repo,view,{...request,confirm:preview.token}).receipt);
+  assert.equal(repo.queries.resourceVersion(worldId,file.id,2).hash,file.blobHash);
+  assert.ok(repo.blobs.bytes(worldId,file.blobHash).equals(bytes));
+});
+
+test('分块原件复制只复用本世界已读版本，更新保留老版本，保护和路径冲突阻断',t=>{
+  const {db,repo,worldId,stage}=workspace();t.after(()=>db.close());
+  const file=stage(Buffer.from('旧稿'.repeat(180000)),'旧稿/原文.md');
+  repo.execute(command(repo.read(),worldId,[file]));
+  const input:SpaceInput={action:'space',op:'copy',targetId:file.id,version:1,path:'存档/原文.md',text:null};
+  const plan=(part:Partial<SpaceInput>={},allow=true)=>compileSpace(repo,repo.read(false),worldId,{...input,...part},()=>allow,randomUUID());
+  assert.throws(()=>plan({},false));
+  assert.throws(()=>plan({path:file.path}));
+  const copy=plan();
+  assert.throws(()=>repo.prepare(copy.command,{actor:'agent',taskId:randomUUID()}));
+  repo.execute(copy.command);
+  assert.equal(repo.queries.resourceVersion(worldId,copy.entryId,1).hash,file.blobHash);
+  repo.execute(plan({op:'replace',path:null,text:'新稿'}).command);
+  assert.equal(repo.queries.resourceVersion(worldId,file.id,1).hash,file.blobHash);
+  assert.throws(()=>plan());
+  assert.equal(repo.queries.resourceVersion(worldId,file.id,2).content,Buffer.from('新稿').toString('base64'));
 });

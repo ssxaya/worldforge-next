@@ -1,5 +1,6 @@
 import { BatchError,compileBatch } from './wiki-batch.ts';
-import { batchInput,identityInput } from '../core/composite-input.ts';
+import {compileSpace} from './agent-space.ts';
+import { batchInput,identityInput,spaceInput } from '../core/composite-input.ts';
 import { compileIdentity } from './wiki-identity.ts';
 import { compositeInput, compileComposite, selectComposite } from './wiki-composite.ts';
 import { canonical } from '../core/model.ts';
@@ -25,9 +26,13 @@ const proposal = z.strictObject({
 });
 const editInput = compositeInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
 const identityTool = identityInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
+const spaceTool=spaceInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
+const inspectTool=z.strictObject({area:z.enum(['files','history','graph']),query:z.string().max(200),
+  ids:z.array(z.uuid()).max(12),offset:z.int().nonnegative()});
 const batchTool=batchInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason,mode:z.enum(['append','finish','replace'])});
 function compilePlan(repo:WorkspaceRepository,state:WorkspaceState,worldId:string,input:WikiEditProposal['input'],
   allow:(t:Target)=>boolean,evidence:WorldEvidence[],seed:string,selected?:string[]) {
+  if (input.action==='space') return compileSpace(repo,state,worldId,input,allow,seed);
   if (input.action==='batch') return compileBatch(repo,state,worldId,input,allow,evidence,seed,selected);
   if (input.action==='identity') return compileIdentity(repo,state,worldId,input,allow,seed);
   return compileComposite(repo,state,worldId,input,allow,evidence,seed);
@@ -49,6 +54,34 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   const matches = new Map<string, WikiMatch>();
   let wiki: WikiProposal | undefined;
   let edit: WikiEditProposal | undefined;
+  let historyHits:{revision:number;operationId:string}[]|undefined,graphIds:string[]|undefined;
+  const files=new Map<string,number>();
+  function inspect({area,query,ids,offset}:z.infer<typeof inspectTool>) {
+    const probe=(t:Target)=>allow([t],'wiki:'+state.revision,state,true);
+    if(area==='files'){
+      const list=state.resources.filter(r=>r.worldId===worldId&&r.space&&r.path.includes(query)&&(!ids.length||ids.includes(r.id))
+        &&probe({kind:'resource',id:r.id})&&repo.queries.resourceReferenceOwners(worldId,r.id).every(id=>probe({kind:'object',id})));
+      const entries=list.slice(offset,offset+12).map(r=>{
+        if(!readable({kind:'resource',id:r.id}))throw stale();
+        for(const id of repo.queries.resourceReferenceOwners(worldId,r.id))if(!readable({kind:'object',id}))throw stale();
+        files.set(r.id,r.version);
+        return {id:r.id,path:r.path,version:r.version};
+      });
+      return JSON.stringify({entries,next:list.length>offset+12?offset+12:null,scope:'只列已授权文件，尚未读取内容'});
+    }
+    if(!ids.length || ids.some(id=>!matches.has(id)&&!files.has(id)))return reject('先查阅对应对象。');
+    if(area==='graph'){
+      if(ids.some(id=>!matches.has(id)))return reject('请提供图谱对象。');
+      graphIds=ids;
+      return JSON.stringify({status:'可在聊天中打开聚焦视图，不改变事实'});
+    }
+    const records=repo.history().filter(r=>r.worldId===worldId&&r.changes.some(c=>ids.includes(c.id)));
+    const page=records.slice(offset,offset+8).map(({revision,operationId,actor,createdAt,changes})=>({
+      revision,operationId,actor,createdAt,affected:changes.filter(c=>ids.includes(c.id)).map(c=>c.id),
+    }));
+    historyHits=page.map(({revision,operationId})=>({revision,operationId}));
+    return JSON.stringify({page,next:records.length>offset+8?offset+8:null});
+  }
   let pending:z.infer<typeof batchTool>|undefined;
   function batch(part:z.infer<typeof batchTool>,evidence:WorldEvidence[]) {
     const prior=part.mode==='replace'?undefined:pending;
@@ -64,12 +97,13 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     if (edit) pending=undefined;
     return reply;
   }
-  function compose({basis,reason,...input}:z.infer<typeof editInput>|z.infer<typeof identityTool>|Omit<z.infer<typeof batchTool>,'mode'>, evidence:WorldEvidence[]) {
+  function compose({basis,reason,...input}:z.infer<typeof editInput>|z.infer<typeof identityTool>|z.infer<typeof spaceTool>|Omit<z.infer<typeof batchTool>,'mode'>, evidence:WorldEvidence[]) {
     if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
     if (pending && input.action!=='batch') return reject('已有待完成的批量计划。');
     if (input.action==='batch' && [...input.edits,...input.identities].some(a=>a.targetId&&!matches.has(a.targetId)))
       return reject('请先查阅指定的对象。');
-    if (input.targetId && !matches.has(input.targetId)) return reject('请先查阅目标条目。');
+    if (input.action==='space'&&input.targetId&&files.get(input.targetId)!==input.version) return reject('请先使用 inspect_world 查阅文件编号与当前版本。');
+    if (input.action!=='space' && input.targetId && !matches.has(input.targetId)) return reject('请先查阅目标条目。');
     if (basis === 'source' && !evidence.length) return reject('请先核实来源。');
     if ((basis === 'creation' || basis === 'inference') && !['expand','create'].includes(task.policy?.contribution ?? ''))
       return reject('整理模式不能自行推断或创作。');
@@ -197,7 +231,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
       ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
     return JSON.stringify({ status: 'proposed' });
   }
-  return { reference, verify, query, batch, compose, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+  return { reference, verify, query, inspect, batch, compose, search, propose, revise, result: () => ({ ...(historyHits?{historyHits}:{}),...(graphIds?{graphIds}:{}), ...(matches.size ? { matches: [...matches.values()] } : {}),
     ...(edit ? {edit,wikiReads:[...issued.values()]} : {}),
     ...(wikiRevision ? { wikiRevision, wikiReads: [...issued.values()] } : {}),
     ...(wiki ? { wiki, wikiReads: [...issued.values()] } : {}) }) };
@@ -231,7 +265,7 @@ export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, op
         b.resourceId === resourceId && b.version === version && start <= b.start && end >= b.end)};
     });
     const command = { ...plan.command, operationId };
-    repo.prepare(command,{actor:'agent',taskId:operationId});
+    repo.prepare(command,{actor:'agent',taskId:operationId},input.action==='space'?input.targetId??undefined:undefined);
     return {command,reads,wikiEdit:{proposalId:parent.id,worldId,entryId:plan.entryId,selectedItems,ranges,
       sourceIds:[...new Set(ranges.filter(r=>r.cited).map(r=>r.resourceId))]}};
   }
@@ -294,8 +328,13 @@ export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence
     parameters: z.strictObject({ query: z.string().trim().min(1).max(160) }), errorFunction: unavailable,
     execute: ({ query }) => getWiki().search(query),
   });
-  if (searchOnly) return [search];
-  return [search, tool({
+  const inspect=tool({name:'inspect_world',description:'files 按路径列空间资料，history 按已查阅对象或文件编号查本世界变更记录并提供恢复预览，graph 指定已查阅条目供用户打开聚焦图。query 为空串或路径片段，ids 无筛选填 []，offset 从 0 起。',
+    parameters:inspectTool,errorFunction:unavailable,execute:input=>getWiki().inspect(input)});
+  if (searchOnly) return [search,inspect];
+  return [search,inspect,tool({
+    name:'propose_space',description:'先查空间文件。save 新建短文，copy 复制，move 移动或改名，archive 移到归档目录，replace 完整替换文本，delete 删除指定文件。save、copy、move 传目标路径，save、replace 传文本，除 save 外必须传原件编号和版本。其余填 null。',
+    parameters:spaceTool,errorFunction:unavailable,execute:input=>getWiki().compose(input,evidence()),
+  }),tool({
     name:'propose_batch',description:'跨对象修改。edits 和 identities 分别用组合编辑、身份操作。template 增删既有关系定义的非端点字段。fill、definition、template 不用时填 null，targetId 填 null。append 累积片段，finish 加入最后片段后试算，replace 完整替换并试算。保留各例外。',
     parameters:batchTool,errorFunction:unavailable,execute:input=>getWiki().batch(input,evidence()),
   }), tool({

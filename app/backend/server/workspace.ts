@@ -82,8 +82,8 @@ export class WorkspaceRepository {
     return { operationId: command.operationId, revision: row.revision };
   }
 
-  prepare(input: unknown, identity?: { actor: 'agent'; taskId: string } & Origin): PreparedCommand | Receipt {
-    return this.prepareCommand(input, identity);
+  prepare(input: unknown, identity?: { actor: 'agent'; taskId: string } & Origin, reuse?:string): PreparedCommand | Receipt {
+    return this.prepareCommand(input, identity,undefined,reuse);
   }
 
   /** Recovery is only called after deriving the inverse changes from stored history. */
@@ -91,7 +91,7 @@ export class WorkspaceRepository {
     return this.prepareCommand(input, undefined, recovery);
   }
 
-  private prepareCommand(input: unknown, identity?: PreparedCommand['identity'], recovery?: HistoryRecord['recovery']): PreparedCommand | Receipt {
+  private prepareCommand(input: unknown, identity?: PreparedCommand['identity'], recovery?: HistoryRecord['recovery'], reuse?:string): PreparedCommand | Receipt {
     const command = commandSchema.parse(input);
     const attachments = command.changes.filter(row => row.type === 'resource.put' && row.blobHash).length;
     if (attachments > 10000 || command.changes.length - attachments > 1000) invalid('单次最多导入一万份空间资料和一千项普通修改。');
@@ -203,7 +203,17 @@ export class WorkspaceRepository {
           const previous = byResource.get(change.id);
           if (previous && previous.worldId !== change.worldId) invalid('资源不能直接改属其他世界。');
           if (!change.path || change.path.includes('\\') || change.path.includes('\0') || change.path.split('/').some(part => !part || part === '.' || part === '..' || part.includes(':'))) invalid('资源需要世界内的相对逻辑路径。');
-          if (change.blobHash && (change.worldId !== command.worldId || identity || change.content || change.space !== true || previous?.space === false)) {
+          // Agent reuse is supplied only after re-compiling a reviewed file operation.
+          // Never trust a client-provided attachment hash or an unattached upload.
+          if (change.blobHash && identity) {
+            const source=reuse && byResource.get(reuse);
+            if (!source || !source.space || source.worldId!==command.worldId || command.changes.length!==1)
+              invalid('需要核对已授权的原件。');
+            const original=this.queries.resourceVersion(source.worldId,source.id,source.version);
+            if (original.chunked===undefined || original.hash!==change.blobHash || original.mime!==change.mime)
+              invalid('分块原件版本有变化。');
+          }
+          if (change.blobHash && (change.worldId !== command.worldId || change.content || change.space !== true || previous?.space === false)) {
             invalid('分块原件只允许用户在空间中保存。');
           }
           const bytes = Buffer.from(change.content, 'base64');

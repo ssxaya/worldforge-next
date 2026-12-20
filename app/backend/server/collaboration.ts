@@ -476,10 +476,13 @@ export class Collaboration {
     let task = this.task(id);
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
+    let reuse:string|undefined;
     if (task.wikiEdit) this.checkRevisionOwner(task);
     if (task.wikiEdit && !task.wikiEdit.selectedIds) {
       const parent = this.task(task.wikiEdit.proposalId);
       if (parent.worldAgent?.executor === 'agents-sdk-v1' && parent.worldAgent.reply?.edit) {
+        const {input}=parent.worldAgent.reply.edit;
+        if(input.action==='space') reuse=input.targetId??undefined;
         const fresh = prepareWikiEdit(this.workspace,parent,task.id,task.wikiEdit.selectedItems);
         if (parent.sessionId !== task.sessionId || canonical(fresh) !== canonical({command:task.command,reads:task.reads,wikiEdit:task.wikiEdit}))
           fail('OPERATION_CONFLICT','原委托与选择已有变化。');
@@ -501,7 +504,7 @@ export class Collaboration {
       if (!result.command) return {state:'stopped'} as const;
       task = this.task(id);
     }
-    const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id, ...taskOrigin(task, before) }) : undefined;
+    const prepared = task.command ? this.workspace.prepare(task.command, { actor: 'agent', taskId: id, ...taskOrigin(task, before) },reuse) : undefined;
     const after = prepared && 'state' in prepared ? prepared.state : before;
     const worldId = task.conversation?.worldId ?? (task.wikiEdit || task.checkEdit ? task.command?.worldId : undefined);
     const recheckOwners = worldId ? task.reads.flatMap(target =>

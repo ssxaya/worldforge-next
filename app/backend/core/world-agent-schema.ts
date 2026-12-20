@@ -1,4 +1,4 @@
-import { compositeInput, identityInput,batchInput } from './composite-input.ts';
+import { compositeInput, identityInput,batchInput,spaceInput } from './composite-input.ts';
 import { z } from 'zod';
 
 const version = z.number().int().min(1);
@@ -43,8 +43,9 @@ export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
   toolProgress: z.object({ calls: z.int().min(0).max(6), skills: z.array(z.object({ name: z.string(), version: z.int().positive() })) }).optional(),
   completedLookups: z.array(z.object({ key: z.string(), evidence: z.array(rangedSource) })).optional(),
   reply: z.object({
+    historyHits:z.array(z.strictObject({revision:z.int(),operationId:z.uuid()})).optional(),graphIds:z.array(z.uuid()).max(12).optional(),
     edit:z.strictObject({
-      revision:z.int(),entryId:z.uuid(),title:z.string(),basis:wikiProposal.shape.basis,reason:z.string(),input:z.union([compositeInput,identityInput,batchInput]),notes:z.array(z.string()).optional(),
+      revision:z.int(),entryId:z.uuid(),title:z.string(),basis:wikiProposal.shape.basis,reason:z.string(),input:z.union([compositeInput,identityInput,batchInput,spaceInput]),notes:z.array(z.string()).optional(),
       items:z.array(z.strictObject({id:z.string(),label:z.string(),before:z.string(),after:z.string()})).min(1),
     }).optional(),
     coverage: z.array(z.strictObject({
