@@ -67,6 +67,7 @@ export const agentActionSchema = z.discriminatedUnion('type', [
   creationAdoptionSchema.extend({ type: z.literal('task.adopt'), id: z.string().uuid() }).strict(),
   z.strictObject({ type: z.literal('task.rework'), id: z.uuid(), request: reworkSchema }),
   z.object({ type: z.literal('task.allow-operation'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative(), operation: z.enum(operations) }).strict(),
+  z.strictObject({type:z.literal('task.exclude-source'),id:z.uuid(),expectedVersion:z.int().nonnegative(),resourceId:z.uuid()}),
   z.object({ type: z.literal('task.reject'), id: z.string().uuid(), expectedVersion: z.number().int().nonnegative() }).strict(),
   z.strictObject({ type:z.literal('task.resolve'), id:z.uuid(), expectedVersion:z.int().positive(), revision:z.int().nonnegative(),
     decisions:z.array(z.strictObject({key:z.string().max(90), choice:z.enum(['current','proposed','manual']), value:z.array(z.unknown()).optional()})).min(1).max(1000) }),

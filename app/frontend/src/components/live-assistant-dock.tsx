@@ -119,8 +119,8 @@ function ConversationScroll({ children }: { children: React.ReactNode }) {
 
 type AttachFiles = (limit: number, files?: File[]) => void;
 
-function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, worldName, attachFiles }: {
-  worldName: string; attachFiles: AttachFiles;
+function QuotePicker({ review,files, quotes, limit, locked, add, remove, openSpace, worldName, attachFiles }: {
+  review?:()=>void;worldName: string; attachFiles: AttachFiles;
   files: Resource[]; quotes: Quote[]; limit: number; locked: boolean;
   add(quote: Quote): void; remove(quote: Quote): void; openSpace(): void;
 }) {
@@ -157,6 +157,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
       className={section === 'space' ? 'material-picker chat-picker' : 'chat-add'} align="start" collisionPadding={10}>
       {section === 'add' ? <>
         <small>添加</small>
+        {review && <Button variant="ghost" onClick={()=>{setOpen(false);review();}}>逐份核对资料</Button>}
         <Button variant="ghost" onClick={() => setSection('local')}><Paperclip />文件和文件夹<ChevronRight /></Button>
         <Button variant="ghost" onClick={() => setSection('space')}><Library />空间<ChevronRight /></Button>
       </> : <>
@@ -167,7 +168,7 @@ function QuotePicker({ files, quotes, limit, locked, add, remove, openSpace, wor
           <small>保存到「{worldName}」的空间 · 资料/导入/</small>
           {full && <p role="status">已达到上限，请先移除部分引用。</p>}
         </> : <>
-      <strong>{limit === 12 ? '普通问答' : '阶段构思'} · 已引用 {quotes.length} / {limit} 份资料</strong>
+      <strong>{limit === 12 ? '普通问答' : limit===100?'逐份核对':'阶段构思'} · 已引用 {quotes.length} / {limit} 份资料</strong>
       {files.length ? <>
         {search}
         {!visible.length && <p>没有匹配的资料</p>}
@@ -257,15 +258,25 @@ export function LiveAssistantDock({
   const message = searching ? draft.search! : revising ? draft.revisionDraft! : draft.message;
   const changeMessage = (value: string) => edit(searching ? { search: value } : revising ? { revisionDraft: value } : { message: value });
   const quotes = draft.quotes;
-  const limit = fileLimit(worldAgent ? undefined : previousTurn?.phase);
+  const reviewing=worldAgent&&!searching&&!revising&&draft.reviewLimit!==undefined;
+  const limit = reviewing?100:fileLimit(worldAgent ? undefined : previousTurn?.phase);
   const attachable = useMemo(() => files.filter(file => file.worldId === worldId && /\.(txt|md|markdown|docx|pdf)$/i.test(file.path)), [files, worldId]);
+  const priorReview=tasks.findLast(t=>t.status==='completed'&&t.sessionId===sessionId&&
+    t.worldAgent?.executor==='agents-sdk-v1'&&t.worldAgent.review)?.worldAgent;
+  const prior=priorReview?.executor==='agents-sdk-v1'&&priorReview.request.worldId===worldId?priorReview:undefined;
+  const changed=prior?.request.sources.flatMap((s,index)=>{
+    if(prior.review?.excluded.includes(index)||s.range)return [];
+    const file=attachable.find(f=>f.id===s.resourceId&&f.version!==s.version);
+    return file?[{worldId,resourceId:file.id,version:file.version,path:file.path,text:''}]:[];
+  })??[];
   const referenceCount = quotes.length + (worldAgent ? draft.objectQuotes.length : 0);
   const [visibleQuotes, setVisibleQuotes] = useState(20);
   useEffect(() => { setVisibleQuotes(20); }, [worldId, sessionId]);
   const inputLocked = draft.busy || Boolean(draft.pending);
   const locked = inputLocked || Boolean(draft.upload);
   const [resumeLimit, setResumeLimit] = useState<{id:string;value:number}>();
-  const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : latest?.conversation?.materials?.budget;
+  const reviewWork=latest?.worldAgent?.executor==='agents-sdk-v1'&&latest.worldAgent.review?latest.worldAgent:undefined;
+  const budget = latest && resumeLimit?.id === latest.id ? resumeLimit.value : reviewWork?.review?.limit??latest?.conversation?.materials?.budget;
   const invalidBudget = budget !== undefined && (budget < 3 || budget > 10000 || !Number.isInteger(budget));
   const [controlBusy, setControlBusy] = useState(false)
   const [controlError, setControlError] = useState("")
@@ -366,8 +377,22 @@ export function LiveAssistantDock({
                   <p className="recovery-detail">{latest.step}</p>}
               </> : <p role="status">{statuses[latest.status]} · {latest.step}</p>}
               {latest.error && latest.error !== latest.step && <p role="alert">{latest.error}</p>}
+              {reviewWork?.review && <details open={!running}>
+                <summary>已处理 {reviewWork.review.done.length} / {reviewWork.request.sources.length} 份 · 已用 {reviewWork.review.used} / {reviewWork.review.limit} 次</summary>
+                <p>累计上限跨暂停与重试保留。缩小范围后重新核对读取授权。</p>
+                {!running && <ul className="quote-list">{reviewWork.request.sources.map((s,i)=>
+                  <li key={s.resourceId}>第 {i+1} 份 · {files.find(f=>f.id===s.resourceId)?.path??'原资料'} v{s.version}
+                    {reviewWork.review!.excluded.includes(i)?'已排除':<>
+                      {reviewWork.review!.waiting.includes(i)?'等待授权':reviewWork.review!.done.includes(i)?'已处理':'未完成'}
+                      <Button size="xs" variant="ghost" onClick={()=>void act({type:'task.exclude-source',id:latest.id,
+                        expectedVersion:latest.version,resourceId:s.resourceId}).catch(e=>setControlError(errorText(e)))}>排除第 {i+1} 份</Button>
+                    </>}
+                  </li>)}</ul>}
+              </details>}
               {canResume && <>
-                {budget !== undefined && <CallLimit key={latest.id} resume disabled={controlBusy} value={budget}
+                {reviewWork && <label>任务累计调用上限<input type="number" min={3} max={10000} value={budget||''}
+                  onChange={e=>setResumeLimit({id:latest.id,value:Number(e.target.value)})} /></label>}
+                {!reviewWork && budget !== undefined && <CallLimit key={latest.id} resume disabled={controlBusy} value={budget}
                   change={value => setResumeLimit({ id: latest.id, value })} />}
                 {invalidBudget && <small role="alert">请输入 3 到 10000 之间的整数</small>}
                 <Button size="sm" disabled={controlBusy || invalidBudget} onClick={() => void control("task.resume")}>
@@ -456,6 +481,18 @@ export function LiveAssistantDock({
               edit({ search: undefined }); composer.current?.focus();
             }}>退出搜索</Button>
           </div>}
+          {reviewing && <div className="flex flex-wrap items-center gap-2 text-xs">
+            <strong>逐份核对 · 只读</strong>
+            <label>累计调用上限<input type="number" className="w-16" min={3} max={10000} value={draft.reviewLimit||''}
+              disabled={locked} onChange={e=>edit({reviewLimit:Number(e.target.value)})}/></label>
+            {!quotes.length&&prior&&changed.length>0&&<Button size="xs" variant="outline" disabled={locked}
+              onClick={()=>edit({quotes:changed,message:draft.message||prior.request.prompt})}>仅引用上次核对后更新的 {changed.length} 份</Button>}
+            {!quotes.length&&attachable.length>0&&attachable.length<=100&&<Button size="xs" variant="outline" disabled={locked}
+              onClick={()=>edit({quotes:attachable.map(f=>({worldId,resourceId:f.id,version:f.version,path:f.path,text:''}))})}>
+              引用全部 {attachable.length} 份</Button>}
+            <Button size="xs" variant="ghost" disabled={locked} onClick={()=>edit({reviewLimit:undefined})}>退出核对</Button>
+            <p>仅发送所选资料。每段最多 6000 字，按段调用，可能产生费用。</p>
+          </div>}
           <Textarea
             ref={composer}
             aria-label="向 AI 提问"
@@ -472,9 +509,9 @@ export function LiveAssistantDock({
             className="message-box"
           />
           <div className="composer-actions">
-            {worldId && !searching && !revising && <QuotePicker key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
+            {worldId && !searching && !revising && <QuotePicker review={worldAgent&&!reviewing?()=>edit({reviewLimit:20}):undefined} key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
               worldName={worldName} attachFiles={attachFiles} add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
-            {worldAgent && !searching && !revising && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
+            {worldAgent && !searching && !revising && !reviewing && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
               onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}
             <ModelQuickSettings key={worldId} current={model.data} sessionId={sessionId} worldId={worldId}
               changed={model.retry} locked={locked || Boolean(active)}

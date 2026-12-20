@@ -75,5 +75,6 @@ export type AgentAction =
   | { type: 'task.rework'; id: string; request: ReworkRequest }
   | { type: 'task.adopt'; batch?: number; id: string; proposalId: string; versionId?: string; blueprint?: string; structure?: CreationStructure }
   | { type: 'task.allow-operation'; id: string; expectedVersion: number; operation: Operation }
+  | { type:'task.exclude-source';id:string;expectedVersion:number;resourceId:string }
   | { type: 'task.reject'; id: string; expectedVersion: number }
   | { type: 'task.approve' | 'task.pause' | 'task.resume' | 'task.cancel'; id: string; expectedVersion: number; budget?: number; reviewOnly?: true; useDefaultEffort?: true };

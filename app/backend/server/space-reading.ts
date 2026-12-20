@@ -47,7 +47,7 @@ export class SpaceReading {
   };
   charge = () => {
     this.check();
-    if (this.used >= this.limit) throw new AppError('MATERIAL_BUDGET','已用完本次 ' + this.limit + ' 次调用。可调整额度后继续原任务。',429);
+    if (this.used >= this.limit) throw new AppError('MATERIAL_BUDGET','已用完累计 ' + this.limit + ' 次调用。可调整额度后继续原任务。',429);
     this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,?,?)').run(this.id,++this.used,this.limit);
   };
   async prepareIndex() {

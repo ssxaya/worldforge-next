@@ -768,6 +768,7 @@ test('complete space extraction uses SDK tools, respects selection and resumes b
     assert.match(paused.step,/调用/);
     assert.equal(f.service.batch(action.id,0).structure.entries[0]!.basis!.start,2);
     await f.restart();
+    assert.throws(()=>f.service.action({type:'task.resume',id:action.id,expectedVersion:paused.version}),/累计/);
     f.service.action({type:'task.resume',id:action.id,expectedVersion:paused.version,budget:12});
     const done = await f.wait(action.id,t => t.status === 'completed');
     assert.equal(extracted,2);

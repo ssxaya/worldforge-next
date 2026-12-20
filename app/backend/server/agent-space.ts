@@ -28,7 +28,7 @@ export function compileSpace(repo:WorkspaceRepository,state:WorkspaceState,world
   const relocating=op==='save'||op==='copy'||op==='move';
   if(writing!==(text!==null)||relocating!==(input.path!==null))stop();
   const path=input.path??(op==='archive'?'归档/':'')+source!.path;
-  if(/^(wiki|\.|\/)/i.test(path.split('/')[0]!) || /[\u0000-\u001f]/u.test(path))stop();
+  if(/^(wiki$|\.)/i.test(path.split('/')[0]!) || /[\u0000-\u001f]/u.test(path))stop();
   if((relocating||op==='archive')&&state.resources.some(r=>r.worldId===worldId&&r.path.toLowerCase()===path.toLowerCase()))stop();
   const id=op==='copy'||op==='save'?stableId(seed,'file'):source!.id;
   const previous=source&&repo.queries.resourceVersion(worldId,source.id,source.version);

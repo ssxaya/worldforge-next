@@ -1642,3 +1642,141 @@ test('正文提交前和授权中手改均不覆盖，旧提案不写历史', as
     assert.equal((await f.reader.read({...target,version:2},0,100))?.excerpt,'作者手稿。');
   } finally { await service.stop(); await f.close(); }
 });
+
+async function reviewFixture(count:number,limit:number,protectedIndex=-1){
+  const f=await queryFixture();
+  const files=Array.from({length:count},(_,i)=>({type:'resource.put' as const,id:crypto.randomUUID(),worldId:f.worldId,
+    path:'核对/'+i+'.md',space:true,mime:'text/markdown',content:encodeText('独立线索-'+i+'-结束')}));
+  f.repo.execute(command(f.repo.read(),f.worldId,files));
+  if(protectedIndex>=0)f.protect('resource',files[protectedIndex]!.id);
+  const id=crypto.randomUUID();
+  const request={worldId:f.worldId,prompt:'核对返航',delivery:'read' as const,reviewLimit:limit,expectedModelRevision:0,
+    sources:files.map(file=>({resourceId:file.id,version:1})),objects:[]};
+  for(let i=0;i<count;i++) f.replies.push(()=>frame({content:'核对记录'+i},'stop'));
+  const start=()=>f.service.action({type:'task.world-agent',id,sessionId:f.sessionId,request});
+  return {...f,id,files,start,request};
+}
+test('20 份中 1 份受保护时继续其余 19 份，拒绝后保留已核对的内容',async()=>{
+  const f=await reviewFixture(20,20,0);
+  try{
+    f.start();
+    const waiting=await waitFor(f.service,f.id,'waiting');
+    assert.equal(f.sent.length,19);
+    assert.ok(!f.output().includes('独立线索-0-结束'));
+    assert.match(waiting.step,/19/);
+    f.service.action({type:'task.reject',id:f.id,expectedVersion:waiting.version});
+    const done=await waitFor(f.service,f.id,'completed');
+    assert.equal(done.worldAgent?.executor,'agents-sdk-v1');
+    assert.match(done.worldAgent.reply!.message,/核对记录18/);
+    assert.match(done.worldAgent.reply!.message,/排除 1/);
+    assert.equal(f.sent.length,19);
+  }finally{await f.close();}
+});
+test('逐份核对预算耗尽暂停，明确提高总额才继续，重复请求不重跑',async()=>{
+  const f=await reviewFixture(4,3);
+  try{
+    f.start();
+    const paused=await waitFor(f.service,f.id,'paused');
+    assert.equal(f.sent.length,3);
+    assert.throws(()=>f.service.action({type:'task.resume',id:f.id,expectedVersion:paused.version}));
+    f.service.action({type:'task.resume',id:f.id,expectedVersion:paused.version,budget:4});
+    const done=await waitFor(f.service,f.id,'completed');
+    assert.equal(done.worldAgent?.executor,'agents-sdk-v1');
+    assert.equal(done.worldAgent.review?.used,4);
+    f.start();
+    assert.equal(f.sent.length,4);
+  }finally{await f.close();}
+});
+
+test('逐份核对重启后不重算旧段，新加保护后排除旧笔记，保持原授权快照',async()=>{
+  const f=await reviewFixture(4,3);
+  let service=f.service;
+  try{
+    f.start();
+    await waitFor(service,f.id,'paused');
+    await service.stop();
+    service=new Collaboration(f.store.db,f.repo,undefined,service.model);
+    assert.equal(f.sent.length,3);
+    service.action({type:'protection.set',target:{kind:'resource',id:f.files[0]!.id},enabled:true,expectedVersion:0});
+    service.action({type:'policy.update',sessionId:f.sessionId,expectedVersion:1,policy:{configured:true,initiative:'respond',
+      contribution:'create',permissions:{read:'deny',create:'allow',modify:'allow',delete:'allow',save:'allow',apply:'allow'}}});
+    service.action({type:'task.resume',id:f.id,expectedVersion:service.task(f.id).version,budget:4});
+    const waiting=await waitFor(service,f.id,'waiting');
+    assert.equal(waiting.policy?.permissions.read,'allow');
+    assert.equal(f.sent.length,4);
+    assert.ok(!f.sent[3]!.includes('独立线索-0'));
+    service.action({type:'task.reject',id:f.id,expectedVersion:waiting.version});
+    const done=await waitFor(service,f.id,'completed');
+    assert.equal(done.worldAgent?.executor,'agents-sdk-v1');
+    assert.ok(!done.worldAgent.reply!.message.includes('核对记录0'));
+    assert.ok(done.worldAgent.reply!.message.includes('核对记录3'));
+  }finally{await service.stop();await f.close();}
+});
+test('逐份核对暂停期间手改阻止旧稿交付，主动缩小范围可仅交付其余笔记',async()=>{
+  for(const exclude of [false,true]){
+    const f=await reviewFixture(4,3);
+    try{
+      f.start();
+      const paused=await waitFor(f.service,f.id,'paused');
+      const file=f.files[3]!;
+      f.repo.execute(command(f.repo.read(),f.worldId,[{...file,content:encodeText('新稿')}]));
+      if(exclude)f.service.action({type:'task.exclude-source',id:f.id,expectedVersion:paused.version,resourceId:file.id});
+      f.service.action({type:'task.resume',id:f.id,expectedVersion:f.service.task(f.id).version,budget:exclude?3:4});
+      const result=await waitFor(f.service,f.id,exclude?'completed':'conflict');
+      assert.equal(result.worldAgent?.executor,'agents-sdk-v1');
+      assert.equal(Boolean(result.worldAgent.reply),exclude);
+      assert.equal(f.sent.length,3);
+    }finally{await f.close();}
+  }
+});
+
+test('逐份核对主动暂停不会退还已发出请求，失败恢复只继续未完成段',async()=>{
+  const f=await reviewFixture(3,4);
+  try{
+    f.replies.splice(1,0,()=>{
+      f.service.action({type:'task.pause',id:f.id,expectedVersion:f.service.task(f.id).version});
+      return frame({content:'不应发布'},'stop');
+    });
+    f.start();
+    const paused=await waitFor(f.service,f.id,'paused');
+    assert.equal(paused.worldAgent?.executor,'agents-sdk-v1');
+    assert.equal(paused.worldAgent.review?.used,2);
+    assert.deepEqual(paused.worldAgent.review?.done,[0]);
+    f.service.action({type:'task.resume',id:f.id,expectedVersion:paused.version});
+    const done=await waitFor(f.service,f.id,'completed');
+    assert.equal(done.worldAgent?.executor,'agents-sdk-v1');
+    assert.equal(done.worldAgent.review?.used,4);
+    assert.doesNotMatch(done.worldAgent.reply!.message,/不应发布/);
+    assert.equal(f.sent.filter(raw=>raw.includes('独立线索-0-结束')).length,1);
+  }finally{await f.close();}
+});
+test('作者决定和最新手改原文供续写，提议另存不覆盖旧稿',async()=>{
+  const f=await queryFixture();
+  try{
+    const put=(id:string,path:string,text:string)=>({type:'resource.put' as const,id,worldId:f.worldId,path,
+      space:true,mime:'text/markdown',content:encodeText(text)});
+    const log=crypto.randomUUID(),decision=crypto.randomUUID();
+    f.repo.execute(command(f.repo.read(),f.worldId,[put(log,'原稿/返航.md','伊莱恩提手灯'),put(decision,'作者决定/伊莱恩.md','动机留白，颂词不改')]));
+    f.repo.execute(command(f.repo.read(),f.worldId,[put(log,'原稿/返航.md','伊莱恩举起玻璃瓶')]));
+    const revision=f.repo.read().revision;
+    f.service.action({type:'policy.update',sessionId:f.sessionId,expectedVersion:1,policy:{configured:true,initiative:'respond',
+      contribution:'create',permissions:{read:'allow',create:'allow',modify:'allow',delete:'deny',save:'allow',apply:'allow'}}});
+    f.replies.push(
+      ()=>toolCall('scope','inspect_world',{area:'files',ids:[log,decision],query:'',offset:0}),
+      ()=>toolCall('decision','read_version',{resourceId:decision,version:1,start:0,length:100}),
+      ()=>toolCall('log','read_version',{resourceId:log,version:2,start:0,length:100}),
+      ()=>toolCall('save','propose_space',{action:'space',op:'save',targetId:null,version:null,path:'短文/引航.md',
+        text:'她托起玻璃瓶，光在潮水里晃动。',basis:'creation',reason:'依照作者决定，仅写外部动作'}),
+      ()=>frame({content:'请查看短文'},'stop'));
+    const id=crypto.randomUUID();
+    f.service.action({type:'task.world-agent',id,sessionId:f.sessionId,request:{worldId:f.worldId,expectedModelRevision:0,
+      prompt:'按返航原文续写短文，先看建议',delivery:'preview',objects:[],sources:[]}});
+    const done=await waitFor(f.service,id,'completed');
+    assert.equal(done.worldAgent?.executor,'agents-sdk-v1');
+    assert.equal(done.worldAgent.reply!.edit?.input.action,'space');
+    assert.match(f.sent[3]!,/动机留白/);
+    assert.match(f.sent[3]!,/伊莱恩举起玻璃瓶/);
+    assert.doesNotMatch(f.sent[3]!,/伊莱恩提手灯/);
+    assert.equal(f.repo.read().revision,revision);
+  }finally{await f.close();}
+});

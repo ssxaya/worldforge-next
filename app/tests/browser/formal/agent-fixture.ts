@@ -4,7 +4,7 @@ import { API } from '../../../contracts/api.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';
 import {pageFor} from './workbench-fixtures.ts';
 export async function withAgent(page:Page,request:APIRequestContext,testInfo:TestInfo,world:string,id:string,preview:boolean,
-  calls:readonly (readonly [string,unknown])[],prompt:string,verify:()=>Promise<void>) {
+  calls:readonly (readonly [string,unknown])[],prompt:string,verify:()=>Promise<void>,setup?:()=>Promise<void>) {
     let turn = 0;
     const provider = createServer(async (req,res) => {
       for await (const _chunk of req) { /* consume request */ }
@@ -27,7 +27,8 @@ export async function withAgent(page:Page,request:APIRequestContext,testInfo:Tes
         policy:{configured:true,initiative:'respond',contribution:'organize',permissions:{read:'allow',create:'allow',
           modify:'allow',delete:'allow',save:'allow',apply:'allow'}}}})).ok()).toBe(true);
       await page.goto(pageFor(world,'wiki',id));
-      if (preview) await page.getByRole('button',{name:'引用当前条目'}).tap();
+      if (setup) await setup();
+      else if (preview) await page.getByRole('button',{name:'引用当前条目'}).tap();
       else {
         await page.getByRole('link',{name:'主页',exact:true}).first().click();
         await page.getByRole('button',{name:'AI',exact:true}).press('Enter');

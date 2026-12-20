@@ -1,3 +1,4 @@
+import {runWorldReview,type ReviewNotes} from './world-review.ts';
 import { wikiAccess } from './wiki-agent.ts';
 import type { AgentTask, Requirement, Target } from '../../contracts/collaboration.ts';
 import type { WorldAgentWork, WorldEvidence, WorldSource } from '../../contracts/world-agent.ts';
@@ -11,7 +12,7 @@ import type { WorkspaceRepository } from './workspace.ts';
 
 export async function executeWorldAgentTask(work: WorldAgentWork, model: CreationModel, workspace: WorkspaceRepository,
   currentTask: () => AgentTask, protections: () => Parameters<typeof missingPermissions>[2],
-  update: (patch: Partial<AgentTask>) => void, signal: AbortSignal, previousTurns: { user: string; assistant: string }[]) {
+  update: (patch: Partial<AgentTask>) => void, signal: AbortSignal, previousTurns: { user: string; assistant: string }[], notes?:ReviewNotes) {
   const { worldId } = work.request;
   const reader = new WorldEvidenceReader(workspace, worldId);
   const pending = new Map<string, Requirement>();
@@ -53,13 +54,13 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
 
   let wiki: ReturnType<typeof wikiAccess> | undefined;
 
-  function waitForPermission() {
+  function waitForPermission(message?:string) {
     if (!pending.size) return false;
     signal.throwIfAborted();
     const needed = [...pending.values()];
     const protectedRead = needed.some(item => item.protection);
     update({ status: currentTask().policy?.permissions.read === 'deny' ? 'blocked' : 'waiting',
-      needed: needed.map(item => ({ ...item, sessionEligible: !protectedRead && item.sessionEligible })), step: '需要授权读取候选资料' });
+      needed: needed.map(item => ({ ...item, sessionEligible: !protectedRead && item.sessionEligible })), step: message??'需要授权读取候选资料' });
     return true;
   }
 
@@ -88,6 +89,11 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
         return;
       }
       update({ worldAgent: { ...work, findings }, status: 'completed', needed: [], step: '检查结果已保存' });
+      return;
+    }
+    if(work.review){
+      if(!notes)throw new AppError('TASK_STATE','找不到核对笔记存储。',409);
+      await runWorldReview(work,reader,adapter,signal,notes,sourceAllowed,update,waitForPermission);
       return;
     }
     for (const source of work.reviewedSources ?? []) reader.current(source);

@@ -361,8 +361,26 @@ export class Collaboration {
           const task = this.task(action.id);
           if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '任务状态已改变，请重新读取。');
           if (['completed', 'cancelled'].includes(task.status)) return;
+          if (action.type==='task.exclude-source') {
+            const work=task.worldAgent;
+            if(work?.executor!=='agents-sdk-v1'||!work.review||!['paused','waiting','blocked','interrupted','failed'].includes(task.status))
+              fail('TASK_STATE','暂停逐份核对后才能缩小范围。');
+            const index=work.request.sources.findIndex(s=>s.resourceId===action.resourceId);
+            const progress=work.review;
+            if(index<0||progress.excluded.includes(index))fail('TASK_STATE','资料已不在当前范围。');
+            this.putTask(task.id,{worldAgent:{...work,review:{...progress,excluded:[...progress.excluded,index],
+              done:progress.done.filter(i=>i!==index),waiting:[]}},status:'paused',grants:[],needed:[],step:'已缩小范围，继续时重新核对授权'});
+            break;
+          }
           if (action.type === 'task.reject') {
             if (!['waiting', 'blocked', 'interrupted'].includes(task.status) || !task.needed.length) fail('TASK_STATE', '当前任务没有等待授权。');
+            if(task.worldAgent?.executor==='agents-sdk-v1'&&task.worldAgent.review?.waiting.length){
+              const progress=task.worldAgent.review;
+              this.putTask(task.id,{worldAgent:{...task.worldAgent,review:{...progress,
+                excluded:[...new Set([...progress.excluded,...progress.waiting])],waiting:[]}},
+                needed:[],status:'queued',step:'仅交付已授权范围'});
+              break;
+            }
             if (task.worldAgent?.executor === 'typescript-check-v1') {
               const worldAgent = { ...task.worldAgent, findings: [...task.worldAgent.findings ?? [], {
                 rule: 'permission-required' as const, message: '未授权的资料未纳入检查，其余结果已保留。',
@@ -400,10 +418,21 @@ export class Collaboration {
             if (!['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
             if (action.useDefaultEffort && (!task.effort?.rejected || action.reviewOnly)) fail('TASK_STATE', '当前任务无需调整推理强度。');
             if (task.effort?.rejected && !action.useDefaultEffort && !action.reviewOnly) fail('TASK_STATE', '请确认按服务默认重试此步。');
+            if(task.worldAgent?.executor==='agents-sdk-v1'&&task.worldAgent.review){
+              const review=task.worldAgent.review;
+              const limit=action.budget??review.limit;
+              if(limit<=review.used && review.done.length+review.excluded.length<task.worldAgent.request.sources.length)
+                fail('TASK_STATE','累计额度已用完，请明确提高总上限或缩小范围。');
+              this.putTask(task.id,{worldAgent:{...task.worldAgent,review:{...review,limit}}});
+            }
             if (action.reviewOnly) {
               if (action.budget !== undefined || !this.canReview(task)) fail('TASK_STATE','请仅对有已保存条目的可恢复任务发起本机审阅，且不指定调用预算。');
-            } else if (task.conversation?.materials) this.db.prepare('INSERT OR REPLACE INTO space_budget VALUES (?,0,?)').run(task.id,action.budget ?? task.conversation.materials.budget);
-            else this.db.prepare('DELETE FROM space_budget WHERE task=?').run(task.id);
+            } else if (task.conversation?.materials) {
+              const prior=this.db.prepare('SELECT used,allowance FROM space_budget WHERE task=?').get(task.id) as {used:number;allowance:number}|undefined;
+              const limit=action.budget??prior?.allowance??task.conversation.materials.budget;
+              if(prior&&limit<=prior.used)fail('TASK_STATE','累计已使用 '+prior.used+' 次。请提高累计上限或仅在本机审阅。');
+              this.db.prepare('INSERT INTO space_budget VALUES (?,0,?) ON CONFLICT(task) DO UPDATE SET allowance=excluded.allowance').run(task.id,limit);
+            }
             this.putTask(task.id, { status: 'queued', reviewOnly: action.reviewOnly,
               ...(action.useDefaultEffort && task.effort ? { effort: { ...task.effort, rejected: undefined, useDefault: true } } : {}), step: action.reviewOnly ? '正在本机核对已有候选' : '用户已请求继续原任务', error: undefined, retryable: undefined });
           }
@@ -445,7 +474,11 @@ export class Collaboration {
         if (objectVersion(object) !== entry.version) fail('VERSION_CONFLICT', '引用条目已变更，请重新加入引用。');
       }
       title = action.request.prompt.slice(0, 60);
-      work = { executor: 'agents-sdk-v1', modelIdentity: provider.identity, request: action.request };
+      const limit=action.request.reviewLimit;
+      if(limit&&sources.some(s=>!state.resources.some(r=>r.id===s.resourceId&&r.worldId===worldId&&r.space)))
+        fail('MODEL_INVALID','逐份核对只接受当前空间文件。',422);
+      work = { executor: 'agents-sdk-v1', modelIdentity: provider.identity, request: action.request,
+        ...(limit?{review:{limit,used:0,done:[],waiting:[],excluded:[]}}:{}) };
     } else {
       const { proposalId, question } = action.request;
       if (proposalId) {
@@ -749,11 +782,14 @@ export class Collaboration {
           const previous = this.tasks().filter(item => item.id !== id && item.sessionId === task.sessionId && item.status === 'completed').flatMap(item => {
             const turn = item.worldAgent;
             return turn?.executor === 'agents-sdk-v1' && turn.request.worldId === work.request.worldId && turn.modelIdentity === work.modelIdentity &&
-              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.edit && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.coverage && !turn.reply.evidence.length
+              !turn.review && !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.historyHits && !turn.reply.graphIds && !turn.reply.matches && !turn.reply.edit && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.coverage && !turn.reply.evidence.length
               ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
           }).slice(-4);
           await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),
-            () => this.rows<Protection>('agent_protections'), patch => this.finishWorldTurn(id, patch), controller.signal, previous);
+            () => this.rows<Protection>('agent_protections'), patch => this.finishWorldTurn(id, patch), controller.signal, previous,{
+              load:index=>this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(id,index) as ReadingCheckpoint|undefined,
+              save:(index,checkpoint)=>{this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(id,index,checkpoint.offset,checkpoint.notes);},
+            });
         } finally { this.modelCalls.delete(id); }
         return;
       }

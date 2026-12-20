@@ -16,7 +16,7 @@ const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as Direct
 export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { revision?: boolean; session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
-export type CreationDraft = typeof initial & { search?: string; revisionDraft?: string; revisionKind?: 'entry' | 'body'; pending?: Pending; upload?: ChatUpload };
+export type CreationDraft = typeof initial & { reviewLimit?:number;search?: string; revisionDraft?: string; revisionKind?: 'entry' | 'body'; pending?: Pending; upload?: ChatUpload };
 
 export { chatWorld };
 
@@ -62,7 +62,12 @@ export function useCreationChat() {
     const message = turn?.message ?? (search ? current.search! : revision ? current.revisionDraft! : current.message);
     if (!worldId || current.upload || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
     const quotes = turn?.quotes ?? (search || revision ? [] : current.quotes);
-    const limit = fileLimit(turn?.phase);
+    const reviewLimit=worldAgent&&!turn&&!search&&!revision?current.reviewLimit:undefined;
+    const limit = reviewLimit!==undefined?100:fileLimit(turn?.phase);
+    if(!current.pending&&reviewLimit!==undefined&&(!quotes.length||current.objectQuotes.length||!Number.isInteger(reviewLimit)||reviewLimit<3||reviewLimit>10000)){
+      edit(worldId,{error:'逐份核对请只引用空间资料，累计上限填 3 到 10000 之间的整数。'});
+      return;
+    }
     if (!current.pending && quotes.length > limit) {
       edit(worldId, { error: '本轮最多引用 ' + limit + ' 份材料，请移除部分引用后再发送。' });
       return;
@@ -90,7 +95,7 @@ export function useCreationChat() {
         const identity = { id: crypto.randomUUID(), sessionId: session?.id ?? sessionId };
         const task: Pending['task'] = worldAgent ? {
           type: 'task.world-agent', ...identity, request: { worldId, prompt: message.trim(), ...(search ? { searchOnly: true } : {}), expectedModelRevision: modelRevision,
-            delivery: search ? 'read' : revision || quotes.some(q => q.start !== undefined) ? 'preview' : 'delegate',
+            reviewLimit,delivery: search || reviewLimit!==undefined ? 'read' : revision || quotes.some(q => q.start !== undefined) ? 'preview' : 'delegate',
             sources: quotes.map(({ resourceId, version, start, end }) => ({ resourceId, version,
               ...(start !== undefined && end !== undefined ? { range: { start, end } } : {}),
             })),
@@ -111,7 +116,7 @@ export function useCreationChat() {
       const question = pending.turn?.question;
       const clear = pending.revision ? { revisionDraft: undefined, revisionKind: undefined } : pending.task.type === 'task.world-agent' && pending.task.request.searchOnly
         ? { search: undefined }
-        : !pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [] } : {};
+        : !pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [],reviewLimit:undefined } : {};
       edit(worldId, { sessionId: pending.task.sessionId, ...clear,
         ...(question ? { answers: { ...current.answers, [question.id]: { ...question.answers, submitted: true } } } : {}),
         pending: undefined, busy: false });

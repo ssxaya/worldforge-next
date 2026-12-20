@@ -21,7 +21,11 @@ export interface WorldEvidence extends WorldSource {
   excerpt: string;
 }
 
+export interface ReviewCheckpoint {
+  limit:number; used:number; done:number[]; excluded:number[]; waiting:number[]; current?:number; offset?:number;
+}
 export interface WorldAgentRequest {
+  reviewLimit?:number;
   delivery?: 'read' | 'preview' | 'delegate';
   searchOnly?: true;
   worldId: string;
@@ -111,6 +115,7 @@ export type WorldAgentWork = {
   restoredEvidence?: WorldCheckSource[];
   completedLookups?: WorldLookup[];
   checkDeclined?: true;
+  review?:ReviewCheckpoint;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
   reply?: { historyHits?:{revision:number;operationId:string}[];graphIds?:string[]; edit?: WikiEditProposal; coverage?: QueryCoverage[]; wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {

@@ -13,8 +13,8 @@ export function CallLimit({ value, change, resume = false, disabled = false }: {
   }
   return <>
     <div className={resume ? 'recovery-limit' : 'material-limit'}>
-      <label>{resume ? '本次调用上限' : '调用上限'}
-        <span><input aria-label={resume ? '继续调用上限' : '每次启动或继续最多调用'} type="number"
+      <label>{resume ? '累计调用上限' : '调用上限'}
+        <span><input aria-label={resume ? '继续调用上限' : '任务累计最多调用'} type="number"
           min={3} max={maximum} value={value || ''} disabled={disabled || unlimited}
           aria-invalid={!Number.isInteger(value) || value < 3 || value > maximum}
           onChange={event => change(Number(event.target.value))} />次</span>
@@ -22,6 +22,6 @@ export function CallLimit({ value, change, resume = false, disabled = false }: {
       <label><input type="checkbox" checked={unlimited} disabled={disabled}
         onChange={event => toggle(event.target.checked)} />无上限</label>
     </div>
-    {unlimited && <small>本次最多 10,000 次，可能产生较高费用。</small>}
+    {unlimited && <small>累计最多 10,000 次，可能产生较高费用。</small>}
   </>;
 }

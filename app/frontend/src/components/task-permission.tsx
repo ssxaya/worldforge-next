@@ -27,6 +27,7 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
     catch (cause) { setError(errorText(cause)) }
     finally { setBusy(false) }
   }
+  const review=task.worldAgent?.executor==='agents-sdk-v1'&&task.worldAgent.review?task.worldAgent:undefined
   const base = { id: task.id, expectedVersion: task.version }
   const previewCount = 3
   const detailed = task.needed.length > previewCount
@@ -43,6 +44,14 @@ export function TaskPermission({ task, inChat = false }: { task: AgentTask; inCh
       <ShieldCheck aria-hidden /><h3>{inChat ? "等待授权" : "请求操作"}</h3><span>{rows.length} 项操作</span>
     </CardHeader>
     <CardContent className="permission-content">
+      {review?.review && <>
+        <p>{task.step}。不授权会保留其余已处理的结果。</p>
+        {review.review.waiting.length>1 && <details><summary>缩小本轮范围</summary>
+          {review.review.waiting.map(i=><Button key={i} size="xs" variant="outline" disabled={busy}
+            onClick={()=>void control({...base,type:'task.exclude-source',resourceId:review.request.sources[i]!.resourceId})}>
+            排除第 {i+1} 份</Button>)}
+        </details>}
+      </>}
       <Collapsible open={expanded} onOpenChange={setExpanded}>
         <ul>{rows.slice(0, previewCount).map(row)}</ul>
         {detailed && <>

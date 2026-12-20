@@ -40,13 +40,13 @@ test('complete extraction keeps one turn and independent batch receipts across r
     })));
     await materials.getByRole('combobox', { name: '整理方式' }).click();
     await page.getByRole('option', { name: '完整整理' }).click();
-    await materials.getByLabel('每次启动或继续最多调用').fill('3');
+    await materials.getByLabel('任务累计最多调用').fill('3');
     const unlimited = materials.getByRole('checkbox', { name: '无上限' });
     await unlimited.check();
-    await expect(materials.getByLabel('每次启动或继续最多调用')).toHaveValue('10000');
+    await expect(materials.getByLabel('任务累计最多调用')).toHaveValue('10000');
     await expect(materials.getByText(/可能产生较高费用/)).toBeVisible();
     await unlimited.uncheck();
-    await expect(materials.getByLabel('每次启动或继续最多调用')).toHaveValue('3');
+    await expect(materials.getByLabel('任务累计最多调用')).toHaveValue('3');
     await materials.getByRole('button', { name: '继续构思' }).click();
     const confirm = page.getByRole('dialog', { name: '开始构思' });
     await expect(confirm.getByText(/完整整理只生成建议/)).toBeVisible();
@@ -58,7 +58,7 @@ test('complete extraction keeps one turn and independent batch receipts across r
     const dock = page.locator('.assistant-dock');
     const resume = dock.getByRole('button', { name: '继续原任务' });
     await expect(resume).toBeVisible();
-    await expect(dock.getByText(/已用完本次 3 次调用/)).toHaveCount(1);
+    await expect(dock.getByText(/已用完累计 3 次调用/)).toHaveCount(1);
     const paused = (await snapshot()).tasks.at(-1)!;
     await dock.getByLabel('继续调用上限').fill('2');
     await expect(resume).toBeDisabled();

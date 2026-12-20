@@ -151,7 +151,7 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
     <TaskRecovery task={task} />
     <div className="live-actions">
       {['running', 'queued'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.pause')}>暂停任务</Button>}
-      {task.conversation?.materials && ['paused','interrupted','failed'].includes(task.status) && <span>继续最多调用 {task.conversation.materials.budget} 次，可在 AI 协作中调整。</span>}
+      {task.conversation?.materials && ['paused','interrupted','failed'].includes(task.status) && <span>继续沿用已消耗的次数，可在 AI 协作中调整累计上限。</span>}
       {(['paused', 'interrupted'].includes(task.status) || task.status === 'failed' && task.retryable !== false) && <Button size="sm" disabled={busy} onClick={() => void control('task.resume')}>{task.effort?.rejected ? '按服务默认重试此步' : '继续原任务'}</Button>}
       {!['completed', 'cancelled', 'waiting', 'blocked'].includes(task.status) && <Button size="sm" variant="outline" disabled={busy} onClick={() => void control('task.cancel')}>取消后续执行</Button>}
     </div>
