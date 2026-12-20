@@ -106,12 +106,12 @@ export function compileComposite(repo:WorkspaceRepository,state:WorkspaceState,w
   const source = input.targetId ? object(input.targetId) : undefined;
   const copying = input.action === 'copy', editing = input.action === 'edit';
   if (!!source !== (editing || copying) || (!editing && !input.title)) invalid('请明确目标或新名称。');
-  if (source && (kindOf(source) !== 'entry' || isRelationDefinition(state,source) || copying && isFolder(state,source)))
+  if (source && (kindOf(source) !== 'entry' && !(editing && kindOf(source) === 'relation' && !input.locations.length) || isRelationDefinition(state,source) || copying && isFolder(state,source)))
     invalid('请使用普通条目，目录只支持编辑。');
   const entryId = editing ? source!.id : allocate('entry');
   const title = source ? titleOf(state,source) : input.title!;
   const fields:ContentObject['fields'] = {};
-  const owner = {id:entryId,worldId,kind:'entry' as const};
+  const owner = {id:entryId,worldId,kind:editing ? kindOf(source!) : 'entry' as const};
   if (source) for (const d of defs) {
     const values = source.fields[d.id];
     if (!values) continue;

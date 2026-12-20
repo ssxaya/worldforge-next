@@ -73,9 +73,15 @@ export interface CompositeInput {
   locations:{op:'add'|'remove'|'move'|'clear';id:string|null}[];
   bodies:{resourceId:string;version:number;start:number;end:number;original:string;replacement:string;detach:boolean}[];
 }
+export interface IdentityInput {
+  action:'identity'; op:'unlink'|'delete'|'reverse'|'endpoints'|'merge'|'split'|'connect';
+  targetId:string|null;otherId:string|null;title:string|null;from:string[];to:string[];
+  fields:{fieldId:string;mode:'keep'|'source'|'combine'}[];
+  redirects:{ownerId:string;fieldId:string}[];
+}
 export interface WikiEditProposal {
   revision:number; entryId:string; title:string; basis:WikiProposal['basis']; reason:string;
-  input:CompositeInput;
+  input:CompositeInput | IdentityInput;
   items:{id:string;label:string;before:string;after:string}[];
 }
 

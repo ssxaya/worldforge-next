@@ -16,6 +16,18 @@ export function matchesComposite(command:string, edit:WikiEditProposal, state:Wo
   request:WorldAgentRequest, readBody?:(world:string,id:string,version:number)=>string) {
   if (edit.basis !== 'user' || edit.revision !== state.revision || !safe(edit.title)) return false;
   const {worldId,objects} = request;
+  if (edit.input.action==='identity') {
+    const {op,targetId,redirects,otherId}=edit.input;
+    const row=state.objects.find(o=>o.id===targetId && o.worldId===worldId);
+    if (!row || titleOf(state,row)!==edit.title || redirects.length || otherId || /保留原文|未核对/u.test(edit.items[0]?.after??'')) return false;
+    const explicit=objects.length===1 && objects[0]?.id===targetId;
+    if (!explicit && (objects.length || state.objects.filter(o=>o.worldId===worldId && titleOf(state,o)===edit.title).length!==1)) return false;
+    const label=literal(edit.title);
+    const verb=op==='unlink'?'(?:解除|删除)':op==='delete'?'删除':op==='reverse'?'反转':null;
+    if (!verb) return false;
+    const kind=op==='delete'?(isFolder(state,row)?'目录':'条目'):'关系';
+    return new RegExp('^(?:仅|只)?'+verb+'(?:这条)?(?:'+kind+label+'|'+label+kind+(explicit?'|这条'+kind+'|当前'+kind:'')+')[。！!]?$','u').test(command);
+  }
   const {targetId,action,fields,locations,bodies,title,aliasField} = edit.input;
   const rows = state.objects.filter(row => row.worldId === worldId);
   const named = (name:string) => rows.filter(row => titleOf(state,row).trim().toLowerCase() === name.toLowerCase());

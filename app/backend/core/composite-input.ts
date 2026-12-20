@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+export const identityInput = z.strictObject({
+  action:z.literal('identity'),op:z.enum(['unlink','delete','reverse','endpoints','merge','split','connect']),
+  targetId:z.uuid().nullable(),otherId:z.uuid().nullable(),title:z.string().trim().min(1).max(160).nullable(),
+  from:z.array(z.uuid()).max(100),to:z.array(z.uuid()).max(100),
+  fields:z.array(z.strictObject({fieldId:z.uuid(),mode:z.enum(['keep','source','combine'])})).max(100),
+  redirects:z.array(z.strictObject({ownerId:z.uuid(),fieldId:z.uuid()})).max(500),
+});
 const name = z.string().trim().min(1).max(100);
 export const compositeInput = z.strictObject({
   action:z.enum(['edit','create','copy','folder']),

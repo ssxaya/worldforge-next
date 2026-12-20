@@ -1,3 +1,5 @@
+import { identityInput } from '../core/composite-input.ts';
+import { compileIdentity } from './wiki-identity.ts';
 import { compositeInput, compileComposite, selectComposite } from './wiki-composite.ts';
 import { canonical } from '../core/model.ts';
 import type { WikiEditProposal } from '../../contracts/world-agent.ts';
@@ -21,6 +23,12 @@ const proposal = z.strictObject({
   basis: z.enum(['source','user','inference','creation']), reason: z.string().trim().min(1).max(600), sourceIds: z.array(z.uuid()).max(12),
 });
 const editInput = compositeInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
+const identityTool = identityInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
+function compilePlan(repo:WorkspaceRepository,state:WorkspaceState,worldId:string,input:WikiEditProposal['input'],
+  allow:(t:Target)=>boolean,evidence:WorldEvidence[],seed:string) {
+  if (input.action==='identity') return compileIdentity(repo,state,worldId,input,allow,seed);
+  return compileComposite(repo,state,worldId,input,allow,evidence,seed);
+}
 const reject = (message: string) => JSON.stringify({ status: 'unavailable', message });
 const stale = () => new AppError('VERSION_CONFLICT', 'Wiki 或依据已有变化，请按最新内容重新提议。', 409);
 function endpoints(state: WorkspaceState, row: ContentObject, mark: 'source' | 'target') {
@@ -38,19 +46,20 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   const matches = new Map<string, WikiMatch>();
   let wiki: WikiProposal | undefined;
   let edit: WikiEditProposal | undefined;
-  function compose({basis,reason,...input}:z.infer<typeof editInput>, evidence:WorldEvidence[]) {
+  function compose({basis,reason,...input}:z.infer<typeof editInput>|z.infer<typeof identityTool>, evidence:WorldEvidence[]) {
     if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
     if (input.targetId && !matches.has(input.targetId)) return reject('请先查阅目标条目。');
     if (basis === 'source' && !evidence.length) return reject('请先核实来源。');
     if ((basis === 'creation' || basis === 'inference') && !['expand','create'].includes(task.policy?.contribution ?? ''))
       return reject('整理模式不能自行推断或创作。');
     try {
-      const plan = compileComposite(repo,state,worldId,input,readable,evidence,task.id);
+      const plan = compilePlan(repo,state,worldId,input,readable,evidence,task.id);
       if (!plan.items.length || plan.reads.some(t=>!readable(t))) return reject('没有可交付的修改。');
       edit = {revision:state.revision,entryId:plan.entryId,title:plan.title,items:plan.items,input,basis,reason};
       return JSON.stringify({status:'proposed',items:plan.items});
     } catch (error) {
       if (error instanceof AppError && error.code === 'PERMISSION_REQUIRED') throw error;
+      if (input.action==='identity') return reject('核实身份和端点，查询引用和目录。若有依赖，逐项确认改指目标；无法保全则停止。');
       return reject('未通过整组校验，请核对类型、约束、引用、目录与原文位置。');
     }
   }
@@ -188,14 +197,14 @@ export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, op
       throw new AppError('MODEL_INVALID','请选择当前提案中不重复的修改。',422);
     const reads:Target[] = [...reply.wikiReads ?? []];
     const allow = (target:Target) => reads.some(t=>t.kind === target.kind && t.id === target.id);
-    const input = selectedItems ? selectComposite(edit.input,selectedItems,state,worldId) : edit.input;
-    const plan = compileComposite(repo,state,worldId,input,allow,reply.evidence,parent.id);
+    const input = selectedItems && edit.input.action !== 'identity' ? selectComposite(edit.input,selectedItems,state,worldId) : edit.input;
+    const plan = compilePlan(repo,state,worldId,input,allow,reply.evidence,parent.id);
     if (plan.entryId !== edit.entryId || canonical(plan.items) !== canonical(expected) || plan.reads.some(t=>!allow(t)))
       throw new AppError('OPERATION_CONFLICT','选择与试算结果不一致，请重新准备。',409);
     const ranges = reply.evidence.map(({worldId:world,resourceId,version,start,end}) => {
       if (world !== worldId || !state.resources.some(r => r.worldId === world && r.id === resourceId && r.version === version)) throw stale();
       if (!allow({kind:'resource',id:resourceId})) reads.push({kind:'resource',id:resourceId});
-      return {resourceId,version,start,end,cited:edit.basis === 'source' || input.bodies.some(b =>
+      return {resourceId,version,start,end,cited:edit.basis === 'source' || input.action !== 'identity' && input.bodies.some(b =>
         b.resourceId === resourceId && b.version === version && start <= b.start && end >= b.end)};
     });
     const command = { ...plan.command, operationId };
@@ -264,6 +273,9 @@ export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence
   });
   if (searchOnly) return [search];
   return [search, tool({
+    name:'propose_identity',description:'关系、删除、合并与拆分试算。targetId 是要改、删除或拆出的原身份，otherId 是接收冲突处理或改指的身份。每次整组生效。合并字段逐项 keep 保留目标、source 沿用来源、combine 合并去重，拆分用 source。先列清全部依赖。',
+    parameters:identityTool,errorFunction:unavailable,execute:input=>getWiki().compose(input,evidence()),
+  }), tool({
     name:'propose_wiki_edit',description:'一次修改一个条目，可组合改名、别名、字段、目录与正文。targetId 只用已查阅对象。title 为新名称。无关项用 null 或空数组。提交前试算全部影响。',
     parameters:editInput, errorFunction:unavailable,execute:input => getWiki().compose(input,evidence()),
   }), tool({

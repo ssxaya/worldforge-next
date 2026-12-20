@@ -22,7 +22,8 @@ export function WikiEditResult({ proposal, task, worldId, navigate }: {
   const sending = useRef(false);
   const selected = editable ? chosen : attempt?.wikiEdit?.selectedItems;
   const all = chosen.length === proposal.items.length;
-  const target = attempt?.receipt ? attempt.wikiEdit?.entryId : proposal.input.targetId;
+  const removed = proposal.input.action==='identity' && ['delete','unlink'].includes(proposal.input.op);
+  const target = attempt?.receipt && removed ? undefined : attempt?.receipt ? attempt.wikiEdit?.entryId : proposal.input.targetId;
   const dirty = () => target && context?.dirty(target);
 
   function rework() {
