@@ -598,25 +598,25 @@ test('an access error during streaming aborts the model exchange before returnin
   } finally { await f.close(); }
 });
 
-async function fieldDelegation(save: 'allow' | 'ask' | 'deny' = 'allow', loseReceipt = false) {
+async function fieldDelegation(save: 'allow' | 'ask' | 'deny' = 'allow', loseReceipt = false, name='洛塔') {
   const f = await fixture();
   const field = crypto.randomUUID(), sessionId = crypto.randomUUID();
   f.repo.execute(command(f.repo.read(), f.worldId, [{ type: 'definition.put', definition: {
     id: field, scope: f.worldId, name: '职务', type: 'text', marks: [], constraints: {},
   } }]));
-  const entry = newObject(f.repo.read(), f.worldId, '洛塔', 'entry', [], [], false, undefined, undefined, { [field]: ['先锋'] });
+  const entry = newObject(f.repo.read(), f.worldId, name, 'entry', [], [], false, undefined, undefined, { [field]: ['先锋'] });
   f.repo.execute(entry.command);
-  const foreign = newObject(f.repo.read(), f.otherWorld, '洛塔', 'entry');
+  const foreign = newObject(f.repo.read(), f.otherWorld, name, 'entry');
   f.repo.execute(foreign.command);
   let calls = 0;
   const model = new CreationModel(undefined, { baseUrl: 'http://127.0.0.1:1234', apiKey: '', model: 'fixture' }, async (_, init) => {
     const raw = String(init?.body);
     assert.ok(!raw.includes(foreign.id));
     switch (++calls % 3) {
-      case 1: return toolCall('find', 'search_wiki', { query: '洛塔' });
+      case 1: return toolCall('find', 'search_wiki', { query: name });
       case 2:
         assert.ok(raw.includes(entry.id));
-        return toolCall('proposal', 'propose_wiki', { targetId: entry.id, title: '洛塔', append: '',
+        return toolCall('proposal', 'propose_wiki', { targetId: entry.id, title: name, append: '',
           fields: [{ name: '职务', value: '守灯人' }], relation: null, basis: 'user', reason: '按本轮指定职务更新', sourceIds: [] });
       default: assert.match(raw, /proposed/); return frame({ content: '已准备修改。' }, 'stop');
     }
@@ -632,7 +632,7 @@ async function fieldDelegation(save: 'allow' | 'ask' | 'deny' = 'allow', loseRec
   const policy = { configured: true, initiative: 'respond', contribution: 'organize',
     permissions: { read: 'allow', create: 'allow', modify: 'allow', delete: 'allow', save, apply: 'allow' } };
   service.action({ type: 'policy.update', sessionId, expectedVersion: 0, policy });
-  const request = { worldId: f.worldId, delivery: 'delegate', prompt: '把洛塔的职务改成守灯人。', sources: [], objects: [], expectedModelRevision: 0 };
+  const request = { worldId: f.worldId, delivery: 'delegate', prompt: '把'+name+'的职务改成守灯人。', sources: [], objects: [], expectedModelRevision: 0 };
   const action = { type: 'task.world-agent', id: crypto.randomUUID(), sessionId, request };
   const job = () => f.repo.read().objects.find(o => o.id === entry.id)!.fields[field];
   async function executionId() {
@@ -1779,4 +1779,21 @@ test('作者决定和最新手改原文供续写，提议另存不覆盖旧稿',
     assert.doesNotMatch(f.sent[3]!,/伊莱恩提手灯/);
     assert.equal(f.repo.read().revision,revision);
   }finally{await f.close();}
+});
+
+test('换名复验日常委托，询问时只批准本次，禁止时未落地',async()=>{
+  for(const [name,save] of [['星瑶','ask'],['雪舟','deny']] as const){
+    const f=await fieldDelegation(save,false,name);
+    try{
+      f.service.action(f.action);
+      const id=await f.executionId();
+      const task=await waitFor(f.service,id,save==='ask'?'waiting':'blocked');
+      assert.deepEqual(f.job(),['先锋']);
+      if(save==='ask'){
+        f.service.action({type:'task.approve',id,expectedVersion:task.version});
+        await waitFor(f.service,id,'completed');
+        assert.deepEqual(f.job(),['守灯人']);
+      }
+    }finally{await f.close();}
+  }
 });

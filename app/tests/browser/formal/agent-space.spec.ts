@@ -1,6 +1,6 @@
-import {expect,test} from '@playwright/test';
+import {expect} from '@playwright/test';
+import {test,withAgent} from './agent-fixture.ts';
 import {command,encodeText,newObject,resourceText} from '../../../client/wiki.ts';
-import {withAgent} from './agent-fixture.ts';
 import {commit,seedEntry,seedWorld,state} from './workbench-fixtures.ts';
 
 test.use({reducedMotion:'reduce',hasTouch:true});

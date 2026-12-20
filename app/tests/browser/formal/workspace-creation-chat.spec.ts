@@ -107,6 +107,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await providers.getByRole('option', { name: '自定义 OpenAI 兼容' }).click();
     await expect(providerList).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await settings.getByLabel('不使用 API 密钥').uncheck();
     await expect(settings.getByLabel('模型密钥')).toHaveValue('');
     await settings.getByLabel('兼容接口地址').fill('http://127.0.0.1:' + address.port + '/v1/chat/completions');
     await settings.getByLabel('模型密钥').fill('fixture-not-a-real-secret');

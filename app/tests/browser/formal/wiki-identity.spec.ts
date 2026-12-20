@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import {expect} from '@playwright/test';
+import {test,withAgent} from './agent-fixture.ts';
 import {newObject,valuesFor} from '../../../client/wiki.ts';
 import {commit,seedEntry,seedWorld,state} from './workbench-fixtures.ts';
-import {withAgent} from './agent-fixture.ts';
 
 test.use({ reducedMotion:'reduce',hasTouch:true });
 for (const preview of [false,true]) test(preview?'引用人物，预览后解除关系':'主页仅解除关系并撤回，身份与端点不变',

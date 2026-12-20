@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext,type Page,type TestInfo } from '@playwright/test';
+import { test as base,expect, type APIRequestContext,type Page,type TestInfo } from '@playwright/test';
 import { createServer } from 'node:http';
 import { API } from '../../../contracts/api.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';
@@ -15,7 +15,6 @@ export async function withAgent(page:Page,request:APIRequestContext,testInfo:Tes
       res.end('data: '+JSON.stringify({choices:[{delta,finish_reason:next ? 'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
     });
     await new Promise<void>(resolve => provider.listen(0,'127.0.0.1',resolve));
-    const baseline=await (await request.get(API.collaboration)).json() as CollaborationView;
     try {
       const address = provider.address();
       if (!address || typeof address === 'string') throw new Error('Missing port');
@@ -40,10 +39,25 @@ export async function withAgent(page:Page,request:APIRequestContext,testInfo:Tes
       await input.press('Enter');
       await verify();
     } finally {
-      const {version,...policy}=baseline.defaults;
-      const restore=await request.post('/api/agent/actions',{data:{type:'policy.update',expectedVersion:version+1,policy:{...policy,configured:true}}});
       provider.closeAllConnections();
       await new Promise<void>(resolve => provider.close(() => resolve()));
-      expect(restore.ok()).toBe(true);
     }
 }
+
+// The business suite shares a disposable database. A deny or allow setting in
+// one world must not become the default for subsequent, unrelated scenarios.
+export const test=base.extend<{restorePolicy:void}>({
+  restorePolicy:[async({request},use)=>{
+    const view=async()=>await (await request.get(API.collaboration)).json() as CollaborationView;
+    const {version,...policy}=(await view()).defaults;
+    try { await use(); }
+    finally {
+      const current=(await view()).defaults;
+      if(current.version!==version){
+        const restore=await request.post('/api/agent/actions',{data:{type:'policy.update',expectedVersion:current.version,
+          policy:{...policy,configured:true}}});
+        expect(restore.ok()).toBe(true);
+      }
+    }
+  },{auto:true}],
+});

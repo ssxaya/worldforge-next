@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import {expect} from '@playwright/test';
+import {test} from './agent-fixture.ts';
 import { createServer } from 'node:http';
 import { API } from '../../../contracts/api.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';

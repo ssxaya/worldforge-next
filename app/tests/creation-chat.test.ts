@@ -1168,3 +1168,35 @@ test('foundation accepts successive batches and links earlier keys without dupli
     assert.equal(n,3);
   } finally {await f.close();}
 });
+
+test('换名和材料顺序复验空白创意与成熟稿，允许创作但只交候选',async()=>{
+  for(const reverse of [false,true])for(const mature of [false,true]){
+    const f=fixture(reverse?'ask':'allow');
+    try{
+      const {service,repo,worldId}=f;
+      const name=reverse?'石钟港':'雾沙城';
+      const sources=['钟响后开门','旧志记载黄昏闭门'].map((body,i)=>({type:'resource.put' as const,id:crypto.randomUUID(),
+        worldId,path:'原件/'+i+'.md',mime:'text/markdown',space:true,content:encodeText(name+body)}));
+      if(reverse)sources.reverse();
+      if(mature)repo.execute(command(repo.read(),worldId,sources));
+      const action=f.prepare('suggest',mature?sources.map(s=>({resourceId:s.id,version:1,worldId})):[]);
+      action.request.prompt=mature?'按这两份旧志整理'+name+'，先看方案。':'我只有一个名字叫'+name+'，大胆设想，只给草稿。';
+      const session=service.read().sessions.find(s=>s.id===action.sessionId)!;
+      const {version,...policy}=session.policy;
+      service.action({type:'policy.update',sessionId:session.id,expectedVersion:version,
+        policy:{...policy,configured:true,initiative:reverse?'advance':'respond',contribution:mature?'organize':'create'}});
+      f.model.structure={entries:[{key:'city',title:name,body:mature?'钟响后开门':'整座城浮在云上'}],relations:[]};
+      const revision=repo.read().revision;
+      service.action(action);
+      const task=await f.wait(action.id,t=>['waiting','completed'].includes(t.status));
+      if(reverse){
+        assert.equal(task.status,'waiting');
+        assert.equal(f.model.requests.length,0);
+        f.control('task.approve',task);
+      }
+      const done=await f.wait(action.id,t=>t.status==='completed');
+      assert.equal(done.conversation?.reply?.structure?.entries[0]?.title,name);
+      assert.equal(repo.read().revision,revision);
+    }finally{await f.close();}
+  }
+});
