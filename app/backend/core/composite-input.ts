@@ -27,3 +27,14 @@ export const compositeInput = z.strictObject({
     detach:z.boolean().describe('按 read_version 证据的 UTF-16 绝对区间替换。共享正文必须明确另存才可填 true。'),
   })).max(20),
 });
+
+export const batchInput=z.strictObject({
+  action:z.literal('batch'),targetId:z.null(),
+  template:z.strictObject({id:z.uuid(),add:z.array(z.uuid()).max(100),remove:z.array(z.uuid()).max(100)}).nullable(),
+  edits:z.array(compositeInput).max(300),identities:z.array(identityInput).max(100),
+  fill:z.strictObject({prefix:name,source:name,field:name}).nullable(),
+  definition:z.strictObject({op:z.enum(['create','alter','delete']),id:z.uuid().nullable(),name,
+    type:z.enum(['number','text','boolean','choice']),comment:z.string().max(4000).nullable(),
+    constraints:z.string().max(4000).nullable().describe('完整约束 JSON 或 null 保持已有约束。'),
+    replace:z.array(z.strictObject({from:z.string(),to:z.string()})).max(300)}).nullable(),
+});

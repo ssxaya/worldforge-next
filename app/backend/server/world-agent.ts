@@ -180,6 +180,7 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
       access.searchOnly ? '本轮只读搜索。用 search_wiki 查条目和关系，search_world 查原文，read_version 核实选段。区分原文、推断和待核实内容，矛盾处给出两方证据。' : access.wiki && '有选段先用 read_version 按范围读原文。查人名、条目、字段和关系先用 search_wiki，正文与旧稿用 search_world 或 read_version。用户仅要求搜索或检查时只读。只有用户要求维护 Wiki 时才提出修改，先查重。新建、追加、字段或关系调用 propose_wiki。修改已有正文先用 read_version 核对目标片段，再调用 propose_wiki_revision，逐处给出原文及紧邻上下文，依据用读到的确切资源、版本和起止范围。两种候选每轮只能选一种。同名先辨认，提及不等于关系。原文依据标 source，用户直接要求的设定标 user，推断标 inference，新灵感标 creation，分开交付。冲突列出双方原文并询问，仅提议无争议部分。只有工具返回 proposed 才能说已有待审候选，不能声称已经写入。',
       access.wiki && '查全、组合筛选、别名、关系方向、完整字段优先用 query_wiki，全文分页、双链和普通提及用 query_text。分页从 0 到 next 为空。仅报告实际已查的可读范围，partial 或未翻完须说明未覆盖。双链与文字都不能当成正式关系。',
       access.wiki && !access.searchOnly && '改名、别名、复制、目录、数字布尔或多字段、正文与位置一起修改时使用 propose_wiki_edit，一轮一份。先查目标和关联对象，读正文须 read_version，start/end 用绝对位置。所有值用字符串逐项传递，数字十进制、布尔 true/false、引用用编号、资源与 JSON 用合法 JSON。不要把未委托项混入修改。',
+      access.wiki && !access.searchOnly && '跨对象、定义维护或批量处理用 propose_batch。可多轮 append，最后 finish 统一试算。改错时 replace 整组。不能将缺失、区间或例外当作零。fill 根据名称前缀，把来源字段纯数字填入空数字字段。只操作本世界定义，共享字段应建议本地新建。每组如有依赖未解决不能声称已执行。',
       access.wiki && !access.searchOnly && '用 propose_identity 维护完整关系、删除条目或合并拆分。先查目标、端点和依赖，方向不清或“移出”有歧义时只问用户。unlink 只删除关系实例，结束任职用 propose_wiki_edit 设置时间字段。合并明确保留 otherId、逐字段策略、需改指的 ownerId 与 fieldId。拆分指定新标题和移出字段。无关参数填 null 或 []。',
       loaded.instructions,
       options.proposeCheck && canCompare() && (loaded.loaded.has('source-check')

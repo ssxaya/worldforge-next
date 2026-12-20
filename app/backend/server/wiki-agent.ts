@@ -1,4 +1,5 @@
-import { identityInput } from '../core/composite-input.ts';
+import { BatchError,compileBatch } from './wiki-batch.ts';
+import { batchInput,identityInput } from '../core/composite-input.ts';
 import { compileIdentity } from './wiki-identity.ts';
 import { compositeInput, compileComposite, selectComposite } from './wiki-composite.ts';
 import { canonical } from '../core/model.ts';
@@ -24,8 +25,10 @@ const proposal = z.strictObject({
 });
 const editInput = compositeInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
 const identityTool = identityInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
+const batchTool=batchInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason,mode:z.enum(['append','finish','replace'])});
 function compilePlan(repo:WorkspaceRepository,state:WorkspaceState,worldId:string,input:WikiEditProposal['input'],
-  allow:(t:Target)=>boolean,evidence:WorldEvidence[],seed:string) {
+  allow:(t:Target)=>boolean,evidence:WorldEvidence[],seed:string,selected?:string[]) {
+  if (input.action==='batch') return compileBatch(repo,state,worldId,input,allow,evidence,seed,selected);
   if (input.action==='identity') return compileIdentity(repo,state,worldId,input,allow,seed);
   return compileComposite(repo,state,worldId,input,allow,evidence,seed);
 }
@@ -46,8 +49,26 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   const matches = new Map<string, WikiMatch>();
   let wiki: WikiProposal | undefined;
   let edit: WikiEditProposal | undefined;
-  function compose({basis,reason,...input}:z.infer<typeof editInput>|z.infer<typeof identityTool>, evidence:WorldEvidence[]) {
+  let pending:z.infer<typeof batchTool>|undefined;
+  function batch(part:z.infer<typeof batchTool>,evidence:WorldEvidence[]) {
+    const prior=part.mode==='replace'?undefined:pending;
+    if (prior && (prior.basis!==part.basis || prior.definition&&part.definition || prior.fill&&part.fill || prior.template&&part.template))
+      return reject('同组依据和转换规则必须一致。请用 replace 重试整组。');
+    const next=batchTool.parse({...part,template:part.template??prior?.template??null,edits:[...prior?.edits??[],...part.edits],
+      identities:[...prior?.identities??[],...part.identities],definition:part.definition??prior?.definition??null,
+      fill:part.fill??prior?.fill??null});
+    pending=next;
+    if (next.mode==='append') return JSON.stringify({status:'pending',count:next.edits.length+next.identities.length});
+    const {mode,...complete}=next;
+    const reply=compose(complete,evidence);
+    if (edit) pending=undefined;
+    return reply;
+  }
+  function compose({basis,reason,...input}:z.infer<typeof editInput>|z.infer<typeof identityTool>|Omit<z.infer<typeof batchTool>,'mode'>, evidence:WorldEvidence[]) {
     if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
+    if (pending && input.action!=='batch') return reject('已有待完成的批量计划。');
+    if (input.action==='batch' && [...input.edits,...input.identities].some(a=>a.targetId&&!matches.has(a.targetId)))
+      return reject('请先查阅指定的对象。');
     if (input.targetId && !matches.has(input.targetId)) return reject('请先查阅目标条目。');
     if (basis === 'source' && !evidence.length) return reject('请先核实来源。');
     if ((basis === 'creation' || basis === 'inference') && !['expand','create'].includes(task.policy?.contribution ?? ''))
@@ -55,10 +76,12 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     try {
       const plan = compilePlan(repo,state,worldId,input,readable,evidence,task.id);
       if (!plan.items.length || plan.reads.some(t=>!readable(t))) return reject('没有可交付的修改。');
-      edit = {revision:state.revision,entryId:plan.entryId,title:plan.title,items:plan.items,input,basis,reason};
-      return JSON.stringify({status:'proposed',items:plan.items});
+      const notes='notes' in plan && Array.isArray(plan.notes) ? plan.notes as string[] : undefined;
+      edit = {revision:state.revision,entryId:plan.entryId,title:plan.title,items:plan.items,input,basis,reason,...(notes?{notes}:{})};
+      return JSON.stringify({status:'proposed',count:plan.items.length,items:plan.items.slice(0,12),exceptions:notes?.length,notes:notes?.slice(0,12)});
     } catch (error) {
       if (error instanceof AppError && error.code === 'PERMISSION_REQUIRED') throw error;
+      if (error instanceof BatchError) return reject(error.message);
       if (input.action==='identity') return reject('核实身份和端点，查询引用和目录。若有依赖，逐项确认改指目标；无法保全则停止。');
       return reject('未通过整组校验，请核对类型、约束、引用、目录与原文位置。');
     }
@@ -174,7 +197,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
       ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
     return JSON.stringify({ status: 'proposed' });
   }
-  return { reference, verify, query, compose, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+  return { reference, verify, query, batch, compose, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
     ...(edit ? {edit,wikiReads:[...issued.values()]} : {}),
     ...(wikiRevision ? { wikiRevision, wikiReads: [...issued.values()] } : {}),
     ...(wiki ? { wiki, wikiReads: [...issued.values()] } : {}) }) };
@@ -197,19 +220,19 @@ export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, op
       throw new AppError('MODEL_INVALID','请选择当前提案中不重复的修改。',422);
     const reads:Target[] = [...reply.wikiReads ?? []];
     const allow = (target:Target) => reads.some(t=>t.kind === target.kind && t.id === target.id);
-    const input = selectedItems && edit.input.action !== 'identity' ? selectComposite(edit.input,selectedItems,state,worldId) : edit.input;
-    const plan = compilePlan(repo,state,worldId,input,allow,reply.evidence,parent.id);
-    if (plan.entryId !== edit.entryId || canonical(plan.items) !== canonical(expected) || plan.reads.some(t=>!allow(t)))
+    const input = selectedItems && 'bodies' in edit.input ? selectComposite(edit.input,selectedItems,state,worldId) : edit.input;
+    const plan = compilePlan(repo,state,worldId,input,allow,reply.evidence,parent.id,selectedItems);
+    if (edit.input.action!=='batch' && plan.entryId !== edit.entryId || canonical(plan.items) !== canonical(expected) || plan.reads.some(t=>!allow(t)))
       throw new AppError('OPERATION_CONFLICT','选择与试算结果不一致，请重新准备。',409);
     const ranges = reply.evidence.map(({worldId:world,resourceId,version,start,end}) => {
       if (world !== worldId || !state.resources.some(r => r.worldId === world && r.id === resourceId && r.version === version)) throw stale();
       if (!allow({kind:'resource',id:resourceId})) reads.push({kind:'resource',id:resourceId});
-      return {resourceId,version,start,end,cited:edit.basis === 'source' || input.action !== 'identity' && input.bodies.some(b =>
+      return {resourceId,version,start,end,cited:edit.basis === 'source' || ('bodies' in input ? input.bodies : input.action==='batch'?input.edits.flatMap(a=>a.bodies):[]).some(b =>
         b.resourceId === resourceId && b.version === version && start <= b.start && end >= b.end)};
     });
     const command = { ...plan.command, operationId };
     repo.prepare(command,{actor:'agent',taskId:operationId});
-    return {command,reads,wikiEdit:{proposalId:parent.id,worldId,entryId:edit.entryId,selectedItems,ranges,
+    return {command,reads,wikiEdit:{proposalId:parent.id,worldId,entryId:plan.entryId,selectedItems,ranges,
       sourceIds:[...new Set(ranges.filter(r=>r.cited).map(r=>r.resourceId))]}};
   }
   if (selectedItems) throw new AppError('TASK_STATE','此提案不支持组合选择。',409);
@@ -273,6 +296,9 @@ export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence
   });
   if (searchOnly) return [search];
   return [search, tool({
+    name:'propose_batch',description:'跨对象修改。edits 和 identities 分别用组合编辑、身份操作。template 增删既有关系定义的非端点字段。fill、definition、template 不用时填 null，targetId 填 null。append 累积片段，finish 加入最后片段后试算，replace 完整替换并试算。保留各例外。',
+    parameters:batchTool,errorFunction:unavailable,execute:input=>getWiki().batch(input,evidence()),
+  }), tool({
     name:'propose_identity',description:'关系、删除、合并与拆分试算。targetId 是要改、删除或拆出的原身份，otherId 是接收冲突处理或改指的身份。每次整组生效。合并字段逐项 keep 保留目标、source 沿用来源、combine 合并去重，拆分用 source。先列清全部依赖。',
     parameters:identityTool,errorFunction:unavailable,execute:input=>getWiki().compose(input,evidence()),
   }), tool({

@@ -11,6 +11,7 @@ export const catalogue = {
   list_files: ['space', 'read'], search_files: ['space', 'read'], find_references: ['space', 'read'],
   read_file: ['space', 'read'], read_context: ['space', 'read'], get_summary: ['space', 'read'],
   read_saved_proposal: ['creation', 'read'], read_world: ['creation', 'read'], suggest_blueprint: ['creation', 'propose'],
+  propose_batch: ['world','propose'],
   propose_identity: ['world','propose'],
   propose_wiki_edit: ['world','propose'],
   query_wiki: ['world', 'read'], query_text: ['world', 'read'],

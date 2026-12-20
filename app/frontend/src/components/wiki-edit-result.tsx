@@ -24,7 +24,9 @@ export function WikiEditResult({ proposal, task, worldId, navigate }: {
   const all = chosen.length === proposal.items.length;
   const removed = proposal.input.action==='identity' && ['delete','unlink'].includes(proposal.input.op);
   const target = attempt?.receipt && removed ? undefined : attempt?.receipt ? attempt.wikiEdit?.entryId : proposal.input.targetId;
-  const dirty = () => target && context?.dirty(target);
+  const dirty = () => proposal.input.action==='batch' ?
+    task.worldAgent?.executor==='agents-sdk-v1' && task.worldAgent.reply?.wikiReads?.some(t=>t.kind==='object'&&context?.dirty(t.id))
+    : target && context?.dirty(target);
 
   function rework() {
     setError('');
@@ -65,6 +67,8 @@ export function WikiEditResult({ proposal, task, worldId, navigate }: {
     <p>{{ user:'作者指定', source:'依据原文', creation:'新增创作', inference:'推断，待核实' }[proposal.basis]} · {proposal.reason}</p>
     {editable && <Button variant="ghost" size="sm" disabled={busy}
       onClick={() => setChosen(all ? [] : proposal.items.map(item => item.id))}>{all ? '取消全选' : '全选'}</Button>}
+    {!!proposal.notes?.length && <details><summary>{proposal.notes.length} 项保留原样</summary>
+      <ul>{proposal.notes.map((note,i)=><li key={i}>{note}</li>)}</ul></details>}
     <ul className="wiki-edit-list">{proposal.items.map(item => <li key={item.id}>
       {editable ? <label><input type="checkbox" disabled={busy} checked={chosen.includes(item.id)}
         onChange={e => setChosen(e.target.checked ? [...chosen,item.id] : chosen.filter(id => id !== item.id))} />

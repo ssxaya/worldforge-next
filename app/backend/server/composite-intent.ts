@@ -16,6 +16,13 @@ export function matchesComposite(command:string, edit:WikiEditProposal, state:Wo
   request:WorldAgentRequest, readBody?:(world:string,id:string,version:number)=>string) {
   if (edit.basis !== 'user' || edit.revision !== state.revision || !safe(edit.title)) return false;
   const {worldId,objects} = request;
+  if (edit.input.action==='batch') {
+    const {fill,definition,edits,identities}=edit.input;
+    if (edit.input.template || !fill || definition || edits.length || identities.length || objects.length ||
+        ![fill.prefix,fill.source,fill.field].every(safe)) return false;
+    return new RegExp('^把名称以'+literal(fill.prefix)+'开头的条目的'+literal(fill.source)+
+      '中的固定数字填入空的'+literal(fill.field)+'字段[。！!]?$','u').test(command);
+  }
   if (edit.input.action==='identity') {
     const {op,targetId,redirects,otherId}=edit.input;
     const row=state.objects.find(o=>o.id===targetId && o.worldId===worldId);

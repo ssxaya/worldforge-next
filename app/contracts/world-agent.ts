@@ -79,9 +79,17 @@ export interface IdentityInput {
   fields:{fieldId:string;mode:'keep'|'source'|'combine'}[];
   redirects:{ownerId:string;fieldId:string}[];
 }
+export interface BatchInput {
+  action:'batch'; targetId:null;
+  template:{id:string;add:string[];remove:string[]}|null;
+  edits:CompositeInput[]; identities:IdentityInput[];
+  fill:{prefix:string;source:string;field:string}|null;
+  definition:{op:'create'|'alter'|'delete';id:string|null;name:string;type:'number'|'text'|'boolean'|'choice';
+    comment:string|null;constraints:string|null;replace:{from:string;to:string}[]}|null;
+}
 export interface WikiEditProposal {
   revision:number; entryId:string; title:string; basis:WikiProposal['basis']; reason:string;
-  input:CompositeInput | IdentityInput;
+  input:CompositeInput | IdentityInput | BatchInput; notes?:string[];
   items:{id:string;label:string;before:string;after:string}[];
 }
 
