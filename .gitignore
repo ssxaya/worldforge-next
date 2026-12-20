@@ -3,6 +3,9 @@
 !/.gitignore
 !/.gitattributes
 !/启动WorldForge.ps1
+!/打开法师塔/
+/打开法师塔/*
+!/打开法师塔/*.cmd
 !/app/
 !/demo/
 

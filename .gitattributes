@@ -1,5 +1,6 @@
 # Preserve exact file bytes for implementation snapshot byte counts and SHA-256.
 * -text
+/打开法师塔/*.cmd text eol=crlf
 *.png binary
 *.jpg binary
 *.jpeg binary
