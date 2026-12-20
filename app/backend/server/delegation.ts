@@ -1,3 +1,4 @@
+import { matchesComposite } from './composite-intent.ts';
 import { bodyRefs, kindOf, resourceText, titleOf, valuesFor } from '../../client/wiki.ts';
 import type { AgentTask } from '../../contracts/collaboration.ts';
 import type { WorkspaceState } from '../../contracts/workspace.ts';
@@ -61,6 +62,10 @@ export function delegationDecision(task: AgentTask, state: WorkspaceState, readB
   if (/假如|假设|如果|要是|先看|先给|先提|先试|等我|确认后|预览|候选|草稿|建议|方案|设想|是否|能否|据说|说过|转述|[。！？!?]\s*[^”」"]/u.test(command))
     return preview('先看方案，不自动写入。');
 
+  if (work.reply?.edit) {
+    return matchesComposite(command,work.reply.edit,state,work.request,readBody)
+      ? execute('已核实本轮指定的条目与各项修改。') : preview('请核对组合修改的范围与依据，尚未写入。');
+  }
   const wiki = work.reply?.wiki, revision = work.reply?.wikiRevision;
   const p = wiki ?? revision;
   if (!p || (wiki && revision) || p.revision !== state.revision || (revision && revision.worldId !== worldId))

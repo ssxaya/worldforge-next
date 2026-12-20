@@ -16,7 +16,7 @@ const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as Direct
 export type ComposeTurn = { materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { revision?: boolean; session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
-export type CreationDraft = typeof initial & { search?: string; revisionDraft?: string; pending?: Pending; upload?: ChatUpload };
+export type CreationDraft = typeof initial & { search?: string; revisionDraft?: string; revisionKind?: 'entry' | 'body'; pending?: Pending; upload?: ChatUpload };
 
 export { chatWorld };
 
@@ -109,7 +109,7 @@ export function useCreationChat() {
       if (pending.session) await act(pending.session);
       await act(pending.task);
       const question = pending.turn?.question;
-      const clear = pending.revision ? { revisionDraft: undefined } : pending.task.type === 'task.world-agent' && pending.task.request.searchOnly
+      const clear = pending.revision ? { revisionDraft: undefined, revisionKind: undefined } : pending.task.type === 'task.world-agent' && pending.task.request.searchOnly
         ? { search: undefined }
         : !pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [] } : {};
       edit(worldId, { sessionId: pending.task.sessionId, ...clear,

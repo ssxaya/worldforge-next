@@ -428,3 +428,8 @@
 }
 .wiki-proposal p { margin: 0; }
 .wiki-proposal [role="status"] { color: var(--muted-foreground); }
+.wiki-edit-list li { border-block-start: 1px solid var(--border); padding-block: 6px; }
+.wiki-edit-list label { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
+.wiki-edit-list input { flex-shrink: 0; width: 16px; height: 16px; }
+.wiki-edit-list p { white-space: pre-wrap; }
+.wiki-edit-list del { color: var(--muted-foreground); }

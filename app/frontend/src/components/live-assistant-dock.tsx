@@ -445,9 +445,9 @@ export function LiveAssistantDock({
           {quotes.length > visibleQuotes && <Button size="xs" variant="ghost" onClick={() => setVisibleQuotes(visibleQuotes + 50)}>再显示 50 份</Button>}
           </details>}
           {revising && <div className="flex items-center justify-between gap-2 text-xs">
-            <span>正文返工 · 不附带草稿引用，原草稿已保留</span>
+            <span>{draft.revisionKind === 'entry' ? '条目' : '正文'}返工 · 不附带草稿引用，原草稿已保留</span>
             <Button variant="ghost" size="xs" disabled={inputLocked} onClick={() => {
-              if (window.confirm('放弃本轮返工意见？')) edit({revisionDraft:undefined});
+              if (window.confirm('放弃本轮返工意见？')) edit({revisionDraft:undefined, revisionKind:undefined});
             }}>退出返工</Button>
           </div>}
           {searching && <div className="flex items-center justify-between gap-2 text-xs">

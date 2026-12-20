@@ -67,6 +67,18 @@ export interface WikiProposal {
   basis: 'source' | 'user' | 'inference' | 'creation'; reason: string; sourceIds: string[];
 }
 
+export interface CompositeInput {
+  action:'edit'|'create'|'copy'|'folder'; targetId:string|null; title:string|null; aliasField:string|null;
+  fields:{name:string;op:'set'|'add'|'remove'|'clear'|'unset';values:string[]}[];
+  locations:{op:'add'|'remove'|'move'|'clear';id:string|null}[];
+  bodies:{resourceId:string;version:number;start:number;end:number;original:string;replacement:string;detach:boolean}[];
+}
+export interface WikiEditProposal {
+  revision:number; entryId:string; title:string; basis:WikiProposal['basis']; reason:string;
+  input:CompositeInput;
+  items:{id:string;label:string;before:string;after:string}[];
+}
+
 export interface WikiRevision {
   worldId: string; revision: number; targetId: string; title: string; resourceId: string; version: number;
   changes: import('./wiki-revision.ts').WikiChange[];
@@ -82,7 +94,7 @@ export type WorldAgentWork = {
   completedLookups?: WorldLookup[];
   checkDeclined?: true;
   toolProgress?: { calls: number; skills: { name: string; version: number }[] };
-  reply?: { coverage?: QueryCoverage[]; wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
+  reply?: { edit?: WikiEditProposal; coverage?: QueryCoverage[]; wikiReads?: { kind: 'object' | 'definition' | 'field' | 'resource'; id: string }[]; matches?: WikiMatch[]; wiki?: WikiProposal; wikiRevision?: WikiRevision; message: string; evidence: WorldEvidence[]; check?: { question: string; sources: WorldCheckSource[] } };
 } | {
   executor: 'typescript-check-v1';
   modelIdentity: string;

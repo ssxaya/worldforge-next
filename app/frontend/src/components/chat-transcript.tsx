@@ -9,6 +9,7 @@ import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText } from '../workspace-data.ts';
 import { statuses } from './live-collaboration.tsx';
 import { RevisionResult } from './revision-result.tsx';
+import { WikiEditResult } from './wiki-edit-result.tsx';
 import { WikiDelivery, wikiAttempt } from './wiki-delivery.tsx';
 import { CheckFindings, CheckProposal, EvidenceList } from './live-world-checks.tsx';
 import { CheckReceipts, TaskRecovery } from './recovery.tsx';
@@ -39,7 +40,7 @@ function transcript(tasks: AgentTask[]) {
   for (const task of tasks) {
     // The original card owns the change, execution status and recovery controls.
     const proposal = task.wikiEdit && byId.get(task.wikiEdit.proposalId)?.worldAgent;
-    if (proposal?.executor === 'agents-sdk-v1' && (proposal.reply?.wiki || proposal.reply?.wikiRevision)) continue;
+    if (proposal?.executor === 'agents-sdk-v1' && (proposal.reply?.wiki || proposal.reply?.wikiRevision || proposal.reply?.edit)) continue;
     const parent = task.adoption && byId.get(task.adoption.proposalId);
     if (parent?.conversation && !parent.adoption) {
       const group = attempts.get(parent.id) ?? [];
@@ -130,6 +131,7 @@ function WikiResult({ task, worldId, navigate }: Navigation & { task: AgentTask 
         <LocalLink href={pathFor(worldId, 'wiki', item.id)} navigate={navigate}>{item.title} · v{item.version}</LocalLink>
       </li>)}</ul>
     </details>}
+    {reply.edit && <WikiEditResult proposal={reply.edit} task={task} worldId={worldId} navigate={navigate} />}
     {wiki && <section className="assistant-task-state wiki-proposal" aria-label="Wiki 修改建议">
       <strong>{wiki.targetId ? '修改' : '新建'} · {wiki.title}</strong>
       <p>{{ source: '原文整理，待核对', user: '按用户要求', inference: '推断，待核实', creation: '创作候选' }[wiki.basis]} · {wiki.reason}</p>

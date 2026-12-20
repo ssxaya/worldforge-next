@@ -1,3 +1,6 @@
+import { compositeInput, compileComposite, selectComposite } from './wiki-composite.ts';
+import { canonical } from '../core/model.ts';
+import type { WikiEditProposal } from '../../contracts/world-agent.ts';
 import { queryWiki, type wikiQueryInput } from './wiki-query.ts';
 import { proposeRevision, revisionInput } from './wiki-revision.ts';
 import { tool } from '@openai/agents-core';
@@ -17,6 +20,7 @@ const proposal = z.strictObject({
   relation: z.strictObject({ name: z.string().trim().min(1).max(100), otherId: z.uuid(), direction: z.enum(['in','out']) }).nullable(),
   basis: z.enum(['source','user','inference','creation']), reason: z.string().trim().min(1).max(600), sourceIds: z.array(z.uuid()).max(12),
 });
+const editInput = compositeInput.extend({basis:proposal.shape.basis,reason:proposal.shape.reason});
 const reject = (message: string) => JSON.stringify({ status: 'unavailable', message });
 const stale = () => new AppError('VERSION_CONFLICT', 'Wiki 或依据已有变化，请按最新内容重新提议。', 409);
 function endpoints(state: WorkspaceState, row: ContentObject, mark: 'source' | 'target') {
@@ -33,9 +37,26 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   const issued = new Map<string, Target>();
   const matches = new Map<string, WikiMatch>();
   let wiki: WikiProposal | undefined;
+  let edit: WikiEditProposal | undefined;
+  function compose({basis,reason,...input}:z.infer<typeof editInput>, evidence:WorldEvidence[]) {
+    if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
+    if (input.targetId && !matches.has(input.targetId)) return reject('请先查阅目标条目。');
+    if (basis === 'source' && !evidence.length) return reject('请先核实来源。');
+    if ((basis === 'creation' || basis === 'inference') && !['expand','create'].includes(task.policy?.contribution ?? ''))
+      return reject('整理模式不能自行推断或创作。');
+    try {
+      const plan = compileComposite(repo,state,worldId,input,readable,evidence,task.id);
+      if (!plan.items.length || plan.reads.some(t=>!readable(t))) return reject('没有可交付的修改。');
+      edit = {revision:state.revision,entryId:plan.entryId,title:plan.title,items:plan.items,input,basis,reason};
+      return JSON.stringify({status:'proposed',items:plan.items});
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'PERMISSION_REQUIRED') throw error;
+      return reject('未通过整组校验，请核对类型、约束、引用、目录与原文位置。');
+    }
+  }
   let wikiRevision: ReturnType<typeof proposeRevision> | undefined;
   function revise(input: z.infer<typeof revisionInput>, evidence: WorldEvidence[]) {
-    if (wiki || wikiRevision) return reject('本轮已有候选。');
+    if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
     const row = rows.get(input.targetId);
     if (!row || !matches.has(input.targetId) || !bodyRefs(state,row).some(r => r.resource === input.resourceId) ||
       !readable({kind:'resource',id:input.resourceId})) return reject('请先核实目标条目和正文。');
@@ -54,7 +75,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     return true;
   }
   function verify() {
-    if (!issued.size && !wiki) return;
+    if (!issued.size && !wiki && !edit) return;
     if (repo.queries.revision() !== state.revision) throw stale();
     if (!allow([...issued.values()], 'wiki:' + state.revision, state)) throw new AppError('PERMISSION_REQUIRED', 'Wiki 读取权限已变化。', 403);
   }
@@ -108,7 +129,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     return JSON.stringify({ status: 'ok', matches: found.flatMap(i => describe(i.o, false)) });
   }
   function propose(input: z.infer<typeof proposal>, evidence: WorldEvidence[]) {
-    if (wiki || wikiRevision) return reject('本轮已有候选。');
+    if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
     const { targetId, title, append, basis, reason, sourceIds, relation } = input;
     const target = targetId ? rows.get(targetId) : undefined;
     if (targetId && (!target || !matches.has(targetId) || kindOf(target) !== 'entry' || isFolder(state, target) ||
@@ -144,15 +165,45 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
       ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
     return JSON.stringify({ status: 'proposed' });
   }
-  return { reference, verify, query, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+  return { reference, verify, query, compose, search, propose, revise, result: () => ({ ...(matches.size ? { matches: [...matches.values()] } : {}),
+    ...(edit ? {edit,wikiReads:[...issued.values()]} : {}),
     ...(wikiRevision ? { wikiRevision, wikiReads: [...issued.values()] } : {}),
     ...(wiki ? { wiki, wikiReads: [...issued.values()] } : {}) }) };
 }
 
-export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, operationId: string) {
+export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, operationId: string, selectedItems?:string[]) {
   const work = parent.worldAgent;
   const reply = work?.executor === 'agents-sdk-v1' && work.reply;
   const p = reply && reply.wiki;
+  if (reply && reply.edit && !p && work?.executor === 'agents-sdk-v1' && !work.request.searchOnly &&
+      work.request.delivery !== 'read' && parent.status === 'completed') {
+    const {worldId} = work.request;
+    repo.queries.assertEditableWorld(worldId);
+    const state = repo.read(false);
+    const edit = reply.edit;
+    if (edit.revision !== state.revision) throw stale();
+    const ids = new Set(selectedItems ?? edit.items.map(i=>i.id));
+    const expected = edit.items.filter(i => ids.has(i.id));
+    if (!ids.size || expected.length !== ids.size || selectedItems && ids.size !== selectedItems.length)
+      throw new AppError('MODEL_INVALID','请选择当前提案中不重复的修改。',422);
+    const reads:Target[] = [...reply.wikiReads ?? []];
+    const allow = (target:Target) => reads.some(t=>t.kind === target.kind && t.id === target.id);
+    const input = selectedItems ? selectComposite(edit.input,selectedItems,state,worldId) : edit.input;
+    const plan = compileComposite(repo,state,worldId,input,allow,reply.evidence,parent.id);
+    if (plan.entryId !== edit.entryId || canonical(plan.items) !== canonical(expected) || plan.reads.some(t=>!allow(t)))
+      throw new AppError('OPERATION_CONFLICT','选择与试算结果不一致，请重新准备。',409);
+    const ranges = reply.evidence.map(({worldId:world,resourceId,version,start,end}) => {
+      if (world !== worldId || !state.resources.some(r => r.worldId === world && r.id === resourceId && r.version === version)) throw stale();
+      if (!allow({kind:'resource',id:resourceId})) reads.push({kind:'resource',id:resourceId});
+      return {resourceId,version,start,end,cited:edit.basis === 'source' || input.bodies.some(b =>
+        b.resourceId === resourceId && b.version === version && start <= b.start && end >= b.end)};
+    });
+    const command = { ...plan.command, operationId };
+    repo.prepare(command,{actor:'agent',taskId:operationId});
+    return {command,reads,wikiEdit:{proposalId:parent.id,worldId,entryId:edit.entryId,selectedItems,ranges,
+      sourceIds:[...new Set(ranges.filter(r=>r.cited).map(r=>r.resourceId))]}};
+  }
+  if (selectedItems) throw new AppError('TASK_STATE','此提案不支持组合选择。',409);
   if (work?.executor !== 'agents-sdk-v1' || work.request.searchOnly || work.request.delivery === 'read' || !reply || !p || parent.status !== 'completed') throw new AppError('TASK_STATE', '没有可采纳的 Wiki 修改。', 409);
   const { worldId } = work.request;
   repo.queries.assertEditableWorld(worldId);
@@ -213,6 +264,9 @@ export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence
   });
   if (searchOnly) return [search];
   return [search, tool({
+    name:'propose_wiki_edit',description:'一次修改一个条目，可组合改名、别名、字段、目录与正文。targetId 只用已查阅对象。title 为新名称。无关项用 null 或空数组。提交前试算全部影响。',
+    parameters:editInput, errorFunction:unavailable,execute:input => getWiki().compose(input,evidence()),
+  }), tool({
     name: 'propose_wiki_revision', description: '仅一份独占正文。before 和 after 是紧邻 original 的原样上下文，用于消歧。插入时 original 为空，删除时 replacement 为空。sources 逐段照录工具返回的 resourceId、version、start、end。只生成待审候选。',
     parameters: revisionInput, errorFunction: unavailable, execute: input => getWiki().revise(input,evidence()),
   }), tool({

@@ -679,12 +679,12 @@ export default function App() {
           </main>
           {assistantOpen && !demo && <RevisionContext.Provider value={{
             dirty: id => Boolean(editors.current.get(pathFor(current.world, "wiki", id))?.dirty()),
-            rework: message => {
+            rework: (message, kind = "body") => {
               const draft = chat.draft(current.world)
               if (message.length > 4000) throw new Error("返工内容超过 4000 字，请缩短意见或减少选择。")
-              if (draft.busy || draft.pending || draft.upload || draft.revisionDraft || draft.search !== undefined)
+              if (draft.busy || draft.pending || draft.upload || draft.revisionDraft !== undefined || draft.search !== undefined)
                 throw new Error("请先处理当前发送、搜索或返工草稿。")
-              chat.edit(current.world, { revisionDraft: message, error: "" })
+              chat.edit(current.world, { revisionDraft: message, revisionKind: kind, error: "" })
             },
           }}><LiveAssistantDock
             worldName={currentSummary?.name ?? ""}

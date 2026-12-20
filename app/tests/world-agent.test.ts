@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { bodyRefs, command, encodeText, newObject, newWorld, resourceChange, saveBody, titleOf, valuesFor } from '../client/wiki.ts';
+import { bodyRefs, command, encodeText, locationsOf, newObject, newWorld, resourceChange, resourceText, saveBody, titleOf, valuesFor } from '../client/wiki.ts';
 import { CreationModel } from '../backend/server/creation-model.ts';
 import { Store } from '../backend/server/store.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
@@ -1080,7 +1080,7 @@ async function queryFixture(read: 'allow' | 'ask' | 'deny' = 'allow') {
   function output() {
     return JSON.stringify([sent, service.read().tasks, service.log.export('full', service.tasks())]);
   }
-  return { ...f, service, replies, sent, protect, run, complete, output,
+  return { ...f, service, sessionId, replies, sent, protect, run, complete, output,
     async close() { await service.stop(); await f.close(); } };
 }
 
@@ -1286,6 +1286,211 @@ test('query_text 失败后继续前复核缓存证据的保护和版本，不重
       assert.doesNotMatch(JSON.stringify(stopped), /协会/);
     } finally { await f.close(); }
   }
+});
+
+const editPrompt = '洛塔改名洛妲，旧名留作别名，年龄 22，退役为否，另放北岬目录，把正文第二个 1221 改为 1223。';
+
+async function editFixture(save: 'allow'|'ask'|'deny' = 'allow') {
+  const f = await queryFixture();
+  const { service, repo, replies, sessionId, worldId } = f;
+  service.action({ type:'policy.update', sessionId, expectedVersion:1, policy:{
+    configured:true, initiative:'respond', contribution:'organize',
+    permissions:{ read:'allow', create:'allow', modify:'allow', delete:'deny', save, apply:'allow' },
+  } });
+  const age = crypto.randomUUID(), retired = crypto.randomUUID(), alias = crypto.randomUUID(), job = crypto.randomUUID();
+  repo.execute(command(repo.read(),worldId,[
+    {type:'definition.put',definition:{id:age,scope:worldId,name:'年龄',type:'number',marks:[],constraints:{min:0,max:120,maxCount:1}}},
+    {type:'definition.put',definition:{id:retired,scope:worldId,name:'退役',type:'boolean',marks:[],constraints:{maxCount:1}}},
+    {type:'definition.put',definition:{id:alias,scope:worldId,name:'别名',type:'text',marks:[],constraints:{}}},
+    {type:'definition.put',definition:{id:job,scope:worldId,name:'职务',type:'choice',marks:[],constraints:{options:['航海士','守灯人']}}},
+  ]));
+  function folder(title:string) {
+    const item = newObject(repo.read(),worldId,title,'entry',[],[],true);
+    repo.execute(item.command);
+    return item.id;
+  }
+  const port = folder('海港'), cape = folder('北岬');
+  const original = '档案写于 1221 年。她于 1221 年离开。';
+  const start = original.lastIndexOf('1221');
+  const entry = newObject(repo.read(),worldId,'洛塔','entry',[],[],false,port,undefined,
+    { [age]:[19], [retired]:[true], [alias]:['归潮'], [job]:['航海士'] });
+  for (const part of entry.command.changes) if (part.type === 'resource.put') part.content = encodeText(original);
+  repo.execute(entry.command);
+  const before = repo.read();
+  const reference = bodyRefs(before,before.objects.find(o=>o.id===entry.id)!)[0]!;
+  const body = { resourceId:reference.resource, version:reference.version, start, end:start+4, original:'1221', replacement:'1223', detach:false };
+  const edit = {
+    action:'edit', targetId:entry.id, title:'洛妲', aliasField:'别名',
+    fields:[{name:'年龄',op:'set',values:['22']},{name:'退役',op:'set',values:['false']}],
+    locations:[{op:'add',id:cape}], bodies:[body], basis:'user', reason:'按本轮明确要求更新档案',
+  };
+  async function propose(input:object = edit, prompt = editPrompt, delivery:'preview'|'delegate' = 'delegate', read = true) {
+    const id = crypto.randomUUID();
+    replies.push(() => toolCall('person','search_wiki',{query:'洛塔'}),
+      () => toolCall('folder','search_wiki',{query:'北岬'}));
+    if (read) replies.push(() => toolCall('read','read_version',{resourceId:reference.resource,version:reference.version,start:0,length:100}));
+    replies.push(() => toolCall('edit','propose_wiki_edit',input), () => frame({content:'已核实。'},'stop'));
+    service.action({type:'task.world-agent',id,sessionId,request:{worldId,delivery,prompt,sources:[],objects:[],expectedModelRevision:0}});
+    const parent = await waitFor(service,id,'completed');
+    assert.equal(parent.worldAgent?.executor,'agents-sdk-v1');
+    return {id, work:parent.worldAgent};
+  }
+  function checkWritten(years:number) {
+    const state = repo.read(), row = state.objects.find(o=>o.id===entry.id)!;
+    assert.equal(state.objects.length,before.objects.length);
+    assert.equal(titleOf(state,row),'洛妲');
+    assert.deepEqual(new Set(row.fields[alias]),new Set(['归潮','洛塔']));
+    assert.deepEqual(row.fields[age],[years]);
+    assert.deepEqual(row.fields[retired],[false]);
+    assert.deepEqual(row.fields[job],['航海士']);
+    assert.deepEqual(new Set(locationsOf(state,row)), new Set([port,cape]));
+    const ref = bodyRefs(state,row)[0]!;
+    assert.equal(ref.resource,reference.resource);
+    assert.equal(resourceText(state,ref.resource,ref.version),'档案写于 1221 年。她于 1223 年离开。');
+  }
+  return { ...f, entry, before, edit, age, retired, propose, checkWritten };
+}
+
+test('组合修改在同一身份和一次历史内完成，单独撤回年龄保留名称、另一个位置及第二个年份', async () => {
+  const f = await editFixture();
+  try {
+    const {id,work} = await f.propose();
+    assert.ok(work.reply?.edit);
+    const child = work.delegation?.executionId;
+    assert.ok(child,work.delegation?.reason);
+    const task = await waitFor(f.service,child,'completed');
+    assert.equal(task.receipt?.revision, f.before.revision+1);
+    assert.equal(task.wikiEdit?.proposalId,id);
+    assert.equal(f.repo.history().filter(h=>h.taskId===child).length,1);
+    f.checkWritten(22);
+    assert.throws(() => f.service.action({type:'task.wiki-apply',id:crypto.randomUUID(),proposalId:id}));
+    const request = { worldId:f.worldId, operationId:crypto.randomUUID(), scope:{kind:'task',id:child}, selection:[{id:f.entry.id,fieldId:f.age}] };
+    const preview = recover(f.repo,f.service.read(),request);
+    assert.ok(preview.token,JSON.stringify(preview.blockers));
+    recover(f.repo,f.service.read(),{...request,confirm:preview.token});
+    f.checkWritten(19);
+  } finally { await f.close(); }
+});
+
+test('组合修改无效数字、无效选项、未核实原文或跨世界移位均不产生可执行内容', async () => {
+  const f = await editFixture();
+  try {
+    const {edit} = f;
+    const badAge = { ...edit, fields:[{name:'年龄',op:'set',values:['121']},edit.fields[1]] };
+    const badChoice = { ...edit, fields:[...edit.fields,{name:'职务',op:'set',values:['领航员']}] };
+    const other = { ...edit, locations:[{op:'add',id:f.otherWorld}] };
+    for (const input of [badAge,badChoice,other,edit]) {
+      const {id,work} = await f.propose(input,editPrompt,'delegate',input !== edit);
+      assert.equal(work.reply?.edit,undefined);
+      assert.equal(work.delegation?.executionId,undefined);
+      assert.throws(() => f.service.action({type:'task.wiki-apply',id:crypto.randomUUID(),proposalId:id}));
+      assert.deepEqual(f.repo.read(),f.before);
+    }
+  } finally { await f.close(); }
+});
+
+test('组合修改的模型不能擅自换成第一个年份、扩大用户只改年龄的范围或把检查升级为执行', async () => {
+  const f = await editFixture();
+  try {
+    const {edit} = f;
+    const body = edit.bodies[0]!;
+    const first = { ...edit, bodies:[{...body,start:4,end:8}] };
+    for (const [input,prompt] of [[first,editPrompt],[edit,'只把洛塔的年龄改成 22'],[edit,'检查洛塔，先别动。']] as const) {
+      const {work} = await f.propose(input,prompt);
+      assert.equal(work.delegation?.executionId,undefined);
+      assert.deepEqual(f.repo.read(),f.before);
+    }
+  } finally { await f.close(); }
+});
+
+test('组合修改预览可单独采纳年龄，拒绝伪造、重复或更换所选项', async () => {
+  const f = await editFixture();
+  try {
+    const {id,work} = await f.propose(f.edit,editPrompt,'preview');
+    const proposal = work.reply?.edit;
+    assert.ok(proposal);
+    assert.equal(work.delegation?.executionId,undefined);
+    assert.deepEqual(f.repo.read(),f.before);
+    const age = proposal.items.find(i => i.label.includes('年龄'))!;
+    const retired = proposal.items.find(i => i.label.includes('退役'))!;
+    assert.ok(age && retired);
+    const action = {type:'task.wiki-apply',id:crypto.randomUUID(),proposalId:id,selectedItems:[age.id]};
+    for (const items of [[age.id,age.id],[crypto.randomUUID()],[]]) {
+      assert.throws(() => f.service.action({...action,selectedItems:items}));
+    }
+    f.service.action(action);
+    f.service.action(action);
+    assert.throws(() => f.service.action({...action,selectedItems:[retired.id]}));
+    const written = await waitFor(f.service,action.id,'completed');
+    assert.deepEqual(written.wikiEdit?.selectedItems,[age.id]);
+    const state = f.repo.read(), row = state.objects.find(o=>o.id===f.entry.id)!;
+    assert.equal(state.revision,f.before.revision+1);
+    assert.deepEqual(row.fields[f.age],[22]);
+    const old = f.before.objects.find(o=>o.id===f.entry.id)!;
+    for (const [key,value] of Object.entries(old.fields)) if (key !== f.age && !key.startsWith('sys.')) assert.deepEqual(row.fields[key],value);
+    assert.deepEqual(state.resources,f.before.resources);
+    assert.throws(() => f.service.action({...action,id:crypto.randomUUID(),selectedItems:[retired.id]}));
+  } finally { await f.close(); }
+});
+
+test('组合修改权限受阻或授权期间手改，不允许部分写入', async () => {
+  for (const save of ['ask','deny'] as const) {
+    const f = await editFixture(save);
+    try {
+      const {work} = await f.propose();
+      const child = work.delegation?.executionId;
+      assert.ok(child,work.delegation?.reason);
+      const pending = await waitFor(f.service,child,save === 'ask' ? 'waiting' : 'blocked');
+      assert.deepEqual(pending.needed.map(item=>item.operation),['save']);
+      assert.deepEqual(f.repo.read(),f.before);
+      if (save === 'deny') {
+        f.service.action({type:'task.reject',id:child,expectedVersion:pending.version});
+        assert.deepEqual(f.repo.read(),f.before);
+      } else {
+        f.repo.execute(command(f.before,f.worldId,[{type:'object.update',id:f.entry.id,set:{[f.age]:[31]}}]));
+        const current = f.repo.read();
+        f.service.action({type:'task.approve',id:child,expectedVersion:pending.version});
+        await waitFor(f.service,child,'conflict');
+        assert.deepEqual(f.repo.read(),current);
+      }
+      assert.equal(f.repo.history().filter(h=>h.taskId===child).length,0);
+    } finally { await f.close(); }
+  }
+});
+
+test('组合修改可只改一个数字，不附加改名、目录、生日或正文', async () => {
+  const f = await editFixture();
+  try {
+    const edit = { ...f.edit, title:null, aliasField:null, fields:[f.edit.fields[0]], locations:[], bodies:[] };
+    const {work} = await f.propose(edit,'只把洛塔的年龄改成 22','delegate',false);
+    const child = work.delegation?.executionId;
+    assert.ok(child,work.delegation?.reason);
+    await waitFor(f.service,child,'completed');
+    const state = f.repo.read();
+    const old = f.before.objects.find(o=>o.id===f.entry.id)!;
+    const row = state.objects.find(o=>o.id===f.entry.id)!;
+    assert.deepEqual(row.fields[f.age],[22]);
+    for (const [key,value] of Object.entries(old.fields)) if (key !== f.age && !key.startsWith('sys.')) assert.deepEqual(row.fields[key],value);
+    assert.deepEqual(state.resources,f.before.resources);
+  } finally { await f.close(); }
+});
+
+test('组合修改在等待保存期间新增保护，原授权不能自动放行本次修改', async () => {
+  const f = await editFixture('ask');
+  try {
+    const {work} = await f.propose();
+    const child = work.delegation?.executionId;
+    assert.ok(child,work.delegation?.reason);
+    const first = await waitFor(f.service,child,'waiting');
+    f.service.action({type:'protection.set',target:{kind:'field',id:f.age,objectId:f.entry.id},enabled:true,expectedVersion:0});
+    f.service.action({type:'task.approve',id:child,expectedVersion:first.version});
+    const second = await waitFor(f.service,child,'waiting');
+    assert.ok(second.needed.some(i => i.protection && i.operation === 'modify' && !i.sessionEligible));
+    assert.ok(second.needed.some(i => i.protection && i.operation === 'read' && !i.sessionEligible));
+    assert.deepEqual(f.repo.read(),f.before);
+    f.service.action({type:'task.reject',id:child,expectedVersion:second.version});
+    assert.deepEqual(f.repo.read(),f.before);
+  } finally { await f.close(); }
 });
 
 test('正文修订要求精确来源、独占正文、授权与唯一任务，重启后只采纳第二个年份', async () => {

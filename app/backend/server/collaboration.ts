@@ -219,10 +219,12 @@ export class Collaboration {
         }
         case 'task.wiki-revise':
         case 'task.wiki-apply': {
+          const selectedItems = action.type === 'task.wiki-apply' ? action.selectedItems?.slice().sort() : undefined;
           const selectedIds = action.type === 'task.wiki-revise' ? [...action.selectedIds].sort() : undefined;
           const existing = this.tasks().find(t => t.id === action.id);
           if (existing) {
-            if (existing.wikiEdit?.proposalId !== action.proposalId || canonical(existing.wikiEdit?.selectedIds ?? null) !== canonical(selectedIds ?? null)) fail('OPERATION_CONFLICT', '任务编号已用于其他内容。');
+            if (existing.wikiEdit?.proposalId !== action.proposalId ||
+                canonical(existing.wikiEdit?.selectedItems ?? null) !== canonical(selectedItems ?? null) || canonical(existing.wikiEdit?.selectedIds ?? null) !== canonical(selectedIds ?? null)) fail('OPERATION_CONFLICT', '任务编号已用于其他内容。');
             return;
           }
           const parent = this.task(action.proposalId);
@@ -231,7 +233,7 @@ export class Collaboration {
           if (this.tasks().some(t => t.wikiEdit?.proposalId === parent.id &&
               this.workspace.history().some(record => record.taskId === t.id))) fail('TASK_STATE','原任务已有写入，请先核对回执。');
           const prepared = selectedIds ? prepareRevision(this.workspace, parent, action.id, selectedIds)
-            : prepareWikiEdit(this.workspace, parent, action.id);
+            : prepareWikiEdit(this.workspace, parent, action.id, selectedItems);
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, { id: action.id, sessionId: parent.sessionId, title: '采纳 Wiki 修改', intent: 'change',
             ...prepared, status: 'queued', step: '等待核对 Wiki 版本与权限', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
@@ -475,6 +477,14 @@ export class Collaboration {
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
     if (task.wikiEdit) this.checkRevisionOwner(task);
+    if (task.wikiEdit && !task.wikiEdit.selectedIds) {
+      const parent = this.task(task.wikiEdit.proposalId);
+      if (parent.worldAgent?.executor === 'agents-sdk-v1' && parent.worldAgent.reply?.edit) {
+        const fresh = prepareWikiEdit(this.workspace,parent,task.id,task.wikiEdit.selectedItems);
+        if (parent.sessionId !== task.sessionId || canonical(fresh) !== canonical({command:task.command,reads:task.reads,wikiEdit:task.wikiEdit}))
+          fail('OPERATION_CONFLICT','原委托与选择已有变化。');
+      }
+    }
     if (task.wikiEdit?.selectedIds) {
       const parent = this.task(task.wikiEdit.proposalId);
       const fresh = prepareRevision(this.workspace, parent, task.id, task.wikiEdit.selectedIds);
@@ -651,7 +661,7 @@ export class Collaboration {
     const work = patch.worldAgent;
     if (patch.needed?.some(item => item.operation === 'read' && item.protection)) this.log.redactTask(id);
     if (patch.status !== 'completed' || work?.executor !== 'agents-sdk-v1' ||
-        !work.request.delivery || !work.reply || !(work.reply.wiki || work.reply.wikiRevision)) {
+        !work.request.delivery || !work.reply || !(work.reply.wiki || work.reply.wikiRevision || work.reply.edit)) {
       this.putTask(id, patch);
       return;
     }
@@ -664,7 +674,7 @@ export class Collaboration {
         resourceText({ ...state, resourceVersions: [this.workspace.queries.resourceVersion(world, resource, version)] }, resource, version));
       if (decision.kind !== 'execute' || work.request.delivery !== 'delegate') {
         const reply = decision.kind === 'read'
-          ? { ...work.reply!, wiki: undefined, wikiRevision: undefined, wikiReads: undefined, message: decision.reason }
+          ? { ...work.reply!, wiki: undefined, edit:undefined, wikiRevision: undefined, wikiReads: undefined, message: decision.reason }
           : work.reply;
         this.putTask(id, { ...patch, worldAgent: { ...work, reply, delegation: decision }, step: decision.reason });
         return;
@@ -736,7 +746,7 @@ export class Collaboration {
           const previous = this.tasks().filter(item => item.id !== id && item.sessionId === task.sessionId && item.status === 'completed').flatMap(item => {
             const turn = item.worldAgent;
             return turn?.executor === 'agents-sdk-v1' && turn.request.worldId === work.request.worldId && turn.modelIdentity === work.modelIdentity &&
-              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.coverage && !turn.reply.evidence.length
+              !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.matches && !turn.reply.edit && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.coverage && !turn.reply.evidence.length
               ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
           }).slice(-4);
           await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),

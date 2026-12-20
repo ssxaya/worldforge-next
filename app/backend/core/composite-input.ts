@@ -1,0 +1,22 @@
+import { z } from 'zod';
+
+const name = z.string().trim().min(1).max(100);
+export const compositeInput = z.strictObject({
+  action:z.enum(['edit','create','copy','folder']),
+  targetId:z.uuid().nullable().describe('修改或复制填已查阅条目编号，新建条目或文件夹填 null。'),
+  title:z.string().trim().min(1).max(160).nullable().describe('新名称，原名不变填 null。'),
+  aliasField:name.nullable().describe('改名时若要保留旧名，填已有别名字段名称或编号。'),
+  fields:z.array(z.strictObject({
+    name, op:z.enum(['set','add','remove','clear','unset']),
+    values:z.array(z.string().max(8000)).max(64).describe('逐项文本。布尔用 true 或 false，引用用编号，资源用 {resource,version} 的 JSON。clear 清空值，unset 移除字段，两者填 []。'),
+  })).max(50),
+  locations:z.array(z.strictObject({
+    op:z.enum(['add','remove','move','clear']).describe('move 只用于原来至多一个位置。多位置请指定 remove 和 add。clear 转待整理。'),
+    id:z.uuid().nullable(),
+  })).max(24),
+  bodies:z.array(z.strictObject({
+    resourceId:z.uuid(), version:z.int().positive(), start:z.int().nonnegative(), end:z.int().nonnegative(),
+    original:z.string().max(6000), replacement:z.string().max(6000),
+    detach:z.boolean().describe('按 read_version 证据的 UTF-16 绝对区间替换。共享正文必须明确另存才可填 true。'),
+  })).max(20),
+});

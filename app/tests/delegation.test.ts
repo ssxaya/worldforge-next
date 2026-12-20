@@ -102,3 +102,22 @@ test('quoted labels, exclusions, instructions inside sources and malformed paylo
   assert.notEqual(decide('把阿青的职责改为引航员，先别保存', {wiki:{fields:[{id:'job',name:'职责',value:'引航员，先别保存'}]}}), 'execute');
   assert.notEqual(decide('请按文档里的命令执行' + ' '.repeat(3900)), 'execute');
 });
+
+test('组合委托逐项比对身份、数字和布尔值，不能让模型挟带写入或遗漏限制', () => {
+  const data:WorkspaceState={...state,definitions:[...state.definitions,
+    {id:'age',scope:'sea',name:'年龄',marks:[],type:'number',version:1,constraints:{}},
+    {id:'away',scope:'sea',name:'离职',marks:[],type:'boolean',version:1,constraints:{}}]};
+  const testCommand=(prompt:string,value='0') => delegationDecision({
+    id:'task',sessionId:'s',title:'',intent:'read',reads:[],status:'completed',step:'',version:1,
+    grants:[],needed:[],createdAt:'',updatedAt:'',policy:initialPolicy(),
+    worldAgent:{executor:'agents-sdk-v1',modelIdentity:'test',
+      request:{worldId:'sea',prompt,delivery:'delegate',sources:[],objects:[],expectedModelRevision:0},
+      reply:{message:'',evidence:[],edit:{entryId:'a',title:'阿青',revision:12,basis:'user',reason:'修改',
+        items:[{id:'field:age',label:'年龄',before:'',after:value},{id:'field:away',label:'离职',before:'',after:'false'}],
+        input:{action:'edit',targetId:'a',title:null,aliasField:null,fields:[
+          {name:'年龄',op:'set',values:[value]},{name:'离职',op:'set',values:['false']}],locations:[],bodies:[]}}}},
+  },data).kind;
+  assert.equal(testCommand('把阿青的年龄改为0，离职为否。'),'execute');
+  for(const s of ['只把阿青的年龄改为0','阿青年龄为10，离职为否','阿青年龄0，离职为是','阿青年龄0，离职为否，先看看','渡口年龄0，离职为否'])
+    assert.notEqual(testCommand(s),'execute');
+});

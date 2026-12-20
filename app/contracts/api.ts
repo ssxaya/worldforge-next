@@ -1,4 +1,4 @@
-export const API_VERSION = '1.33.0';
+export const API_VERSION = '1.34.0';
 export const API = {
   recovery: '/api/core/recovery',
   activity: '/api/core/activity',
