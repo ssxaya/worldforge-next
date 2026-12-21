@@ -448,6 +448,11 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(logPanel.getByRole('alert')).toHaveText('日志暂不可用');
     await expect(fullButton).toBeEnabled();
     await page.goto('/#create/draft');
+    await page.goto('/#settings/prompts');
+    await page.getByRole('textbox',{name:'任务目标'}).fill('只用于雾港的测试标记');
+    await page.getByRole('button',{name:'保存此功能'}).click();
+    await expect(page.getByText(/已保存到版本/)).toBeVisible();
+    await page.goto('/#create/draft');
     await tab().getByRole('textbox',{name:'世界名称'}).fill('雾港纪事');
     await tab().getByRole('textbox',{name:'世界设定'}).fill('雾港每晚封港。守灯人敲完三声钟，最后一艘船才能离港。去年冬天，钟只响了两声，那艘船一直留到了春天。');
     await start.click();
@@ -456,6 +461,13 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await launch.getByRole('button',{name:'仅生成建议'}).click();
     await dock.getByRole('button',{name:'仅本次',exact:true}).click();
     await tab().getByText('编辑并采纳建议',{exact:true}).first().click();
+    const system=recorded.at(-1)!.messages.find(m=>m.role==='system')!.content;
+    expect(system).toContain('只用于雾港的测试标记');
+    expect(system).not.toContain('For foundation, use suggest_blueprint');
+    const fogTask=(await readCollaboration()).tasks.findLast(t=>t.conversation?.worldId===new URL(page.url()).hash.split('/')[1])!;
+    const actual=await (await request.post('/api/prompts/task',{data:{taskId:fogTask.id}})).json();
+    expect(actual.features['creation.foundation'].goal).toBe('只用于雾港的测试标记');
+    expect(JSON.stringify(actual)).not.toContain('末船留到了春天');
     const body=editor.getByRole('textbox',{name:'正文',exact:true}).first();
     await expect(body).toHaveValue(/末船留到了春天/);
     const edited='去年冬天只响了两声钟，末船留到了春天。手动核对。';

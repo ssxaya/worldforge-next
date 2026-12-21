@@ -7,6 +7,7 @@ import { api } from '../api.ts';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { errorText, useWorkspaceRead } from '../workspace-data.ts';
 import { ReadStatus } from './live-workspace.tsx';
+import { PromptSettings, TaskPrompts } from './prompt-settings.tsx';
 import { ModelSettingsPanel } from './live-model-settings.tsx';
 import { TaskPermission } from './task-permission.tsx';
 import { TaskPolicy } from './wiki-delivery.tsx';
@@ -72,6 +73,7 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, {
   }
   const title = settingSections.find(([key]) => key === section)?.[1] ?? '设置';
   return <SettingsPage title={title}>
+    {section === 'prompts' && <PromptSettings active={active} ref={modelForm}/>}
     {section === 'model' && <ModelSettingsPanel active={active} ref={modelForm} changed={changed} />}
     {(section === 'collaboration' || section === 'protection') && <CollaborationStatus />}
     {section === 'creation' && <section className="settings-section">
@@ -146,6 +148,7 @@ export function LiveTaskCard({ task, children }: { task: AgentTask; children?: R
     </details>}
     <CreationProposal task={task} />
     {(task.wikiEdit || task.worldAgent) && <TaskPolicy task={task} />}
+    {task.promptVersion && <TaskPrompts id={task.id}/>}
     <TaskPermission task={task} />
     {task.status === 'conflict' && <ConflictPanel task={task} />}
     <TaskRecovery task={task} />

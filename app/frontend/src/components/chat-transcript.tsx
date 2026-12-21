@@ -1,3 +1,4 @@
+import { TaskPrompts } from './prompt-settings.tsx';
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
@@ -268,6 +269,7 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
           {!task.adoption && task.conversation?.workbench && <CreationProposal task={task} editable />}
           {task.adoption ? <p>{writeName(task)} · {writeStatus(task)}</p> :
             <ProposalStatus task={task} attempts={attempts.get(task.id) ?? []} {...navigation} />}
+          {task.promptVersion && <TaskPrompts id={task.id}/>}
           <TaskRecovery task={task} navigate={navigate} />
           {task.status === 'conflict' && <ConflictPanel task={task} />}
           <div className="chat-result-actions">
