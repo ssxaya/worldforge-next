@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import {runWorldReview,type ReviewNotes} from './world-review.ts';
 import { wikiAccess } from './wiki-agent.ts';
 import type { AgentTask, Requirement, Target } from '../../contracts/collaboration.ts';
@@ -142,14 +143,14 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
       sentAt = Date.now();
     };
     const policy = currentTask().policy;
-    const scope = policy?.contribution === 'create' ? '可以提出新设定并明确标为创作候选。' : policy?.contribution === 'expand'
-      ? '在用户要求时拓展已有设定并说明依据。' : '以整理和核对已有材料为主。';
+    const scope = policy?.contribution === 'create' ? promptText('world.policy','policy145_1') : policy?.contribution === 'expand'
+      ? promptText('world.policy','policy146_0') : promptText('world.policy','policy146_1');
     const initiative = policy?.initiative === 'advance'
-      ? '主动拆解目标，查阅并复核必要的关联影响，遇到歧义只询问相关部分。'
-      : policy?.initiative === 'suggest' ? '完成委托后可另提下一步建议，建议不得混入委托修改。' : '只完成本轮明确目标，可自主选择必要的查阅和核实步骤。';
+      ? promptText('world.policy','policy148_0')
+      : policy?.initiative === 'suggest' ? promptText('world.policy','policy149_1') : promptText('world.policy','policy149_2');
     const delivery = work.request.delivery === 'delegate'
-      ? '仅以当轮用户指令决定目标。明确执行时用工具提交范围最小的变更，由服务端核权执行。不要宣称写入成功或要求再次采纳。'
-      : '本轮不自动执行。';
+      ? promptText('world.policy','policy151_0')
+      : promptText('world.policy','policy152_0');
     const ask = () => askWorldAgent(adapter(), reader, access, prompt, signal, stream, {
       progress: toolProgress, onProgress: value => {
         toolProgress = value;

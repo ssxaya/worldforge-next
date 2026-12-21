@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { BatchError,compileBatch } from './wiki-batch.ts';
 import {compileSpace} from './agent-space.ts';
 import { batchInput,identityInput,spaceInput } from '../core/composite-input.ts';
@@ -67,13 +68,13 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
         files.set(r.id,r.version);
         return {id:r.id,path:r.path,version:r.version};
       });
-      return JSON.stringify({entries,next:list.length>offset+12?offset+12:null,scope:'只列已授权文件，尚未读取内容'});
+      return JSON.stringify({entries,next:list.length>offset+12?offset+12:null,scope:promptText('wiki.feedback','agent70_0')});
     }
-    if(!ids.length || ids.some(id=>!matches.has(id)&&!files.has(id)))return reject('先查阅对应对象。');
+    if(!ids.length || ids.some(id=>!matches.has(id)&&!files.has(id)))return reject(promptText('wiki.feedback','agent72_0'));
     if(area==='graph'){
-      if(ids.some(id=>!matches.has(id)))return reject('请提供图谱对象。');
+      if(ids.some(id=>!matches.has(id)))return reject(promptText('wiki.feedback','agent74_0'));
       graphIds=ids;
-      return JSON.stringify({status:'可在聊天中打开聚焦视图，不改变事实'});
+      return JSON.stringify({status:promptText('wiki.feedback','agent76_0')});
     }
     const records=repo.history().filter(r=>r.worldId===worldId&&r.changes.some(c=>ids.includes(c.id)));
     const page=records.slice(offset,offset+8).map(({revision,operationId,actor,createdAt,changes})=>({
@@ -86,7 +87,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   function batch(part:z.infer<typeof batchTool>,evidence:WorldEvidence[]) {
     const prior=part.mode==='replace'?undefined:pending;
     if (prior && (prior.basis!==part.basis || prior.definition&&part.definition || prior.fill&&part.fill || prior.template&&part.template))
-      return reject('同组依据和转换规则必须一致。请用 replace 重试整组。');
+      return reject(promptText('wiki.feedback','agent89_0'));
     const next=batchTool.parse({...part,template:part.template??prior?.template??null,edits:[...prior?.edits??[],...part.edits],
       identities:[...prior?.identities??[],...part.identities],definition:part.definition??prior?.definition??null,
       fill:part.fill??prior?.fill??null});
@@ -98,39 +99,39 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     return reply;
   }
   function compose({basis,reason,...input}:z.infer<typeof editInput>|z.infer<typeof identityTool>|z.infer<typeof spaceTool>|Omit<z.infer<typeof batchTool>,'mode'>, evidence:WorldEvidence[]) {
-    if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
-    if (pending && input.action!=='batch') return reject('已有待完成的批量计划。');
+    if (wiki || wikiRevision || edit) return reject(promptText('wiki.feedback','agent101_0'));
+    if (pending && input.action!=='batch') return reject(promptText('wiki.feedback','agent102_1'));
     if (input.action==='batch' && [...input.edits,...input.identities].some(a=>a.targetId&&!matches.has(a.targetId)))
-      return reject('请先查阅指定的对象。');
-    if (input.action==='space'&&input.targetId&&files.get(input.targetId)!==input.version) return reject('请先使用 inspect_world 查阅文件编号与当前版本。');
-    if (input.action!=='space' && input.targetId && !matches.has(input.targetId)) return reject('请先查阅目标条目。');
-    if (basis === 'source' && !evidence.length) return reject('请先核实来源。');
+      return reject(promptText('wiki.feedback','agent104_0'));
+    if (input.action==='space'&&input.targetId&&files.get(input.targetId)!==input.version) return reject(promptText('wiki.feedback','agent105_1'));
+    if (input.action!=='space' && input.targetId && !matches.has(input.targetId)) return reject(promptText('wiki.feedback','agent106_1'));
+    if (basis === 'source' && !evidence.length) return reject(promptText('wiki.feedback','agent107_1'));
     if ((basis === 'creation' || basis === 'inference') && !['expand','create'].includes(task.policy?.contribution ?? ''))
-      return reject('整理模式不能自行推断或创作。');
+      return reject(promptText('wiki.feedback','agent109_0'));
     try {
       const plan = compilePlan(repo,state,worldId,input,readable,evidence,task.id);
-      if (!plan.items.length || plan.reads.some(t=>!readable(t))) return reject('没有可交付的修改。');
+      if (!plan.items.length || plan.reads.some(t=>!readable(t))) return reject(promptText('wiki.feedback','agent112_0'));
       const notes='notes' in plan && Array.isArray(plan.notes) ? plan.notes as string[] : undefined;
       edit = {revision:state.revision,entryId:plan.entryId,title:plan.title,items:plan.items,input,basis,reason,...(notes?{notes}:{})};
       return JSON.stringify({status:'proposed',count:plan.items.length,items:plan.items.slice(0,12),exceptions:notes?.length,notes:notes?.slice(0,12)});
     } catch (error) {
       if (error instanceof AppError && error.code === 'PERMISSION_REQUIRED') throw error;
       if (error instanceof BatchError) return reject(error.message);
-      if (input.action==='identity') return reject('核实身份和端点，查询引用和目录。若有依赖，逐项确认改指目标；无法保全则停止。');
-      return reject('未通过整组校验，请核对类型、约束、引用、目录与原文位置。');
+      if (input.action==='identity') return reject(promptText('wiki.feedback','agent119_1'));
+      return reject(promptText('wiki.feedback','agent120_0'));
     }
   }
   let wikiRevision: ReturnType<typeof proposeRevision> | undefined;
   function revise(input: z.infer<typeof revisionInput>, evidence: WorldEvidence[]) {
-    if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
+    if (wiki || wikiRevision || edit) return reject(promptText('wiki.feedback','agent101_0'));
     const row = rows.get(input.targetId);
     if (!row || !matches.has(input.targetId) || !bodyRefs(state,row).some(r => r.resource === input.resourceId) ||
-      !readable({kind:'resource',id:input.resourceId})) return reject('请先核实目标条目和正文。');
+      !readable({kind:'resource',id:input.resourceId})) return reject(promptText('wiki.feedback','agent128_1'));
     try {
       wikiRevision = proposeRevision(repo,state,worldId,task,input,evidence);
       return JSON.stringify({status:'proposed'});
     } catch (e) {
-      return reject(e instanceof Error ? e.message : '请重新核对原文。');
+      return reject(e instanceof AppError && e.code==='MODEL_INVALID' ? e.message : promptText('wiki.feedback','agent133_0'));
     }
   }
   function readable(target: Target) {
@@ -195,23 +196,23 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     return JSON.stringify({ status: 'ok', matches: found.flatMap(i => describe(i.o, false)) });
   }
   function propose(input: z.infer<typeof proposal>, evidence: WorldEvidence[]) {
-    if (wiki || wikiRevision || edit) return reject('本轮已有候选。');
+    if (wiki || wikiRevision || edit) return reject(promptText('wiki.feedback','agent101_0'));
     const { targetId, title, append, basis, reason, sourceIds, relation } = input;
     const target = targetId ? rows.get(targetId) : undefined;
     if (targetId && (!target || !matches.has(targetId) || kindOf(target) !== 'entry' || isFolder(state, target) ||
-      titleOf(state, target) !== title)) return reject('请先按名称查阅普通条目并沿用原名。');
+      titleOf(state, target) !== title)) return reject(promptText('wiki.feedback','agent202_0'));
     const duplicate = !target && local.find(o => titleOf(state, o).trim().toLowerCase() === title.toLowerCase());
-    if (duplicate && !readable({ kind: 'object', id: duplicate.id })) return reject('需要核实条目。');
-    if (duplicate) return reject('无法按该名称新建，请先查阅同名条目。');
+    if (duplicate && !readable({ kind: 'object', id: duplicate.id })) return reject(promptText('wiki.feedback','agent204_1'));
+    if (duplicate) return reject(promptText('wiki.feedback','agent205_0'));
     if ((basis === 'source' && !sourceIds.length) || sourceIds.some(id => !evidence.some(e => e.resourceId === id)))
-      return reject('请先读取依据原文。');
+      return reject(promptText('wiki.feedback','agent207_0'));
     if (basis === 'creation' && !['create','expand'].includes(task.policy?.contribution ?? ''))
-      return reject('当前只整理既有资料。');
-    if (target && !append && !input.fields.length && !relation) return reject('没有改动。');
-    if (target && append && bodyRefs(state, target).length > 1) return reject('存在多份正文，请先人工确定。');
+      return reject(promptText('wiki.feedback','agent209_0'));
+    if (target && !append && !input.fields.length && !relation) return reject(promptText('wiki.feedback','agent210_0'));
+    if (target && append && bodyRefs(state, target).length > 1) return reject(promptText('wiki.feedback','agent211_0'));
     if (target && append) {
       const ref = bodyRefs(state, target)[0];
-      if (ref && (!state.resources.some(r => r.id === ref.resource && r.worldId === worldId) || !readable({ kind: 'resource', id: ref.resource }))) return reject('需要核实正文。');
+      if (ref && (!state.resources.some(r => r.id === ref.resource && r.worldId === worldId) || !readable({ kind: 'resource', id: ref.resource }))) return reject(promptText('wiki.feedback','agent214_1'));
     }
     const fields: WikiProposal['fields'] = [];
     for (const field of input.fields) {
@@ -219,14 +220,14 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
         d.name === field.name && d.type === 'text' && d.marks.every(m => m === 'summary' || m === 'classification'));
       const d = defs[0];
       if (!d || defs.length !== 1 || fields.some(f => f.id === d.id) || !readable({ kind: 'definition', id: d.id }))
-        return reject('请使用已有、名称唯一且不重复的普通文本字段。');
+        return reject(promptText('wiki.feedback','agent222_0'));
       const old = target?.fields[d.id] ?? [];
-      if (old.length > 1 || String(old[0] ?? '').length > 1000) return reject('此字段请手动编辑。');
+      if (old.length > 1 || String(old[0] ?? '').length > 1000) return reject(promptText('wiki.feedback','agent224_1'));
       fields.push({ ...field, id: d.id, previous: old[0] as string | undefined });
     }
     const other = relation && matches.get(relation.otherId);
     if (relation && (!other || relation.otherId === targetId || kindOf(rows.get(relation.otherId)!) !== 'entry'))
-      return reject('请先查阅关系另一端的条目。');
+      return reject(promptText('wiki.feedback','agent229_0'));
     wiki = { revision: state.revision, targetId, title, append, fields, basis, reason, sourceIds,
       ...(relation && other ? { relation: { ...relation, otherTitle: other.title } } : {}) };
     return JSON.stringify({ status: 'proposed' });
@@ -324,30 +325,30 @@ export function prepareWikiEdit(repo: WorkspaceRepository, parent: AgentTask, op
 
 export function wikiTools(getWiki: () => ReturnType<typeof wikiAccess>, evidence: () => WorldEvidence[], searchOnly = false) {
   const search = tool({
-    name: 'search_wiki', description: '按名称查当前世界 Wiki，精确同名优先，最多四项。返回字段、正式关系和可供 read_version 核实的正文编号。',
+    name: 'search_wiki', description: promptText('wiki.tools','search_wiki'),
     parameters: z.strictObject({ query: z.string().trim().min(1).max(160) }), errorFunction: unavailable,
     execute: ({ query }) => getWiki().search(query),
   });
-  const inspect=tool({name:'inspect_world',description:'files 按路径列空间资料，history 按已查阅对象或文件编号查本世界变更记录并提供恢复预览，graph 指定已查阅条目供用户打开聚焦图。query 为空串或路径片段，ids 无筛选填 []，offset 从 0 起。',
+  const inspect=tool({name:'inspect_world',description:promptText('wiki.tools','inspect_world'),
     parameters:inspectTool,errorFunction:unavailable,execute:input=>getWiki().inspect(input)});
   if (searchOnly) return [search,inspect];
   return [search,inspect,tool({
-    name:'propose_space',description:'先查空间文件。save 新建短文，copy 复制，move 移动或改名，archive 移到归档目录，replace 完整替换文本，delete 删除指定文件。save、copy、move 传目标路径，save、replace 传文本，除 save 外必须传原件编号和版本。其余填 null。',
+    name:'propose_space',description:promptText('wiki.tools','propose_space'),
     parameters:spaceTool,errorFunction:unavailable,execute:input=>getWiki().compose(input,evidence()),
   }),tool({
-    name:'propose_batch',description:'跨对象修改。edits 和 identities 分别用组合编辑、身份操作。template 增删既有关系定义的非端点字段。fill、definition、template 不用时填 null，targetId 填 null。append 累积片段，finish 加入最后片段后试算，replace 完整替换并试算。保留各例外。',
+    name:'propose_batch',description:promptText('wiki.tools','propose_batch'),
     parameters:batchTool,errorFunction:unavailable,execute:input=>getWiki().batch(input,evidence()),
   }), tool({
-    name:'propose_identity',description:'关系、删除、合并与拆分试算。targetId 是要改、删除或拆出的原身份，otherId 是接收冲突处理或改指的身份。每次整组生效。合并字段逐项 keep 保留目标、source 沿用来源、combine 合并去重，拆分用 source。先列清全部依赖。',
+    name:'propose_identity',description:promptText('wiki.tools','propose_identity'),
     parameters:identityTool,errorFunction:unavailable,execute:input=>getWiki().compose(input,evidence()),
   }), tool({
-    name:'propose_wiki_edit',description:'一次修改一个条目，可组合改名、别名、字段、目录与正文。targetId 只用已查阅对象。title 为新名称。无关项用 null 或空数组。提交前试算全部影响。',
+    name:'propose_wiki_edit',description:promptText('wiki.tools','propose_wiki_edit'),
     parameters:editInput, errorFunction:unavailable,execute:input => getWiki().compose(input,evidence()),
   }), tool({
-    name: 'propose_wiki_revision', description: '仅一份独占正文。before 和 after 是紧邻 original 的原样上下文，用于消歧。插入时 original 为空，删除时 replacement 为空。sources 逐段照录工具返回的 resourceId、version、start、end。只生成待审候选。',
+    name: 'propose_wiki_revision', description: promptText('wiki.tools','propose_wiki_revision'),
     parameters: revisionInput, errorFunction: unavailable, execute: input => getWiki().revise(input,evidence()),
   }), tool({
-    name: 'propose_wiki', description: '每轮一份待审候选。targetId 为已查阅条目，新增填 null。append 追加正文，fields 按名称设单值文本，relation 从本条目出发为 out。空项填空串、空数组或 null。sourceIds 填已读原文编号。',
+    name: 'propose_wiki', description: promptText('wiki.tools','propose_wiki'),
     parameters: proposal, errorFunction: unavailable,
     execute: input => getWiki().propose(input, evidence()),
   })];

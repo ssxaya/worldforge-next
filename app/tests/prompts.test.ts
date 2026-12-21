@@ -80,3 +80,61 @@ test('旧版先备份并保留定制，冲突不覆盖',()=>{
     assert.equal(readFileSync(f.path,'utf8'),conflict);
   }finally{f.close();}
 });
+
+import ts from 'typescript';
+import {catalogue} from '../backend/server/agent-tools.ts';
+import {taskSkills} from '../backend/server/agent-skills.ts';
+import {makeWikiQueryInput} from '../backend/server/wiki-query.ts';
+import {parameters} from '../contracts/prompts.ts';
+
+test('每个功能都有调用点，新增工具和生成入口须登记，参数可展开',()=>{
+  const production=new URL('../backend/server/',import.meta.url);
+  const tools=new Set<string>(),calls=new Set<string>(),keys=new Set<string>();
+  for(const file of readdirSync(production).filter(name=>name.endsWith('.ts'))){
+    const source=ts.createSourceFile(file,readFileSync(new URL(file,production),'utf8'),ts.ScriptTarget.Latest,true);
+    function visit(n:ts.Node){
+      if(ts.isCallExpression(n)){
+        const fn=n.expression.getText(source);
+        if(fn==='promptText'){
+          const [group,key]=n.arguments;
+          assert.ok(group && key && ts.isStringLiteral(group) && ts.isStringLiteral(key));
+          keys.add(group.text+'/'+key.text);
+        }
+        if(fn==='tool'){
+          const arg=n.arguments[0]!;
+          assert.ok(ts.isObjectLiteralExpression(arg));
+          const property=(name:string)=>arg.properties.find(p=>p.name?.getText(source)===name);
+          const name=property('name');
+          assert.ok(name && ts.isPropertyAssignment(name) && ts.isStringLiteral(name.initializer));
+          tools.add(name.initializer.text);
+          assert.ok(property('description')?.getText(source).includes('promptText('),file);
+        }
+        if(['runAgent','runTextAgent'].includes(fn) && file!=='agent-runtime.ts'){
+          assert.ok(source.text.includes('promptText('),file);
+          calls.add(file+':'+fn);
+        }
+      }
+      ts.forEachChild(n,visit);
+    }
+    visit(source);
+  }
+  assert.deepEqual([...tools].sort(),Object.keys(catalogue).sort());
+  assert.deepEqual([...calls].sort(),['creation-agent:runAgent','creation-model:runTextAgent','creation-reading:runTextAgent',
+    'rework:runTextAgent','space-batches:runTextAgent','world-agent:runAgent','world-check:runTextAgent','world-review:runTextAgent'].map(s=>s.replace(':','.ts:')));
+  for(const [group,fields] of Object.entries(defaults))for(const [key,text] of Object.entries(fields)){
+    if(typeof text!=='string')continue;
+    assert.ok(keys.has(group+'/'+key),group+'/'+key);
+    const args=Object.fromEntries(parameters(text).map(k=>[k,'值']));
+    assert.equal(promptText(group as keyof typeof defaults,key as never,args),text.replace(/\{\{\w+\}\}/g,'值'));
+  }
+});
+test('按需技能、固定模式和参数说明读取隔离版本',()=>{
+  const features={...defaults,'skill.check':{...defaults['skill.check'],body:'当轮专属'},'wiki.query':{...defaults['wiki.query'],query10_0:'参数标记'}};
+  withPrompts(features,()=>{
+    const skills=taskSkills('world',true);
+    skills.loaded.add('source-check');
+    assert.match(skills.instructions,/当轮专属/);
+    assert.equal(makeWikiQueryInput().shape.query.description,'参数标记');
+  });
+  assert.notEqual(makeWikiQueryInput().shape.query.description,'参数标记');
+});

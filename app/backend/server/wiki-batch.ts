@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import {isFolder,kindOf,titleOf} from '../../client/wiki.ts';
 import {isRelationDefinition,relationTypeId,relationFields} from '../../contracts/relations.ts';
 import type {BatchInput,WikiEditProposal,WorldEvidence} from '../../contracts/world-agent.ts';
@@ -9,7 +10,7 @@ import {compileIdentity,stableId} from './wiki-identity.ts';
 import type {WorkspaceRepository} from './workspace.ts';
 
 export class BatchError extends Error {}
-function stop(message='请核对范围、重复目标、依赖和字段约束。'):never { throw new BatchError(message); }
+function stop(message=promptText('wiki.feedback','batch12')):never { throw new BatchError(message); }
 function decimal(text:string) {
   if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u.test(text)) return;
   const n=Number(text);
@@ -26,12 +27,12 @@ function convert(value:unknown,type:string,map:Map<string,string>) {
 export function compileBatch(repo:WorkspaceRepository,state:WorkspaceState,worldId:string,input:BatchInput,
   allow:(target:Target)=>boolean,evidence:WorldEvidence[],seed:string,selection?:string[]) {
   repo.queries.assertEditableWorld(worldId);
-  if (state.revision!==repo.queries.revision()) stop('版本变化，请重新试算。');
+  if (state.revision!==repo.queries.revision()) stop(promptText('wiki.feedback','batch29'));
   const reads=new Map<string,Target>(),items:WikiEditProposal['items']=[],changes:Change[]=[],notes:string[]=[];
   const touched=new Set<string>(), selected=selection && new Set(selection);
   function read(kind:Target['kind'],id:string) {
     if (reads.has(kind+id)) return;
-    if (!allow({kind,id})) stop('有无法读取的对象，整组尚未提交。');
+    if (!allow({kind,id})) stop(promptText('wiki.feedback','batch34'));
     reads.set(kind+id,{kind,id});
   }
   let entryId=worldId;
@@ -39,7 +40,7 @@ export function compileBatch(repo:WorkspaceRepository,state:WorkspaceState,world
     if (selected && !selected.has(id)) return;
     for (const change of part) {
       if (change.type==='object.update' || change.type==='object.delete' || change.type==='object.create') {
-        if (touched.has(change.id)) stop('同一条目的多项修改请合成一个编辑项。');
+        if (touched.has(change.id)) stop(promptText('wiki.feedback','batch42'));
         touched.add(change.id);
         if (entryId===worldId && change.type!=='object.delete') entryId=change.id;
       }
@@ -51,17 +52,17 @@ export function compileBatch(repo:WorkspaceRepository,state:WorkspaceState,world
   const {definition:d,fill}=input;
   if (d) {
     const old=defs.find(x=>x.id===d.id);
-    if (old?.scope==='global') stop('世界任务不能改变共享定义。可在本世界新建不同名称的字段并迁移。');
+    if (old?.scope==='global') stop(promptText('wiki.feedback','batch54'));
     if (d.op==='create'?d.id!==null:!old || old.marks.length || !['number','boolean','text','choice'].includes(old.type)) stop();
     if (old) read('definition',old.id);
     const id=old?.id??stableId(seed,'definition');
     const owners=rows.filter(o=>o.fields[id]);
     for (const owner of owners) read('object',owner.id);
     if (d.op==='delete') {
-      if (owners.length || !old) stop('字段仍被使用，先迁移并解除引用。');
+      if (owners.length || !old) stop(promptText('wiki.feedback','batch61'));
       add(id,'删除停用字段',canonical(old),'',[{type:'definition.delete',id}]);
     } else {
-      if (defs.some(x=>x.name===d.name&&x.id!==id)) stop('已有同名字段，请核对后复用。');
+      if (defs.some(x=>x.name===d.name&&x.id!==id)) stop(promptText('wiki.feedback','batch64'));
       const comment=d.comment??old?.comment;
       const definition=definitionSchema.parse({id,name:d.name,scope:worldId,type:d.type,marks:[],
         constraints:d.constraints===null?old?.constraints??{}:JSON.parse(d.constraints),...(comment!==undefined?{comment}:{})});
@@ -79,7 +80,7 @@ export function compileBatch(repo:WorkspaceRepository,state:WorkspaceState,world
         diff.push(titleOf(state,owner)+' '+canonical(values)+' → '+canonical(updated));
         part.push({type:'object.update',id:owner.id,set:{[id]:updated}});
       }
-      if (failures.length) stop('以下对象无法无损转换，共 '+failures.length+' 项：'+failures.slice(0,30).join('、'));
+      if (failures.length) stop(promptText('wiki.feedback','batch82')+failures.length+' 项：'+failures.slice(0,30).join('、'));
       add(id,'字段与迁移 · '+d.name,old?canonical(old):'',[canonical(definition),...diff].join('\n'),part);
       if (!old) defs.push({...definition,version:1});
     }
@@ -139,7 +140,7 @@ export function compileBatch(repo:WorkspaceRepository,state:WorkspaceState,world
     add(key,result.title+' · '+result.items.map(i=>i.label).join('、'),result.items.map(i=>i.before).join('\n'),
       result.items.map(i=>i.after).join('\n'),result.command.changes);
   }
-  if (!items.length || items.length>1000 || selected && items.length!==selected.size) stop('没有可应用的修改或所选项目已变化。');
+  if (!items.length || items.length>1000 || selected && items.length!==selected.size) stop(promptText('wiki.feedback','batch142'));
   const command={operationId:stableId(seed,'batch'),worldId,baseRevision:state.revision,changes};
   repo.prepare(command,{actor:'agent',taskId:seed});
   return {command,entryId,title:'批量维护',items,notes,reads:[...reads.values()]};

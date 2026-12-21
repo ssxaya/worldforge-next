@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { z } from 'zod';
 import { bodyRefs, isFolder, kindOf, resourceText, saveEntry, titleOf } from '../../client/wiki.ts';
 import { reviseText } from '../../contracts/wiki-revision.ts';
@@ -43,24 +44,24 @@ export function proposeRevision(repo: WorkspaceRepository, state: WorkspaceState
   const range = work?.executor === 'agents-sdk-v1' ? work.request.sources.find(s => s.resourceId === resourceId && s.version === version)?.range : undefined;
   const scope = range ? text.slice(range.start,range.end) : text;
   const changes = input.changes.map(({before, original, after, replacement, basis, reason, sources}) => {
-    if (basis === 'creation' && !['create','expand'].includes(task.policy?.contribution ?? '')) invalid('当前策略不允许新增创作。');
+    if (basis === 'creation' && !['create','expand'].includes(task.policy?.contribution ?? '')) invalid(promptText('wiki.feedback','revision46'));
     const context = before + original + after;
     const match = scope.indexOf(context);
     if (!context || match === -1 || scope.indexOf(context,match+1) !== -1)
-      invalid('原文不唯一或不在引用范围，请补充紧邻的前后文。');
+      invalid(promptText('wiki.feedback','revision50'));
     const offsets = new Set<number>();
     for (const e of evidence) {
       if (e.worldId !== worldId || e.resourceId !== resourceId || e.version !== version || e.excerpt !== text.slice(e.start,e.end) || !context) continue;
       const first = e.excerpt.indexOf(context);
       if (first < 0) continue;
-      if (e.excerpt.indexOf(context,first+1) !== -1) invalid('原文重复，请补充紧邻的前后文。');
+      if (e.excerpt.indexOf(context,first+1) !== -1) invalid(promptText('wiki.feedback','revision56'));
       offsets.add(e.start + first + before.length);
     }
-    if (offsets.size !== 1 || !offsets.has((range?.start ?? 0) + match + before.length)) invalid('请先读取正文，提供能唯一定位的原文和紧邻上下文。');
+    if (offsets.size !== 1 || !offsets.has((range?.start ?? 0) + match + before.length)) invalid(promptText('wiki.feedback','revision59'));
     const start = [...offsets][0]!;
     const citations = sources.map(s => evidence.findIndex(e => e.worldId === worldId && e.resourceId === s.resourceId &&
       s.version === e.version && s.start === e.start && s.end === e.end));
-    if (citations.includes(-1) || (basis === 'source' && !citations.length)) invalid('请引用本轮实际读取的确切片段。');
+    if (citations.includes(-1) || (basis === 'source' && !citations.length)) invalid(promptText('wiki.feedback','revision63'));
     return {id: crypto.randomUUID(), start, end:start+original.length, original, replacement, reason, basis, evidence:[...new Set(citations)]};
   }).sort((a,b) => a.start-b.start);
   reviseText(text, changes);

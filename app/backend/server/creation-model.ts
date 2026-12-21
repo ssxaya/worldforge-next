@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { availableLevels, planEffort, selectedEffort, type TargetEffort, type EffortPlan } from './model-effort.ts';
 import { ModelCatalogStore } from './model-catalog.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -176,8 +177,8 @@ export class CreationModel {
   }
 
   async probe(signal?: AbortSignal) {
-    const reply = await runTextAgent(this.adapter(), 'Connection check', '', '请只回复 OK。', signal);
-    if (!reply.trim()) throw new AppError('MODEL_PROTOCOL', '模型已响应，但没有返回可用的对话文本。', 502);
+    const reply = await runTextAgent(this.adapter(), 'Connection check', '', promptText('connection.test','message'), signal);
+    if (reply.trim() !== 'OK') throw new AppError('MODEL_PROTOCOL', '连接测试须准确返回 OK，请检查连接测试要求。', 502);
     return { connected: true as const };
   }
 }

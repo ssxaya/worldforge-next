@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { z } from 'zod';
 import { kindOf, titleOf, valuesFor } from '../../client/wiki.ts';
 import type { Target } from '../../contracts/collaboration.ts';
@@ -6,25 +7,26 @@ import type { ContentObject, Definition, WorkspaceState } from '../../contracts/
 import { objectVersion } from '../core/model.ts';
 
 const cursor = z.int().nonnegative();
-export const wikiQueryInput = z.strictObject({
-  query: z.string().trim().max(160).describe('名称或别名片段，无条件用空串。'),
+export const makeWikiQueryInput = () => z.strictObject({
+  query: z.string().trim().max(160).describe(promptText('wiki.query','query10_0')),
   id: z.uuid().nullable(),
   fields: z.array(z.strictObject({
-    name: z.string().trim().min(1).max(160).describe('字段名称或定义编号。'),
+    name: z.string().trim().min(1).max(160).describe(promptText('wiki.query','query13_0')),
     value: z.union([z.string().max(1000), z.number(), z.boolean()]),
   })).max(20),
   locationId: z.uuid().nullable(),
   relation: z.strictObject({
     name: z.string().trim().min(1).max(160), otherId:z.uuid(), direction:z.enum(['in','out']),
-  }).nullable().describe('out 表示要查的对象在起点，otherId 在目标。'),
+  }).nullable().describe(promptText('wiki.query','query19_0')),
   source: z.strictObject({ resourceId:z.uuid(), version:z.int().positive() }).nullable(),
-  offset: cursor.describe('列表从 0 开始，每页 4 个对象，续查用 next。'),
-  detailOffset: cursor.nullable().describe('列表填 null。详情需指定 id，从 0 开始按 next 拼接 text 为完整 JSON。'),
+  offset: cursor.describe(promptText('wiki.query','query21_0')),
+  detailOffset: cursor.nullable().describe(promptText('wiki.query','query22_0')),
 });
 
 type Reads = Map<string,Target>;
 type Item = { row:ContentObject; title:string; reads:Reads };
 const addReads = (to:Reads, from:Reads) => from.forEach((t,key) => to.set(key,t));
+export const wikiQueryInput = makeWikiQueryInput();
 const alias = /别名|别称|曾用名|原名|旧名|化名|昵称|绰号|外号|alias/i;
 
 /** Work against a single revision. Probing visibility never requests a grant or
