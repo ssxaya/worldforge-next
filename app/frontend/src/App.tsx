@@ -1,3 +1,4 @@
+import {useLanguage} from './language.tsx';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import {
@@ -101,6 +102,7 @@ const initialSettings: Collaboration = {
 }
 
 export default function App() {
+  const {t}=useLanguage()
   const [demoWorlds, setWorlds] = useState(() => [
     sampleWorld,
     ...readSession<World[]>(storage.worlds, []),
@@ -428,7 +430,7 @@ export default function App() {
                   select={navigate}
                   close={closeTab}
                   move={move}
-                  labelFor={demo ? undefined : (view) => settingSections.find(([section]) => view.area === "settings" && section === view.item)?.[1] ??
+                  labelFor={demo ? undefined : (view) => view.area==="settings" && view.item==="language" ? t("language") : settingSections.find(([section]) => view.area === "settings" && section === view.item)?.[1] ??
                     (view.area === "wiki" ? wikiEntries : view.area === "space" ? fileEntries : [])
                       .find(row => row.id === view.item)?.title ?? viewTitle(view)}
                 />

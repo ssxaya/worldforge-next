@@ -1,3 +1,4 @@
+import {LanguageProvider} from "./language.tsx"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -18,7 +19,7 @@ document.addEventListener("keydown", event => {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <LanguageProvider><App /></LanguageProvider>
     <VersionNotice />
   </StrictMode>
 )

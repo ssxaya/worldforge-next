@@ -38,8 +38,8 @@ function signingKey(workspace: WorkspaceRepository) {
 }
 const hash = (data: unknown) => createHash('sha256').update(canonical(data)).digest('hex');
 const same = (x: unknown, y: unknown) => canonical(x) === canonical(y);
-const unavailable = (): never => { throw new AppError('NOT_FOUND', '未找到当前世界可恢复的历史，请重新选择。', 404); };
-const conflict = (message: string): never => { throw new AppError('VERSION_CONFLICT', message, 409); };
+const unavailable = (): never => { throw new AppError('NOT_FOUND', '未找到当前世界可恢复的历史，请重新选择。', 404,{reason:'recovery_missing'}); };
+const conflict = (message:string,reason='recovery_incomplete'):never=>{throw new AppError('VERSION_CONFLICT',message,409,{reason});};
 const fields = (obj: ContentObject) => Object.fromEntries(Object.entries(obj.fields).filter(([k]) => !k.startsWith('sys.')));
 function text(value: unknown): string {
   if (value == null) return '无';
@@ -182,7 +182,7 @@ export function recover(workspace: WorkspaceRepository, view: CollaborationView,
   const history = workspace.history();
   const prior = history.find(row => row.operationId === operationId);
   if (prior) {
-    if (!confirm || prior.recovery?.requestHash !== requestHash) throw new AppError('OPERATION_CONFLICT', '恢复操作编号已被使用，请重新预览。', 409);
+    if (!confirm || prior.recovery?.requestHash !== requestHash) throw new AppError('OPERATION_CONFLICT', '恢复操作编号已被使用，请重新预览。', 409,{reason:'recovery_reused'});
     return { revision: prior.revision, receipt: { operationId, revision: prior.revision }, items: [], warnings: [], blockers: [] };
   }
 
@@ -199,7 +199,7 @@ export function recover(workspace: WorkspaceRepository, view: CollaborationView,
   const block = (msg: string) => { if (!result.blockers.includes(msg)) result.blockers.push(msg); };
   const warn = (msg: string) => { if (!result.warnings.includes(msg)) result.warnings.push(msg); };
   const finish = () => {
-    if (confirm && !result.receipt) conflict('恢复范围、依赖或授权已改变，请重新预览。');
+    if (confirm && !result.receipt) conflict('恢复范围、依赖或授权已改变，请重新预览。','recovery_changed');
     return result;
   };
   const policies = new Set<Policy>();
@@ -211,7 +211,7 @@ export function recover(workspace: WorkspaceRepository, view: CollaborationView,
     policies.add((session && sessions.get(session)?.policy) || view.defaults);
   }
   const denied = (op: keyof Policy['permissions']) => [...policies].some(p => p.configured && p.permissions[op] === 'deny');
-  if (denied('read')) throw new AppError('FORBIDDEN', '当前权限不能查看恢复差异。', 403);
+  if (denied('read')) throw new AppError('FORBIDDEN', '当前权限不能查看恢复差异。', 403,{reason:'recovery_denied'});
   if (mixed) { block('历史同时影响其他世界，无法在当前世界单独恢复。'); return finish(); }
   if (view.tasks.some(t => (taskIds.has(t.id) || scope.kind === 'session' && t.sessionId === scope.id) && ['running', 'queued'].includes(t.status))) {
     block('请先暂停相关任务，等本次保存结束后再预览。'); return finish();
@@ -371,7 +371,7 @@ export function recover(workspace: WorkspaceRepository, view: CollaborationView,
     block('恢复后关系端点、字段定义、字段值或资源版本无法配套，请核对引用并同时选择关联项。');
     return finish();
   }
-  if (!('command' in prepared)) return conflict('操作已变更，请重新预览。');
+  if (!('command' in prepared)) return conflict('操作已变更，请重新预览。','recovery_changed');
   for (const d of prepared.changes) {
     const reviewed = result.items.filter(i => i.id === d.id && i.state === 'ready');
     if (!reviewed.length || owner(d) !== worldId && owner(d) !== 'global' ||
@@ -392,7 +392,7 @@ export function recover(workspace: WorkspaceRepository, view: CollaborationView,
     command, scope, selection, operations: metadata.operations, protections: view.protections, policies: [...policies], dependencies: [...dependencies],
   })).digest('hex');
   if (!confirm) return { ...result, token };
-  if (confirm !== token) conflict('恢复预览已过期，请重新核对。');
+  if (confirm !== token) conflict('恢复预览已过期，请重新核对。','recovery_stale');
   const receipt = workspace.commit(prepared);
   return { ...result, receipt, revision: receipt.revision };
 }

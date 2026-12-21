@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import { forwardRef, useId, useRef, useState } from 'react';
 import type { AgentAction, AgentTask, Target } from '../../../contracts/collaboration.ts';
 import type { CreationRequest } from '../../../contracts/creation-chat.ts';
@@ -71,8 +72,14 @@ export const LiveCollaborationSettings = forwardRef<DirtyHandle, {
     try { return await act(action); } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  const title = settingSections.find(([key]) => key === section)?.[1] ?? '设置';
+  const {locale,change,t,failed}=useLanguage();
+  const title = section==='language'?t('language'):settingSections.find(([key]) => key === section)?.[1] ?? '设置';
   return <SettingsPage title={title}>
+    {section==='language'&&<section className="settings-section">
+      <SettingsSelect label={t('language')} value={locale} onChange={v=>change(v==='en'?'en':'zh-CN')}
+        options={[{value:'zh-CN',label:'简体中文'},{value:'en',label:'English'}]}/>
+      <p className="settings-help">{t('preference')}</p>{failed&&<p role="alert">{t('preferenceFailed')}</p>}
+    </section>}
     {section === 'prompts' && <PromptSettings active={active} ref={modelForm}/>}
     {section === 'model' && <ModelSettingsPanel active={active} ref={modelForm} changed={changed} />}
     {(section === 'collaboration' || section === 'protection') && <CollaborationStatus />}

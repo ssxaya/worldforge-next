@@ -91,3 +91,21 @@ test('首页编辑提示词、冲突、局部导入与恢复',async({page,reques
   await expect(page.getByText(/已保存到版本/)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(320);
 });
+
+test('语言选择保存在本机，刷新恢复，非法偏好回退',async({page,request})=>{
+  const before=await (await request.get('/api/prompts')).json();
+  await page.goto('/#settings/collaboration');
+  await page.getByRole('link',{name:'界面语言'}).click();
+  await page.getByRole('combobox',{name:'界面语言'}).click();
+  await page.getByRole('option',{name:'English'}).press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await page.reload();
+  await expect(page.getByRole('combobox',{name:'Interface language'})).toHaveText('English');
+  await page.getByRole('combobox',{name:'Interface language'}).click();
+  await page.getByRole('option',{name:'简体中文'}).click();
+  await expect(page.locator('html')).toHaveAttribute('lang','zh-CN');
+  await page.evaluate(()=>localStorage.setItem('worldforge.ui.language','???'));
+  await page.reload();
+  await expect(page.getByRole('combobox',{name:'界面语言'})).toHaveText('简体中文');
+  expect((await (await request.get('/api/prompts')).json()).token).toBe(before.token);
+});

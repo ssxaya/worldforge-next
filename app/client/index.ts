@@ -11,7 +11,7 @@ import type { EntryDetail, EntryHistory, FileVersions, WorldDirectory, WorldFile
 import type { ModelCatalog, ModelDiscoveryInput, ModelSettings, ModelSettingsInput } from '../contracts/creation-chat.ts';
 
 export class ApiClientError extends Error {
-  constructor(message: string, public status: number, public code: string, public requestId?: string) { super(message); }
+  constructor(message: string, public status: number, public code: string, public requestId?: string, public reason?:string) { super(message); }
 }
 
 /** HTTP/SSE client with no UI framework or database dependency. Reuse with another frontend. */
@@ -24,7 +24,9 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     const result = await response.json().catch(() => undefined);
     if (!response.ok) {
       const error = (result as ApiErrorBody | undefined)?.error;
-      throw new ApiClientError(error?.message ?? `请求失败 (${response.status})`, response.status, error?.code ?? 'HTTP_ERROR', error?.requestId);
+      throw new ApiClientError(error?.message ?? `请求失败 (${response.status})`, response.status, error?.code ?? 'HTTP_ERROR', error?.requestId,
+        error?.details && typeof error.details==='object' && 'reason' in error.details && typeof error.details.reason==='string'
+          ? error.details.reason : undefined);
     }
     if (result === undefined) throw new ApiClientError('服务未返回可读取的数据。', response.status, 'INVALID_RESPONSE');
     return result as T;

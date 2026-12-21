@@ -97,5 +97,5 @@ export const openApiDocument = {
     [API.example]: { post: endpoint('显式新增虚构样例，不覆盖已有数据', z.object({ ids: z.record(z.string(), z.string()), command: commandSchema, receipt }), undefined, 201) },
     [API.events]: { get: { summary: 'SSE实时快照，event=snapshot，id为事件编号，data与GET snapshot相同；重连发送当前完整状态', responses: { 200: { description: '15秒心跳，关闭页面不停止后端任务', content: { 'text/event-stream': { schema: { type: 'string' } } } }, ...errors } } },
   },
-  components: { schemas: { ApiError: schema(z.object({ error: z.object({ code: z.string(), message: z.string(), requestId: z.string(), details: z.unknown().optional() }) })) } },
+  components: { schemas: { ApiError: schema(z.object({ error: z.object({ code: z.string(), message: z.string(), requestId: z.string(), details: z.unknown().optional().describe('恢复错误可带 reason，例如 recovery_stale；保留已有其他详情。') }) })) } },
 };
