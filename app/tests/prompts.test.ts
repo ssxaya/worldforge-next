@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync,readdirSync,unlinkSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -47,6 +48,29 @@ test('初次、重开、外部更改、比较、失败与部分恢复',()=>{
     mkdirSync(f.path+'.previous');
     assert.throws(()=>recovery.change({token:fixed.token,changes:changes('中断')},true),/保存失败/);
     assert.deepEqual(readFileSync(f.path),before);
+  }finally{f.close();}
+});
+test('只读重启可用上次的有效配置，拒绝保存且不改变版本',()=>{
+  const f=fixture();
+  try{
+    const store=new PromptStore(f.dir);
+    const saved=store.change({token:store.read().token,changes:changes('只读之前')},true);
+    const before=readFileSync(f.path);
+    const url=new URL('../backend/server/prompts.ts',import.meta.url).href;
+    const child=spawnSync(process.execPath,['--permission','--allow-fs-read=*','--experimental-transform-types','--input-type=module','-e',`
+      import assert from 'node:assert/strict';
+      import {PromptStore} from '${url}';
+      const [,dir,id]=process.argv;
+      assert.equal(process.permission.has('fs.write',dir),false);
+      const store=new PromptStore(dir);
+      assert.equal(store.pin(),id);
+      const {token,defaults}=store.read();
+      assert.throws(()=>store.change({token,changes:{'creation.foundation':defaults['creation.foundation']}},true),{code:'PROMPT_WRITE'});
+      assert.equal(store.pin(),id);
+    `,f.dir,saved.version!],{encoding:'utf8'});
+    assert.equal(child.status,0,child.stderr);
+    assert.deepEqual(readFileSync(f.path),before);
+    assert.equal(new PromptStore(f.dir).pin(),saved.version);
   }finally{f.close();}
 });
 test('格式、脚本、参数、重复键、大小与没有有效版本',()=>{

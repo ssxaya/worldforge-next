@@ -82,12 +82,13 @@ export class PromptStore {
   private last?:PromptFile;
   constructor(private dir:string){
     this.path=join(dir,'prompts.json');
+    // Directory creation may fail even when a verified version is readable.
+    this.last=this.backup('.good');
     try{
       mkdirSync(join(dir,'prompt-versions'),{recursive:true});
       if(!existsSync(this.path) && !existsSync(this.path+'.good')) {
         atomic(this.path,encode({formatVersion:1,revision:1,features:factory}));
       }
-      this.last=this.backup('.good');
       this.read();
     }catch{ /* The settings route remains available for diagnosis. */ }
   }
