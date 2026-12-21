@@ -393,6 +393,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await start.click();
     await expect(materials.getByRole('list', { name: '已保存的材料' })).toContainText('只存原件.md');
     await nextStep.click();
+    await launch.getByLabel('同时生成条目正文').uncheck();
     await launch.getByRole('button', { name: '仅生成建议' }).click();
     await dock.getByRole('button', { name: '仅本次', exact: true }).click();
     await expect(dock.getByText('蓝图建议已生成', { exact: true })).toBeVisible();
@@ -402,6 +403,10 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     const readCollaboration = async () => (await (await request.get('/api/agent/state')).json()) as CollaborationView;
     const beforeFull = await readCollaboration();
     const current = beforeFull.tasks.findLast(item => item.conversation?.worldId === reopenedDraftId)!;
+    expect(current.conversation!.bodyEnabled).toBe(false);
+    expect(current.conversation!.reply!.structure!.entries.every(e=>!e.body)).toBeTruthy();
+    expect(recorded[8]!.messages[0]!.content).toContain('仅搭框架');
+    expect(recorded[8]!.messages[0]!.content).not.toContain('资料充足的每个新条目');
     await start.click();
     await nextStep.click();
     await launch.getByRole('button', { name: '全部授权' }).click();

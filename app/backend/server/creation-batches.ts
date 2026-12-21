@@ -72,7 +72,7 @@ function reason(error: unknown) {
 
 export class CreationBatches {
   private saved?: RecordState;
-  constructor(private db: Database.Database, private id:string, private progress:(message:string)=>void, private bodies=false) {
+  constructor(private db: Database.Database, private id:string, private progress:(message:string)=>void, private bodies?:boolean) {
     const row = db.prepare('SELECT data FROM agent_proposal_parts WHERE task=?').pluck().get(id) as string | undefined;
     if (row) this.saved = checkpoint.parse(JSON.parse(row));
   }
@@ -208,10 +208,16 @@ export class CreationBatches {
           const prior = combined.entries.find(e=>e.title===title);
           row = {...row,key:prior?.key ?? 'id-'+crypto.randomUUID()};
         }
-        const withGap=rowSchema.extend({bodyGap:gap}).safeParse(row).data;
-        if (withGap?.bodyGap && this.bodies && !withGap.existingId) {
-          const {bodyGap,...rest}=withGap;
-          gaps.set(rest.key,bodyGap);
+        // Only filter model output. User edits at adoption are validated separately.
+        let explanation:string|undefined;
+        if(row && typeof row==='object' && !Array.isArray(row) && this.bodies!==undefined) {
+          const {bodyGap,...rest}=row as Record<string,unknown>;
+          if(this.bodies===false) delete rest.body;
+          else if(bodyGap!==undefined) {
+            const parsedGap=gap.safeParse(bodyGap);
+            if(parsedGap.success) explanation=parsedGap.data;
+            else rest.bodyGap=bodyGap;
+          }
           row=rest;
         }
         const item = schema.safeParse(row);
@@ -232,6 +238,14 @@ export class CreationBatches {
         }
         try { validateRow(entry); }
         catch (error) { errors.push(path+' ('+entry.key+') '+reason(error)); continue; }
+        if(this.bodies && !entry.existingId) {
+          if(old && usable(old.title,old.body) && !usable(entry.title,entry.body)) {
+            entry.body=old.body;
+            entry.basis=old.basis;
+          }
+          if(explanation && !usable(entry.title,entry.body)) gaps.set(entry.key,explanation);
+          else gaps.delete(entry.key);
+        }
         if (old) combined.entries[combined.entries.indexOf(old)] = entry;
         else combined.entries.push(entry);
         missing.delete(entry.key);

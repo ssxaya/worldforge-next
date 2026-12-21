@@ -66,6 +66,10 @@ test('十条只补两条，重启保留已用次数、关系、来源和手工�
     assert.deepEqual(repaired.structure!.entries,entries.map((e,i)=>i===2||i===7?{...e,body:i===2?'第二港。':'第七港。'}:e));
     const frame=new CreationBatches(db,'frame',check,false);
     assert.equal(frame.submit({message:'框架',structure:{entries:[entry]}},check).reply!.reviewNotes,undefined);
+    const ignored=frame.submit({message:'框架',structure:{entries:[{...entry,body:'不应写入。',bodyGap:'忽略'}]}},check).reply!;
+    assert.deepEqual(ignored.structure!.entries,[entry]);
+    const legacy=new CreationBatches(db,'old',check);
+    assert.equal(legacy.submit({message:'旧请求',structure:{entries:[{...entry,body:'仍需保存。'}]}},check).reply!.structure!.entries[0]!.body,'仍需保存。');
     const sparse=new CreationBatches(db,'sparse',check,true);
     assert.match(sparse.submit({message:'只有地名',structure:{entries:[{...entry,bodyGap:'只有地名'}]}},check).reply!.reviewNotes!.join(),/只有地名/);
     assert.throws(()=>new CreationBatches(db,'long',check,true).submit({message:'过长',structure:{entries:[{...entry,body:'文'.repeat(4001)}]}},check),/4000/);

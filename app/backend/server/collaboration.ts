@@ -645,7 +645,7 @@ export class Collaboration {
       };
       const reading = indexed ? new SpaceReading(this.db,this.workspace,task.id,request,controller.signal,
         () => { checkAccess(); checkBaseline(); },step => this.putTask(task.id,{ step })) : undefined;
-      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step}),request.phase==='foundation' && request.bodyEnabled===true) : undefined;
+      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step}),request.phase==='foundation' ? request.bodyEnabled : undefined) : undefined;
       if (task.reviewOnly || batches?.repairSpent) {
         if (!batches) fail('TASK_STATE','当前任务没有构思批次。');
         await reading?.prepareIndex();
