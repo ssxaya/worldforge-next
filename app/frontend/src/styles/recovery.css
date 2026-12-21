@@ -14,6 +14,7 @@
   width: min(40rem, calc(100vw - 24px));
   max-width: none;
   max-height: calc(100dvh - 24px);
+  transition-property: opacity, transform;
   overflow: auto;
   overflow-wrap: anywhere;
   gap: 12px;
@@ -29,6 +30,7 @@
   overflow: auto;
   scrollbar-gutter: stable;
 }
+.recovery-scroll:empty { display: none; }
 .recovery-item, .recovery-log > details {
   padding-block: 10px;
   border-bottom: 1px solid var(--border);

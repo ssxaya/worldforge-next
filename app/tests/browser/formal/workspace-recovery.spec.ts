@@ -147,7 +147,7 @@ test('session, operation and historical version previews only write after confir
   expect((await state(request)).revision).toBe(base + 3);
 });
 
-test('英文恢复预览保留作者字段，取消回焦，旧预览冲突后只恢复所选项',async({page,request})=>{
+test('英文恢复预览保留作者字段，取消回焦，旧预览冲突后只恢复所选项',async({page,request},info)=>{
   const {worldId,id,person,hours,fields}=await fogHarbor(request);
   const custom=crypto.randomUUID();
   await commit(request,command(await state(request),worldId,[
@@ -191,8 +191,19 @@ test('英文恢复预览保留作者字段，取消回焦，旧预览冲突后�
   await commit(request,command(await state(request),worldId,[{type:'object.update',id,set:{[hours]:['日落']}}]));
   await confirm.press('Enter');
   await expect(dialog.getByRole('alert')).toContainText(/Preview.*again/);
+  // Effective CSS viewport for 1280 × 1080 at 400% zoom.
+  await page.setViewportSize({width:320,height:270});
+  for(const dark of [false,true]){
+    await page.evaluate(d=>document.documentElement.classList.toggle('dark',d),dark);
+    const retry=dialog.getByRole('button',{name:'Preview again'});
+    await retry.click({trial:true});
+    await expect(dialog.locator('.recovery-scroll')).toBeHidden();
+    await expect(retry).toBeInViewport({ratio:0.95});
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+    await page.screenshot({path:info.outputPath('conflict-'+dark+'.png')});
+  }
   expect((await state(request)).revision).toBe(initial.revision+1);
-  await dialog.getByRole('button',{name:'Preview again'}).press('Enter');
+  await dialog.getByRole('button',{name:'Preview again'}).click();
   await dialog.getByRole('checkbox',{name:/正文/}).press('Space');
   await dialog.getByRole('button',{name:'Preview selection (1)'}).press('Enter');
   await confirm.press('Enter');
