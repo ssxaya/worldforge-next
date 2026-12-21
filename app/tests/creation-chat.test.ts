@@ -1206,6 +1206,34 @@ test('换名和材料顺序复验空白创意与成熟稿，允许创作但只�
 });
 
 const fogStory = '雾港每晚封港。守灯人敲完三声钟，最后一艘船才能离港。去年冬天，钟只响了两声，那艘船一直留到了春天。';
+for(const quoted of [true,false]) test('仅整理与全部授权并存时核对新正文，原文直引 '+quoted,async()=>{
+  const f=fixture();
+  try {
+    const turn=f.prepare('apply');
+    const body=quoted?'那艘船一直留到了春天。':'那艘船在春天离开了雾港。';
+    f.model.structure={entries:[{key:'ship',title:'滞港之船',concept:'船只',body,
+      basis:{kind:'idea',excerpt:fogStory}}],relations:[]};
+    f.model.adapter=()=>nativeModel({async *stream(request){
+      const read=!request.messages.some(m=>m.role==='tool');
+      yield {type:'tool',id:crypto.randomUUID(),name:read?'read_world':'suggest_blueprint',arguments:read?'{}':JSON.stringify({
+        message:'已整理',blueprint:fogStory,assessment:{established:['滞港'],deferred:[]},structure:f.model.structure})};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...turn,authorizeWorld:true,request:{...turn.request,prompt:fogStory,phase:'foundation',bodyEnabled:true}});
+    const done=await f.wait(turn.id,t=>t.status==='completed');
+    assert.equal(done.fullWorldGrant,true);
+    assert.equal(Boolean(done.receipt),quoted);
+    if(!quoted){
+      assert.equal(f.repo.read().objects.length,1);
+      assert.match(done.conversation!.reply!.reviewNotes!.join(),/滞港之船.*核实/);
+      const id=crypto.randomUUID();
+      f.model.structure.entries[0]!.body='那艘船留到了春天。';
+      f.service.action({type:'task.adopt',id,proposalId:turn.id,structure:f.model.structure,blueprint:fogStory});
+      await f.wait(id,t=>t.status==='completed');
+    }
+    assert.equal(f.repo.read().objects.length,2);
+  }finally{await f.close();}
+});
 for (const complete of [true,false]) test('雾港首次构思与重开 · 初次正文 '+complete, async()=>{
   const f = fixture();
   try {

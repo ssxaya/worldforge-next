@@ -407,6 +407,13 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     expect(current.conversation!.reply!.structure!.entries.every(e=>!e.body)).toBeTruthy();
     expect(recorded[8]!.messages[0]!.content).toContain('仅搭框架');
     expect(recorded[8]!.messages[0]!.content).not.toContain('资料充足的每个新条目');
+    await modelTrigger.click();
+    await quick.locator('summary').click();
+    await quick.getByRole('combobox',{name:'协作创作参与度'}).click();
+    await page.getByRole('option',{name:'允许补充与完善'}).click();
+    await quick.getByRole('button',{name:'保存协作设置'}).click();
+    await expect(quick.getByText('协作设置已保存。')).toBeVisible();
+    await page.keyboard.press('Escape');
     await start.click();
     await nextStep.click();
     await launch.getByRole('button', { name: '全部授权' }).click();
@@ -473,11 +480,14 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await tab().getByText('编辑并采纳建议',{exact:true}).first().click();
     const system=recorded.at(-1)!.messages.find(m=>m.role==='system')!.content;
     expect(system).toContain('只用于雾港的测试标记');
+    expect(system).toContain('也先写一两句短正文');
+    expect(system).toContain('只有名称或类别而没有任何可写事实');
     expect(system).not.toContain('For foundation, use suggest_blueprint');
     const fogTask=(await readCollaboration()).tasks.findLast(t=>t.conversation?.worldId===new URL(page.url()).hash.split('/')[1])!;
     const actual=await (await request.post('/api/prompts/task',{data:{taskId:fogTask.id}})).json();
     expect(actual.features['creation.foundation'].goal).toBe('只用于雾港的测试标记');
     expect(JSON.stringify(actual)).not.toContain('末船留到了春天');
+    await expect(tab().getByLabel('待核实候选')).toContainText('「雾港」正文含改写或推测');
     const body=editor.getByRole('textbox',{name:'正文',exact:true}).first();
     await expect(body).toHaveValue(/末船留到了春天/);
     const edited='去年冬天只响了两声钟，末船留到了春天。手动核对。';

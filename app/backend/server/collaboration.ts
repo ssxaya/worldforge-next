@@ -685,6 +685,14 @@ export class Collaboration {
         skill => this.putTask(task.id, { creationSkills: [skill] })), basedOnRevision: context.revision,
         ...(reading?.result ? { batchCount:reading.result.count, coverage:reading.result.total, candidateCount:reading.result.candidates } : {}) };
       if (reading) reading.check(); else checkAccess();
+      // A verified excerpt establishes provenance, not the accuracy of a paraphrase.
+      if (request.phase==='foundation' && request.bodyEnabled && task.policy?.contribution==='organize') {
+        for (const entry of reply.structure?.entries ?? []) {
+          if (entry.existingId || !entry.body) continue;
+          if (entry.basis?.kind!=='candidate' && entry.basis?.excerpt?.includes(entry.body.trim())) continue;
+          (reply.reviewNotes ??= []).push('「'+entry.title+'」正文含改写或推测，请对照原文核实后采纳。');
+        }
+      }
       let command: AgentTask['command'];
       try {
         this.workspace.queries.assertEditableWorld(request.worldId);
