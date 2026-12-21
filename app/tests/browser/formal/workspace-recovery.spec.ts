@@ -146,3 +146,63 @@ test('session, operation and historical version previews only write after confir
   expect((await fields())[person]).toEqual(['陆寻']);
   expect((await state(request)).revision).toBe(base + 3);
 });
+
+test('英文恢复预览保留作者字段，取消回焦，旧预览冲突后只恢复所选项',async({page,request})=>{
+  const {worldId,id,person,hours,fields}=await fogHarbor(request);
+  const custom=crypto.randomUUID();
+  await commit(request,command(await state(request),worldId,[
+    {type:'definition.put',definition:{id:custom,scope:worldId,name:'正文',type:'text',marks:[],constraints:{}}},
+    {type:'object.update',id,set:{[custom]:['无']}},
+  ]));
+  await commit(request,command(await state(request),worldId,[{type:'object.update',id,set:{[custom]:['作者原话'],[person]:['陆寻']}}]));
+  const initial=await state(request);
+  const prompts=await (await request.get('/api/prompts')).json();
+  const row=tab(page).locator('[data-revision="'+initial.revision+'"]');
+  const url=pageFor(worldId,'history','changes');
+  await page.goto(url);
+  const original=await row.locator('summary').innerText();
+  await page.goto('/#settings/language');
+  await page.getByRole('combobox',{name:'界面语言'}).click();
+  await page.getByRole('option',{name:'English'}).click();
+  await page.goto(url);
+  await page.reload();
+  await expect(row.locator('summary')).toContainText('Revision '+initial.revision);
+  expect(await row.locator('summary').innerText()).not.toEqual(original);
+  await page.setViewportSize({width:320,height:760});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await row.locator('summary').press('Enter');
+  const trigger=row.getByRole('button',{name:'Undo selected changes'});
+  const dialog=page.getByRole('dialog');
+  await trigger.press('Enter');
+  await expect(dialog).toContainText('2 items');
+  await expect(dialog.getByRole('checkbox',{name:/正文/})).toHaveCount(1);
+  await expect(dialog).toContainText('作者原话');
+  await expect(dialog).toContainText('无');
+  await dialog.getByRole('button',{name:'Cancel'}).press('Enter');
+  await expect(trigger).toBeFocused();
+  expect(await state(request)).toEqual(initial);
+  await trigger.press('Enter');
+  await dialog.getByRole('checkbox',{name:/正文/}).press('Space');
+  await dialog.getByRole('button',{name:'Preview selection (1)'}).press('Enter');
+  await expect(dialog).toContainText('1 item');
+  const confirm=dialog.getByRole('button',{name:'Confirm recovery'});
+  await expect(confirm).toBeEnabled();
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  await commit(request,command(await state(request),worldId,[{type:'object.update',id,set:{[hours]:['日落']}}]));
+  await confirm.press('Enter');
+  await expect(dialog.getByRole('alert')).toContainText(/Preview.*again/);
+  expect((await state(request)).revision).toBe(initial.revision+1);
+  await dialog.getByRole('button',{name:'Preview again'}).press('Enter');
+  await dialog.getByRole('checkbox',{name:/正文/}).press('Space');
+  await dialog.getByRole('button',{name:'Preview selection (1)'}).press('Enter');
+  await confirm.press('Enter');
+  await expect(dialog).toContainText('Restored as revision');
+  expect(await fields()).toMatchObject({[custom]:['无'],[person]:['陆寻'],[hours]:['日落']});
+  expect((await (await request.get('/api/prompts')).json()).token).toBe(prompts.token);
+  await dialog.getByRole('button',{name:'Close'}).press('Enter');
+  await page.goto('/#settings/language');
+  await page.getByRole('combobox',{name:'Interface language'}).click();
+  await page.getByRole('option',{name:'简体中文'}).click();
+  await page.goto(url);
+  await expect(row.locator('summary')).toHaveText(original);
+});

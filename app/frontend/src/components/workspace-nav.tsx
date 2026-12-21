@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import type { ReactNode } from "react"
 import {
   BookOpen,
@@ -132,6 +133,7 @@ export function WorkspaceNavigation({
   worldSwitch,
   favorites = [],
 }: NavProps) {
+  const {t}=useLanguage()
   const draftLabel = live ? "世界草案" : "创作草案"
   const href = (area: View["area"], item?: string) =>
     pathFor(world.id, area, item)
@@ -246,7 +248,7 @@ export function WorkspaceNavigation({
             {row("主页", House, href("home"))}
             {live && row("草案", SquarePen, pathFor("", "home", "drafts"))}
             {row("任务", ClipboardList, href("tasks"))}
-            {row("修改历史", History, href("history"))}
+            {row(t("history"), History, href("history"))}
           </SidebarMenu>
         </SidebarGroup>
         {(!live || world.id) && <SidebarGroup>

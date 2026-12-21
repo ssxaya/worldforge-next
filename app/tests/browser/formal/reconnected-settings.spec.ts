@@ -109,3 +109,24 @@ test('语言选择保存在本机，刷新恢复，非法偏好回退',async({pa
   await expect(page.getByRole('combobox',{name:'界面语言'})).toHaveText('简体中文');
   expect((await (await request.get('/api/prompts')).json()).token).toBe(before.token);
 });
+
+test('切换语言保留未提交输入与选区，不调用模型',async({page,request})=>{
+  const before=await (await request.get('/api/core/snapshot')).json();
+  const writes:string[]=[];
+  page.on('request',req=>{
+    if(req.method()!=='GET'&&/agent\/(actions|model)|core\/commands|prompts/.test(req.url()))writes.push(req.url());
+  });
+  await page.goto('/#settings/prompts');
+  const goal=page.getByRole('textbox',{name:'任务目标'});
+  await goal.fill('这是一份尚未保存的草稿');
+  await goal.evaluate(el=>(el as HTMLTextAreaElement).setSelectionRange(2,6));
+  await page.getByRole('link',{name:'界面语言'}).click();
+  await page.getByRole('combobox',{name:'界面语言'}).click();
+  await page.getByRole('option',{name:'English'}).click();
+  await page.getByRole('link',{name:'提示词管理'}).click();
+  await expect(goal).toHaveValue('这是一份尚未保存的草稿');
+  expect(await goal.evaluate(el=>[(el as HTMLTextAreaElement).selectionStart,(el as HTMLTextAreaElement).selectionEnd])).toEqual([2,6]);
+  expect(writes).toEqual([]);
+  expect(await (await request.get('/api/core/snapshot')).json()).toEqual(before);
+  await page.getByRole('button',{name:'取消编辑'}).click();
+});

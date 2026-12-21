@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import { forwardRef, useId, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, Folder, History, Link2, Plus, SlidersHorizontal } from 'lucide-react';
 import { newObject, relocate, resourceText, titleOf, valuesFor } from '../../../client/wiki.ts';
@@ -10,7 +11,7 @@ import { WikiEntry } from '../WikiEntry.tsx';
 import { WikiPreviewContext, WikiPreviewLoader } from '../WikiMarkdown.tsx';
 import { emptyState, entryNotes, entryVersion, errorText, saveWorkspace, UncertainWorkspaceSave, useWorkspaceRead, workspaceState } from '../workspace-data.ts';
 import { pathFor } from '../world.ts';
-import { HistoryActions, WorldHistory } from './world-history.tsx';
+import { HistoryActions, WorldHistory, HistoryStatus } from './world-history.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { LiveDirectory, ReadStatus } from './live-workspace.tsx';
 import { Button } from './ui/button.tsx';
@@ -90,6 +91,7 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
 });
 
 export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolbar: HTMLElement | null; pin(entry: DirectoryEntry): void; quote?(item: import('../hooks/use-creation-chat.ts').Quote): void }>(function LiveEntry({ worldId, id, revision, entries, active, navigate, toolbar, pin, quote }, ref) {
+  const {t}=useLanguage();
   const item = useWorkspaceRead(worldId + ':' + id, () => api.entry(worldId, id), active, revision);
   const [destination, setDestination] = useState('');
   const [source, setSource] = useState('');
@@ -149,7 +151,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
         {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       </div>
     </details>
-    <div className="wiki-actions wiki-history-action"><Button asChild variant="ghost" size="sm"><a href={pathFor(worldId, 'history', id)}><History />查看修改历史</a></Button></div>
+    <div className="wiki-actions wiki-history-action"><Button asChild variant="ghost" size="sm"><a href={pathFor(worldId, 'history', id)}><History />{t("viewHistory")}</a></Button></div>
   </>;
   return <WikiPreviewContext.Provider value={target => { const entry = summaries.find(entry => entry.id === target); if (entry) pin(entry); }}>
     <WikiPreviewLoader.Provider value={target => entryNotesFromSummary(summaries, worldId, target)}>
@@ -212,10 +214,11 @@ export const LiveDefinitions = forwardRef<DirtyHandle, WikiProps>(function LiveD
 });
 
 export function LiveHistory({ worldId, id, entries, active, revision, selected }: Pick<WikiProps, 'worldId' | 'entries' | 'active' | 'revision'> & { id?: string; selected?: number }) {
+  const {t}=useLanguage();
   const history = useWorkspaceRead(id ? worldId + ':' + id : '', () => api.history(worldId, id!), active, revision);
-  return <Page title="修改历史">
-    {id ? <><ReadStatus {...history} />
-      {history.data?.history.length === 0 && <p className="panel-empty">暂无修改记录。</p>}
+  return <Page title={t("history")}>
+    {id ? <><HistoryStatus {...history} />
+      {history.data?.history.length === 0 && <p className="panel-empty">{t("emptyHistory")}</p>}
       {history.data?.history.map(record => <HistoryRow key={record.operationId} worldId={worldId} record={record} />)}
     </> : <>
       <WorldHistory worldId={worldId} revision={revision} active={active} selected={selected} />
@@ -227,36 +230,39 @@ export function LiveHistory({ worldId, id, entries, active, revision, selected }
 }
 
 function HistoryRow({ record, worldId }: { record: EntryHistoryRecord; worldId: string }) {
+  const {t,date}=useLanguage();
   return <Collapsible className="live-box">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span>修订 {record.revision} · {new Date(record.createdAt).toLocaleString()}</span>
-      <CollapsibleTrigger asChild><Button variant="outline" size="sm">查看变更</Button></CollapsibleTrigger>
+      <span>{t('revision',{revision:record.revision})} · {date(record.createdAt)}</span>
+      <CollapsibleTrigger asChild><Button variant="outline" size="sm">{t('viewChanges')}</Button></CollapsibleTrigger>
     </div>
     <CollapsibleContent>
       <HistoryActions record={record} worldId={worldId} />
       {record.changes.map(change => <div className="wiki-history-pair" key={change.id}>
-        <div><h3>修改前</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
-        <div><h3>修改后</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>
+        <div><h3>{t('before')}</h3><HistoryVersion object={change.before as ContentObject | null} snapshot={record.snapshots.before} /></div>
+        <div><h3>{t('after')}</h3><HistoryVersion object={change.after as ContentObject | null} snapshot={record.snapshots.after} /></div>
       </div>)}
     </CollapsibleContent>
   </Collapsible>;
 }
 
 function HistoryVersion({ object, snapshot }: { object: ContentObject | null; snapshot: HistoricalEntry | null }) {
+  const {t}=useLanguage();
   return object && snapshot ? <>
     <p>{snapshot.title}</p>
     {snapshot.bodies.map((body, index) => <HistoryBody key={index} body={body} />)}
-    <details><summary>字段原始记录</summary><pre>{JSON.stringify(Object.fromEntries(Object.entries(object.fields).filter(([field]) => !field.startsWith('sys.'))), null, 2)}</pre></details>
-  </> : <p>此版本没有条目。</p>;
+    <details><summary>{t('raw')}</summary><pre>{JSON.stringify(Object.fromEntries(Object.entries(object.fields).filter(([field]) => !field.startsWith('sys.'))), null, 2)}</pre></details>
+  </> : <p>{t('absent')}</p>;
 }
 
 function HistoryBody({ body }: { body: HistoricalEntry['bodies'][number] }) {
+  const {t}=useLanguage();
   const notes = useWorkspaceRead(body.worldId + ':' + body.resourceId + ':' + body.version, async () => {
     const version = await api.resourceVersion(body.worldId, body.resourceId, body.version);
     try { return { text: resourceText({ ...emptyState, resourceVersions: [version] }, body.resourceId, body.version) }; }
     catch { return { text: undefined }; }
   });
-  return <div><small>{body.label}</small><ReadStatus {...notes} />
-    {notes.data && (notes.data.text === undefined ? <p>这份历史正文无法解码为文字。</p> : <pre>{notes.data.text}</pre>)}
+  return <div><small>{body.label}</small><HistoryStatus {...notes} />
+    {notes.data && (notes.data.text === undefined ? <p>{t("decode")}</p> : <pre>{notes.data.text}</pre>)}
   </div>;
 }

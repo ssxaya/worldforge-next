@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import type { ReactNode } from "react"
 import {
   ArrowUpRight,
@@ -105,6 +106,7 @@ export function HomeDashboard({
   draft?: WorldDraft
   live?: { wikiCount: number; fileCount: number; recent: ReactNode; blueprint?: ReactNode; tasks?: number; task?: ReactNode }
 }) {
+  const {t}=useLanguage()
   const demo = world.id === sampleWorld.id
   const overview = [
     {
@@ -126,7 +128,7 @@ export function HomeDashboard({
       icon: ClipboardList,
     },
     {
-      label: "修改记录",
+      label: t("historyLink"),
       count: demo ? changes.length : 0,
       href: pathFor(world.id, "history"),
       icon: History,
@@ -480,39 +482,35 @@ export function ChecksPage({ isSample }: { isSample: boolean }) {
   )
 }
 
-const changeDate = new Intl.DateTimeFormat("zh-CN", {
-  dateStyle: "short",
-  timeStyle: "short",
-})
-
 export function ChangeHistory({ changes }: { changes: Change[] }) {
+  const {t,date}=useLanguage()
   return (
-    <Page title="修改历史">
+    <Page title={t("history")}>
       {changes.length ? (
         <div className="grid gap-2">
           {changes.map((change, index) => (
             <Collapsible key={`${change.at}-${index}`}>
               <Card size="sm" className="workspace-section">
                 <CardHeader className="flex-row items-center justify-between">
-                  <CardTitle>编辑「{articles[change.article].name}」</CardTitle>
+                  <CardTitle>{t('editTitle',{title:articles[change.article].name})}</CardTitle>
                   <CollapsibleTrigger asChild>
                     <Button variant="ghost" size="sm">
-                      查看变更
+                      {t('viewChanges')}
                       <ChevronRight />
                     </Button>
                   </CollapsibleTrigger>
                 </CardHeader>
                 <CardContent className="text-sm text-muted-foreground">
-                  {changeDate.format(new Date(change.at))}
+                  {date(change.at)}
                 </CardContent>
                 <CollapsibleContent>
                   <CardContent className="change-detail">
                     <div>
-                      <h3>修改前</h3>
+                      <h3>{t('before')}</h3>
                       <p>{change.before}</p>
                     </div>
                     <div>
-                      <h3>修改后</h3>
+                      <h3>{t('after')}</h3>
                       <p>{change.after}</p>
                     </div>
                   </CardContent>
@@ -523,7 +521,7 @@ export function ChangeHistory({ changes }: { changes: Change[] }) {
         </div>
       ) : (
         <p className="panel-empty">
-          暂无已保存的修改。保存 Wiki 正文后可在这里查看变更。
+          {t('noSaved')}
         </p>
       )}
     </Page>
