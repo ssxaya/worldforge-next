@@ -161,3 +161,19 @@ test('product agents and the SDK runner are constructed only in the shared runti
   }
   assert.deepEqual(constructors.sort(), ['agent-runtime.ts:Agent', 'agent-runtime.ts:Runner']);
 });
+
+test('独立客户端预览与两个标签并发保存，只生效一次',async()=>{
+  const running=await start();
+  try{
+    const client=createWorldForgeClient(running.url);
+    const current=await client.prompts();
+    const change={token:current.token,changes:{'connection.test':{message:'只回答 OK'}}};
+    assert.equal((await client.changePrompts(change)).active!.revision,2);
+    assert.equal((await client.prompts()).token,current.token);
+    const both=await Promise.allSettled([client.changePrompts(change,true),client.changePrompts(change,true)]);
+    assert.equal(both.filter(r=>r.status==='fulfilled').length,1);
+    assert.ok(both.some(r=>r.status==='rejected'&&r.reason.status===409));
+    assert.deepEqual((await client.prompts()).active!.features,{...current.defaults,...change.changes});
+    assert.equal((await client.workspace()).state.worlds.length,0);
+  }finally{await running.close();}
+});

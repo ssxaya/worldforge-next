@@ -1,3 +1,4 @@
+import type { Features, PromptState, PromptChange } from '../contracts/prompts.ts';
 import type { MaterialRead, PartRequest } from '../contracts/space-materials.ts';
 import type { AgentLogExport } from '../contracts/agent-log.ts';
 import type { AgentAction, CollaborationView } from '../contracts/collaboration.ts';
@@ -37,6 +38,9 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     exportAgentLog: (mode: AgentLogExport['mode'], conversation?: AgentLogExport['conversation']) =>
       request<AgentLogExport>(API.agentLog, 'POST', { mode, conversation }),
     modelCatalog: (input: ModelDiscoveryInput, signal?: AbortSignal) => request<ModelCatalog>(API.modelCatalog, 'POST', input, signal),
+    prompts:()=>request<PromptState>(API.prompts),
+    changePrompts:(change:PromptChange,save=false)=>request<PromptState>(API.prompts,save?'PUT':'POST',change),
+    taskPrompts:(taskId:string)=>request<{version:string;features:Features}>(API.taskPrompts,'POST',{taskId}),
     modelSettings: () => request<ModelSettings>(API.modelSettings),
     saveModelSettings: (settings: ModelSettingsInput) => request<ModelSettings>(API.modelSettings, 'PUT', settings),
     probeModel: () => request<{ connected: true }>(API.modelProbe, 'POST', {}),

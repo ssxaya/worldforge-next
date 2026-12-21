@@ -1,3 +1,6 @@
+import { PromptStore, withPrompts } from './prompts.ts';
+import { parseUnique, type Features } from '../../contracts/prompts.ts';
+import { promptChange, promptLookup } from './openapi.ts';
 import { batchRequest, materialRead, partRequest } from '../../contracts/space-materials.ts';
 import { agentLogRequest } from '../../contracts/agent-log.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -16,7 +19,7 @@ import { makeExample } from '../core/example.ts';
 import { API, API_VERSION } from '../../contracts/api.ts';
 import { openApiDocument, documentInput as saveSchema, messageInput as messageSchema } from './openapi.ts';
 
-async function body(req: IncomingMessage, limit = 512_000) {
+async function body(req: IncomingMessage, limit = 512_000, unique=false) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new AppError('CONTENT_TYPE', '请使用 JSON 提交。', 415);
   let size = 0;
   const buffers: Buffer[] = [];
@@ -25,7 +28,7 @@ async function body(req: IncomingMessage, limit = 512_000) {
     if (size > limit) throw new AppError('BODY_TOO_LARGE', '提交内容过大。', 413);
     buffers.push(chunk);
   }
-  try { return JSON.parse(Buffer.concat(buffers).toString('utf8')); }
+  try { return unique ? parseUnique(Buffer.concat(buffers).toString('utf8')) : JSON.parse(Buffer.concat(buffers).toString('utf8')); }
   catch { throw new AppError('INVALID_JSON', '提交内容不是有效 JSON。'); }
 }
 
@@ -40,7 +43,8 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
   try { workspace = new WorkspaceRepository(store.db); }
   catch (error) { store.close(); throw error; }
   const tasks = new DemoTasks(store, options.tickMs);
-  const collaboration = new Collaboration(store.db, workspace, undefined, options.model);
+  const prompts=new PromptStore(options.dataDir);
+  const collaboration = new Collaboration(store.db, workspace, undefined, options.model,prompts);
   collaboration.model.catalog.attach(options.dataDir);
   const streams = new Set<ServerResponse>();
   let closing = false;
@@ -99,6 +103,26 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
         const { mode, conversation } = agentLogRequest.parse(await body(req, 1024));
         json(res, 200, collaboration.log.export(mode, collaboration.tasks(), conversation)); return;
       }
+      if(url.pathname===API.prompts){
+        if(req.method==='GET'){json(res,200,prompts.read());return;}
+        if(req.method==='POST'||req.method==='PUT'){
+          const change=promptChange.parse(await body(req,1_050_000,true));
+          json(res,200,prompts.change(change,req.method==='PUT'));return;
+        }
+      }
+      if(url.pathname===API.taskPrompts && req.method==='POST'){
+        const {taskId}=promptLookup.parse(await body(req,1024));
+        const {promptVersion,promptKeys}=collaboration.task(taskId);
+        if(!promptVersion)throw new AppError('PROMPT_MISSING','此任务没有提示词记录。',404);
+        const source=prompts.pinned(promptVersion);
+        const features:Features={};
+        for(const path of promptKeys??[]){
+          const [group,key]=path.split('/');
+          if(group && key && Object.hasOwn(source,group) && Object.hasOwn(source[group]!,key))
+            (features[group]??={})[key]=source[group]![key]!;
+        }
+        json(res,200,{version:promptVersion,features});return;
+      }
       if (url.pathname === API.modelSettings && req.method === 'GET') { json(res, 200, collaboration.model.read()); return; }
       if (url.pathname === API.modelSettings && req.method === 'PUT') { json(res, 200, collaboration.model.update(modelSettingsInput.parse(await body(req, 16_000)))); return; }
       if (url.pathname === API.modelCatalog && req.method === 'POST') {
@@ -111,7 +135,7 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
         z.strictObject({}).parse(await body(req, 1024));
         const controller = new AbortController();
         res.once('close', () => controller.abort());
-        json(res, 200, await collaboration.log.scope(undefined, collaboration.model.read(), () => collaboration.model.probe(controller.signal))); return;
+        json(res, 200, await collaboration.log.scope(undefined, collaboration.model.read(), () => withPrompts(prompts.pinned(prompts.pin()),()=>collaboration.model.probe(controller.signal)))); return;
       }
       if (url.pathname === '/api/agent/events' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

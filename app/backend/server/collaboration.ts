@@ -1,3 +1,4 @@
+import { withPrompts, type PromptStore } from './prompts.ts';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
@@ -38,7 +39,15 @@ export class Collaboration {
   private modelCalls = new Map<string, AbortController>();
   private closing = false;
   private readonly worldAgentEnabled = process.env.WORLDFORGE_WORLD_AGENT !== '0';
-  constructor(private db: Database.Database, private workspace: WorkspaceRepository, private onPhase?: (id: string, phase: string) => Promise<void>, readonly model = new CreationModel()) {
+  private usedPrompts=new Map<string,Set<string>>();
+  private inTask<T>(task:AgentTask,work:()=>T){
+    if(!this.prompts || task.reviewOnly)return work();
+    if(!task.promptVersion)throw new AppError('PROMPT_MISSING','旧任务缺少可验证的提示词版本，请本机审阅已有候选或重新发起。',503);
+    const used=new Set(task.promptKeys);
+    this.usedPrompts.set(task.id,used);
+    return withPrompts(this.prompts.pinned(task.promptVersion),work,used);
+  }
+  constructor(private db: Database.Database, private workspace: WorkspaceRepository, private onPhase?: (id: string, phase: string) => Promise<void>, readonly model = new CreationModel(), private prompts?:PromptStore) {
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS agent_meta(id INTEGER PRIMARY KEY CHECK(id=1), eventId INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_proposal_parts(task TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -80,6 +89,8 @@ export class Collaboration {
   private session(id: string) { const session = this.rows<Session>('agent_sessions').find(s => s.id === id); if (!session) fail('NOT_FOUND', '未找到这个会话。', 404); return session; }
   private putTask(id: string, patch: Partial<AgentTask>) {
     const task = this.task(id);
+    const used=this.usedPrompts.get(id);
+    if(used?.size)patch.promptKeys=[...used];
     const progressOnly = 'partialReply' in patch && Object.keys(patch).length === 1;
     this.save('agent_tasks', id, { ...task, ...patch, ...(patch.status && patch.status !== 'running' ? { partialReply: undefined } : {}),
       version: task.version + Number(!progressOnly), updatedAt: new Date().toISOString() }); this.changed();
@@ -188,7 +199,7 @@ export class Collaboration {
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, {
             id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', ...plan,
-            effort: this.model.plan(action.request.phase === 'foundation' ? 'high' : 'medium'),
+            promptVersion:this.prompts?.pin(), effort: this.model.plan(action.request.phase === 'foundation' ? 'high' : 'medium'),
             conversation: { ...action.request, modelIdentity: provider.identity }, requestedFullWorldGrant: action.authorizeWorld,
             creationExecutor: 'agents-sdk-v1',
             status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
@@ -274,7 +285,7 @@ export class Collaboration {
           const now = new Date().toISOString();
           this.save('agent_tasks', id, {
             id, sessionId: proposal.sessionId, title: '局部返工 · ' + request.feedback.slice(0, 60), intent: 'read',
-            reads: source.reads, rework: request, effort: this.model.plan('medium'),
+            promptVersion:this.prompts?.pin(), reads: source.reads, rework: request, effort: this.model.plan('medium'),
             conversation: { worldId: source.worldId, prompt: request.feedback, mode: 'suggest', quotes: source.quotes,
               expectedModelRevision: provider.revision, modelIdentity: provider.identity },
             status: 'queued', step: '等待核对返工范围与授权', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now,
@@ -496,7 +507,7 @@ export class Collaboration {
     }
     const now = new Date().toISOString();
     this.save('agent_tasks', action.id, { id: action.id, sessionId: action.sessionId, title, intent: 'read', reads: [],
-      effort: this.model.plan(action.type === 'task.world-check' || sources.length > 1 ? 'high'
+      promptVersion:this.prompts?.pin(), effort: this.model.plan(action.type === 'task.world-check' || sources.length > 1 ? 'high'
         : sources.length || action.request.objects.length ? 'low' : undefined),
       worldAgent: work, status: 'queued', step: '等待同会话前序任务', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
   }
@@ -787,11 +798,11 @@ export class Collaboration {
               !turn.review && !turn.request.sources.length && !turn.request.objects.length && turn.reply && !turn.reply.historyHits && !turn.reply.graphIds && !turn.reply.matches && !turn.reply.edit && !turn.reply.wiki && !turn.reply.wikiRevision && !turn.reply.wikiReads && !turn.reply.coverage && !turn.reply.evidence.length
               ? [{ user: turn.request.prompt, assistant: turn.reply.message.slice(0, 1600) }] : [];
           }).slice(-4);
-          await executeWorldAgentTask(task.worldAgent, this.model, this.workspace, () => this.task(id),
+          await this.inTask(task,()=>executeWorldAgentTask(task.worldAgent!, this.model, this.workspace, () => this.task(id),
             () => this.rows<Protection>('agent_protections'), patch => this.finishWorldTurn(id, patch), controller.signal, previous,{
               load:index=>this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(id,index) as ReadingCheckpoint|undefined,
               save:(index,checkpoint)=>{this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(id,index,checkpoint.offset,checkpoint.notes);},
-            });
+            }));
         } finally { this.modelCalls.delete(id); }
         return;
       }
@@ -819,7 +830,7 @@ export class Collaboration {
           };
           const plan = prepareRework(this.db, request, proposal, request.versionId ? this.task(request.versionId) : undefined);
           this.putTask(id, { step: '正在返工所选内容，未写入正式资料' });
-          const result = await runRework(this.model.adapter(task.conversation!.modelIdentity, task.effort), plan, controller.signal, guard);
+          const result = await this.inTask(task,()=>runRework(this.model.adapter(task.conversation!.modelIdentity, task.effort), plan, controller.signal, guard));
           guard();
           this.putTask(id, { reworkResult: result, conversation: { ...task.conversation!, reply: {
             message: '已生成返工版本，请在原建议中对照后选择。' } }, status: 'completed', step: '返工候选已保存，等待审阅' });
@@ -827,7 +838,7 @@ export class Collaboration {
         } finally { this.modelCalls.delete(id); }
       }
       if (task.conversation && !task.conversation.reply) {
-        await this.compose(this.task(id));
+        await this.inTask(task,()=>this.compose(this.task(id)));
         gate = this.gate(id);
         if (gate.state !== 'ready') return;
       }
@@ -861,7 +872,7 @@ export class Collaboration {
       const retryable = task.conversation?.materials?.mode === 'complete' && e instanceof AppError && ['MODEL_OUTPUT','MODEL_OUTPUT_LIMIT'].includes(e.code) || !(e instanceof ZodError) && !(e instanceof AppError && e.status < 500);
       this.putTask(id, { status: this.closing ? 'interrupted' : conflict ? 'conflict' : 'failed', retryable: !conflict && retryable,
         step: this.closing ? '进度已保存，点击继续' : conflict || !retryable ? '尚未应用，请核对资料并重新准备方案' : '执行遇到故障，排除原因后可继续原任务', error: e instanceof Error ? e.message : '执行失败' });
-    }
+    } finally { this.usedPrompts.delete(id); }
   }
   /** The future model tool receives only these explicit targets, never a complete workspace snapshot. */
   authorizedRead(id: string) {

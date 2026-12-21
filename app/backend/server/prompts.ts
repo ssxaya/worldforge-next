@@ -7,10 +7,11 @@ import { defaults } from './prompt-defaults.ts';
 import { parameters, parseUnique, maxPromptBytes, type Features, type PromptFile, type PromptState, type PromptChange } from '../../contracts/prompts.ts';
 
 const factory:Features = defaults;
-const context = new AsyncLocalStorage<Features>();
-export function withPrompts<T>(features:Features,run:()=>T){ return context.run(features,run); }
+const context = new AsyncLocalStorage<{features:Features; used?:Set<string>}>();
+export function withPrompts<T>(features:Features,run:()=>T, used?:Set<string>){ return context.run({features,used},run); }
 export function promptText<G extends keyof typeof defaults>(group:G, key:keyof typeof defaults[G] & string, args:Record<string,string|number>={}) {
-  const value=(context.getStore()??factory)[group]![key];
+  context.getStore()?.used?.add(group+'/'+key);
+  const value=(context.getStore()?.features??factory)[group]![key];
   if(typeof value!=='string') throw new AppError('PROMPT_INVALID','缺少提示词，请检查设置。',422);
   return value.replace(/\{\{(\w+)\}\}/g,(_,name:string)=>{
     if(!Object.hasOwn(args,name)) throw new AppError('PROMPT_INVALID','缺少提示词参数 '+name,422);

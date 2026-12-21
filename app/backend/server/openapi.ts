@@ -10,6 +10,12 @@ import { catalogSchema } from './model-catalog.ts';
 import { modelSettingsInput, modelSettingsSchema, modelDiscoveryInput } from './creation-model.ts';
 import { commandSchema, definitionSchema } from '../core/model.ts';
 
+const features=z.record(z.string(),z.record(z.string(),z.union([z.string(),z.boolean()])));
+export const promptChange=z.strictObject({token:z.string(),changes:features});
+export const promptLookup=z.strictObject({taskId:z.uuid()});
+const promptState=z.object({active:z.object({formatVersion:z.literal(1),revision:z.int(),features}).optional(),
+  defaults:features,previous:features.optional(),token:z.string(),version:z.string().optional(),problem:z.string().optional(),
+  shared:z.record(z.string(),z.array(z.string()))});
 export const documentInput = z.object({ markdown: z.string().max(100_000), version: z.number().int().positive() }).strict();
 export const messageInput = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 const document = z.object({ markdown: z.string(), version: z.number().int(), updatedAt: z.string() });
@@ -59,6 +65,9 @@ export const openApiDocument = {
     }),batchRequest) },
     [API.spaceRead]: { post: endpoint('分页读取指定空间版本的原件或解析文本', materialPage, materialRead) },
     [API.agentLog]: { post: endpoint('导出本机协作任务与运行日志，完整模式包含创作内容', agentLogSchema, agentLogRequest) },
+    [API.prompts]:{get:endpoint('读取当前提示词和出厂模板',promptState),
+      post:endpoint('校验选中功能，预览合并结果',promptState,promptChange),put:endpoint('按当前版本保存选中功能',promptState,promptChange)},
+    [API.taskPrompts]:{post:endpoint('仅查看任务使用的提示词原文',z.object({version:z.string(),features}),promptLookup)},
     [API.modelSettings]: { get: endpoint('读取配置的模型服务商、地址、名称和状态', modelSettingsSchema), put: endpoint('选择官方模型或自定义 OpenAI 兼容接口，并更新写入专用的密钥', modelSettingsSchema, modelSettingsInput) },
     [API.modelCatalog]: { post: endpoint('只读查询当前或临时连接的对话型号', catalogSchema, modelDiscoveryInput) },
     [API.modelProbe]: { post: endpoint('发送不含项目资料的测试消息', z.object({ connected: z.literal(true) }), z.strictObject({})) },
