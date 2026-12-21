@@ -7,6 +7,7 @@ export interface SourceQuote {
 }
 
 export interface CreationRequest {
+  bodyEnabled?: boolean;
   phase?: 'foundation' | 'refine';
   workbench?: true;
   entryIds?: string[];

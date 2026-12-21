@@ -1200,3 +1200,79 @@ test('换名和材料顺序复验空白创意与成熟稿，允许创作但只�
     }finally{await f.close();}
   }
 });
+
+const fogStory = '雾港每晚封港。守灯人敲完三声钟，最后一艘船才能离港。去年冬天，钟只响了两声，那艘船一直留到了春天。';
+for (const complete of [true,false]) test('雾港首次构思与重开 · 初次正文 '+complete, async()=>{
+  const f = fixture();
+  try {
+    const start = f.prepare('suggest');
+    let calls = 0;
+    const basis = {kind:'idea',excerpt:fogStory};
+    f.model.adapter = () => nativeModel({async *stream(request){
+      f.model.requests.push(request);
+      const n = ++calls;
+      const proposal = {
+        message:fogStory, blueprint:fogStory, assessment:{established:['封港'],deferred:['缺钟原因']},
+        structure:{entries:[{key:'port',title:'雾港',concept:'地点',basis,body:complete ? fogStory : undefined},
+          {key:'keeper',title:'守灯人',concept:'人物',basis,body:'守灯人负责敲钟。'}],
+          relations:[{title:'值守',source:'keeper',target:'port',basis}]},
+      };
+      yield {type:'tool',id:'fog'+n,name:n===1?'read_world':'suggest_blueprint',arguments:JSON.stringify(n===1?{}:proposal)};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...start,request:{...start.request,prompt:fogStory,phase:'foundation',bodyEnabled:true}});
+    const task = await f.wait(start.id,t=>t.status==='completed');
+    assert.equal(task.policy?.contribution,'organize');
+    const {structure,blueprint} = task.conversation!.reply!;
+    const port = structure!.entries.find(e=>e.key==='port')!;
+    assert.equal(port.body,complete ? fogStory : undefined);
+    assert.equal(calls,complete ? 2 : 3);
+    if (!complete) assert.match(task.conversation!.reply!.reviewNotes!.join(),/雾港/);
+    port.body ??= fogStory;
+    port.body += '（手动核对）';
+    const adopt = {type:'task.adopt' as const,id:crypto.randomUUID(),proposalId:start.id,structure,blueprint};
+    f.service.action(adopt);
+    await f.wait(adopt.id,t=>t.status==='completed');
+    await f.restart();
+    f.service.action(adopt);
+    const state=f.repo.read();
+    const entry=state.objects.find(o=>o.worldId===f.worldId && titleOf(state,o)==='雾港')!;
+    const ref=bodyRefs(state,entry)[0]!;
+    assert.equal(ref.version,1);
+    assert.equal(resourceText(state,ref.resource,ref.version),port.body);
+    assert.equal(f.repo.history().filter(h=>h.taskId===adopt.id).length,1);
+  } finally {await f.close();}
+});
+
+for (const stop of ['budget','pause','cancel','success']) test('缺正文时不重复消耗或静默应用 · '+stop,async()=>{
+  const f=fixture();
+  try {
+    const start=f.prepare('apply');
+    let calls=0;
+    const basis={kind:'idea',excerpt:fogStory};
+    f.model.adapter=()=>nativeModel({async *stream(_request,signal){
+      const n=++calls;
+      if (n===3 && (stop==='pause'||stop==='cancel')) {
+        f.control(stop==='pause'?'task.pause':'task.cancel',f.service.task(start.id));
+        signal?.throwIfAborted();
+      }
+      const read=n===1 || stop==='budget' && n===2;
+      const proposal={message:'已整理',blueprint:fogStory,assessment:{established:['雾港'],deferred:[]},
+        structure:{entries:[{key:'port',title:'雾港',concept:'地点',basis}],relations:[]}};
+      yield {type:'tool',id:'call'+n,name:read?'read_world':'suggest_blueprint',arguments:JSON.stringify(read?{}:
+        n===3 && stop==='success'?{message:'补交',bodyPatches:[{key:'port',body:fogStory}]}:proposal)};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...start,request:{...start.request,prompt:fogStory,phase:'foundation',bodyEnabled:true,materials:{mode:'quick',budget:3}}});
+    if (stop!=='success') {
+      await f.wait(start.id,t=>t.status===(stop==='cancel'?'cancelled':'paused'));
+      await f.restart();
+      f.service.action({type:'task.resume',id:start.id,expectedVersion:f.service.task(start.id).version,reviewOnly:true});
+    }
+    const task=await f.wait(start.id,t=>t.status==='completed');
+    assert.equal(calls,3);
+    assert.equal(!!task.receipt,stop==='success');
+    if (stop!=='success') assert.match(task.conversation!.reply!.reviewNotes!.join(),/雾港/);
+    else assert.equal(task.conversation!.reply!.structure!.entries[0]!.body,fogStory);
+  } finally {await f.close();}
+});

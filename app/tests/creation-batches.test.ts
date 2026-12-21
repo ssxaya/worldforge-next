@@ -44,3 +44,30 @@ test('a bad side field and a missing key never discard independent rows or creat
     assert.equal(b.summary?.missing.includes('bad'),true);
   }finally{db.close();}
 });
+
+test('十条只补两条，重启保留已用次数、关系、来源和手工正文',()=>{
+  const db=new Database(':memory:');
+  try {
+    db.exec('CREATE TABLE agent_proposal_parts(task TEXT PRIMARY KEY,data TEXT NOT NULL)');
+    const open=()=>new CreationBatches(db,'fog',check,true);
+    const entries=Array.from({length:10},(_,i)=>({...entry,key:'p'+i,title:'港'+i,body:i===2?'  ':i===7?'# 港7':'手填'+i}));
+    const relations=[{source:'p2',target:'p7',title:'相连',basis:entry.basis}];
+    const draft=open().submit({message:'港口',structure:{entries,relations}},check);
+    assert.match(draft.feedback!,/p2,p7$/);
+    const resume=open();
+    assert.equal(resume.repairSpent,undefined);
+    assert.match(resume.review(check).reviewNotes!.join(),/港2.*港7/);
+    resume.beginRepair();
+    assert.equal(open().repairSpent,true);
+    const repaired=resume.submit({bodyPatches:[{key:'p2',body:'第二港。'},{key:'p7',body:'第七港。'},{key:'p1',body:'误写'}],
+      structure:{relations:[]},message:'误写'},check).reply!;
+    assert.equal(repaired.message,'港口');
+    assert.deepEqual(repaired.structure!.relations,relations);
+    assert.deepEqual(repaired.structure!.entries,entries.map((e,i)=>i===2||i===7?{...e,body:i===2?'第二港。':'第七港。'}:e));
+    const frame=new CreationBatches(db,'frame',check,false);
+    assert.equal(frame.submit({message:'框架',structure:{entries:[entry]}},check).reply!.reviewNotes,undefined);
+    const sparse=new CreationBatches(db,'sparse',check,true);
+    assert.match(sparse.submit({message:'只有地名',structure:{entries:[{...entry,bodyGap:'只有地名'}]}},check).reply!.reviewNotes!.join(),/只有地名/);
+    assert.throws(()=>new CreationBatches(db,'long',check,true).submit({message:'过长',structure:{entries:[{...entry,body:'文'.repeat(4001)}]}},check),/4000/);
+  }finally{db.close();}
+});

@@ -12,7 +12,17 @@ export const batchInstructions = '每次 suggest_blueprint 至多 12 个条目�
   '材料丰富时分批提交，未完成设 more=true，每批只提交新增内容。条目 key 全程唯一，关系可以引用之前已保存的 key。' +
   '最后一批设 more=false 并提供蓝图及 assessment。纠正时只补交错误项，沿用原 key。read_world 中如有 savedProposal，接着它继续。';
 
-const batch = modelReplySchema.extend({ more:z.boolean().optional() });
+const rowSchema = creationStructureSchema.shape.entries.element;
+const gap = z.string().trim().min(1).max(240).optional();
+const bodyPatch = z.strictObject({key:rowSchema.shape.key,body:rowSchema.shape.body,bodyGap:gap});
+const batch = modelReplySchema.extend({ more:z.boolean().optional(),
+  bodyPatches:z.array(bodyPatch).max(120).optional(),
+  structure:creationStructureSchema.extend({entries:z.array(rowSchema.extend({bodyGap:gap})).max(12)}).optional(),
+});
+function usable(title:string, body?:string) {
+  const text=body?.replace(/^[#*\s]+|[*\s]+$/g,'');
+  return !!text && text!==title && !/^(待补|待完善|暂无正文|待补充)[。.]?$/.test(text);
+}
 // SDK strict conversion removes some array limits and requires optional properties.
 // Send the actual JSON Schema, then validate each candidate before accepting it.
 export function proposalParameters(phased: boolean) {
@@ -50,6 +60,8 @@ const envelope = batch.extend({ structure: creationStructureSchema.extend({
   entries:z.array(z.unknown()).max(120), relations:z.array(z.unknown()).max(160),
 }).optional() });
 const checkpoint = z.object({
+  repair:z.array(z.string()).optional(), repairSpent:z.boolean().optional(),
+  gaps:z.array(z.tuple([z.string(),z.string()])).optional(),
   reply:proposalSchema, missing:z.array(z.string()), issue:z.string(), parts:z.int(),
 });
 type RecordState = z.infer<typeof checkpoint>;
@@ -62,9 +74,50 @@ function reason(error: unknown) {
 
 export class CreationBatches {
   private saved?: RecordState;
-  constructor(private db: Database.Database, private id:string, private progress:(message:string)=>void) {
+  constructor(private db: Database.Database, private id:string, private progress:(message:string)=>void, private bodies=false) {
     const row = db.prepare('SELECT data FROM agent_proposal_parts WHERE task=?').pluck().get(id) as string | undefined;
     if (row) this.saved = checkpoint.parse(JSON.parse(row));
+  }
+  private persist(state:RecordState) {
+    this.db.prepare('INSERT OR REPLACE INTO agent_proposal_parts VALUES (?,?)').run(this.id,JSON.stringify(state));
+    this.saved = state;
+  }
+  get repairSpent() { return this.saved?.repairSpent; }
+  beginRepair() {
+    if (this.saved?.repair) this.persist({...this.saved,repairSpent:true});
+  }
+  private noteGaps(reply:CreationReply, gaps:Map<string,string>) {
+    if (!this.bodies) return reply;
+    const notes = new Set(reply.reviewNotes);
+    for (const entry of reply.structure!.entries) {
+      if (entry.existingId || usable(entry.title,entry.body)) continue;
+      delete entry.body;
+      notes.add('「'+entry.title+'」('+entry.key+') 缺少正文：'+(gaps.get(entry.key) ?? '请补充资料或手填正文。'));
+    }
+    if (notes.size) reply.reviewNotes = [...notes];
+    return reply;
+  }
+  private repair(input:unknown, check:Check) {
+    const state=this.saved!;
+    const reply=structuredClone(state.reply);
+    const gaps=new Map(state.gaps);
+    const patches=(input as {bodyPatches?:unknown})?.bodyPatches;
+    const allowed=new Set(state.repair);
+    for (const raw of Array.isArray(patches) ? patches.slice(0,120) : []) {
+      const patch=bodyPatch.safeParse(raw).data;
+      if (!patch || !allowed.delete(patch.key)) continue;
+      const entry=reply.structure!.entries.find(item=>item.key===patch.key)!;
+      if (patch.bodyGap) gaps.set(entry.key,patch.bodyGap);
+      else if (patch.body && usable(entry.title,patch.body)) {
+        entry.body=patch.body;
+        // Exact excerpts can be checked mechanically. Other reformulations need author review.
+        if (entry.basis?.kind!=='candidate' && !entry.basis?.excerpt?.includes(entry.body.trim()))
+          (reply.reviewNotes ??= []).push('「'+entry.title+'」补写内容需与原文核对。');
+      }
+    }
+    check(reply);
+    if (Buffer.byteLength(JSON.stringify(reply))>1_600_000) return {reply:this.review(check)};
+    return {reply:this.noteGaps(reply,gaps)};
   }
   // Large saved proposals stay local. The SDK can fetch individual rows after read_world.
   savedPart(section:'entries'|'relations'|'blueprint', index:number) {
@@ -102,10 +155,12 @@ export class CreationBatches {
     reply.reviewNotes = [...detail,...reply.reviewNotes ?? []];
     reply.message = '已整理部分候选，请在草案中核对后采纳。';
     check(reply,true);
-    return reply;
+    return this.noteGaps(reply,new Map(this.saved.gaps));
   }
 
-  submit(input: unknown, check: Check) {
+  submit(input: unknown, check: Check): {reply?:CreationReply; feedback?:string} {
+    if (this.saved?.repair) return this.repair(input,check);
+    const gaps=new Map(this.saved?.gaps);
     input = normalize(input);
     const errors:string[] = [];
     let parsed = envelope.safeParse(input);
@@ -120,7 +175,7 @@ export class CreationBatches {
       parsed = envelope.safeParse({message:'待补全',...fields});
       if (!parsed.success) throw new Error(errors[0]);
     }
-    const { more, structure, ...header } = parsed.data;
+    const { more, structure, bodyPatches: _patches, ...header } = parsed.data;
     const prior = this.saved?.reply;
     const combined: CreationStructure = structuredClone(prior?.structure ?? { entries:[], relations:[] });
     const reply: CreationReply = { ...prior, ...header, structure:combined };
@@ -154,6 +209,12 @@ export class CreationBatches {
           const title = 'title' in row ? row.title : undefined;
           const prior = combined.entries.find(e=>e.title===title);
           row = {...row,key:prior?.key ?? 'id-'+crypto.randomUUID()};
+        }
+        const withGap=rowSchema.extend({bodyGap:gap}).safeParse(row).data;
+        if (withGap?.bodyGap && this.bodies && !withGap.existingId) {
+          const {bodyGap,...rest}=withGap;
+          gaps.set(rest.key,bodyGap);
+          row=rest;
         }
         const item = schema.safeParse(row);
         const key = schema.shape.key.safeParse((row as {key?:unknown})?.key).data;
@@ -202,13 +263,23 @@ export class CreationBatches {
     if (Buffer.byteLength(JSON.stringify(reply)) > 1_600_000) throw new Error('本次提议超过 1.6 MB，请缩短正文或拆成多轮构思。');
     if (missing.size) errors.push('待补交条目 '+[...missing].join(','));
     if (!errors.length && !more) {
-      try { check(reply); return { reply }; }
+      try {
+        check(reply);
+        if (this.bodies) {
+          const repair=combined.entries.filter(e=>!e.existingId && !usable(e.title,e.body) && !gaps.has(e.key)).map(e=>e.key);
+          if (repair.length) {
+            const issue='仅用 suggest_blueprint 返回 message 和 bodyPatches 数组，仅补以下 key 的正文，每项只传 key 和 body，资料不足用 bodyGap 说明具体缺口，保留原依据，不添加新事实：'+repair.join(',');
+            this.persist({reply,repair,gaps:[...gaps],missing:[],issue,parts:(this.saved?.parts??0)+1});
+            return {feedback:issue};
+          }
+        }
+        return {reply:this.noteGaps(reply,gaps)};
+      }
       catch (error) { errors.push(reason(error)); }
     }
     const issue = [...notes,...errors.slice(0,8)].join('；').slice(0,2400);
-    const state = {reply, missing:[...missing], issue, parts:(this.saved?.parts ?? 0)+1};
-    this.db.prepare('INSERT OR REPLACE INTO agent_proposal_parts VALUES (?,?)').run(this.id,JSON.stringify(state));
-    this.saved = state;
+    const state = {reply, gaps:[...gaps], missing:[...missing], issue, parts:(this.saved?.parts ?? 0)+1};
+    this.persist(state);
     if (errors.length) throw new Error(issue+'。只补交错误项，已保存的条目无需重复。剩余额度 '+JSON.stringify(this.summary?.remaining));
     return { feedback:'已接收第 '+state.parts+' 批。'+notes.join('；')+' 剩余额度 '+JSON.stringify(this.summary?.remaining)+
       '。已保存编号 '+combined.entries.map(e=>e.key).join(',')+'。请只提交新增项，最后一批设 more=false。' };

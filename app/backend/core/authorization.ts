@@ -43,6 +43,7 @@ export const sourceQuoteSchema = z.object({
 }).strict().refine(item => item.start === undefined && item.end === undefined ||
   item.start !== undefined && item.end !== undefined && item.end > item.start, '引用需要有效的起止位置。');
 export const creationRequestSchema = z.object({
+  bodyEnabled: z.boolean().optional(),
   phase: z.enum(['foundation', 'refine']).optional(),
   workbench: z.literal(true).optional(), entryIds: z.array(z.uuid()).max(12).optional(),
   worldId: z.string().uuid(), prompt: z.string().trim().min(1).max(4000),

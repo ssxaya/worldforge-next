@@ -220,7 +220,7 @@ export function CreationProposal({ task, editable = false, onAdopt }: { task: Ag
   return <>
     {!!reply.reviewNotes?.length && !adopted?.receipt && <section className="live-box" aria-label="待核实候选">
       <h3>请核对候选内容</h3>
-      <p>这些建议尚未写入。你可以在下方编辑或移除条目和关系，再申请采纳。</p>
+      <p>{conversation.bodyEnabled && "缺失正文可手填，留空采纳将仅保留该条目的框架。"}这些建议尚未写入。你可以在下方编辑或移除条目和关系，再申请采纳。</p>
       <ul>{reply.reviewNotes.map((note,i)=><li key={i}>{note}</li>)}</ul>
     </section>}
     <SuggestionPreview>

@@ -45,9 +45,14 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
       res.destroy();
       return;
     }
+    const fog = input.messages.some(m=>m.role==='tool' && m.content.includes('雾港每晚封港'));
     const expanded = streamRetry && input.messages.some(item => item.role === 'tool' && item.content.includes(longBasis));
     const frame = !input.tools ? { content: 'OK' } : input.messages.some(message => message.role === 'tool')
-      ? { tool_calls: [{ index: 0, id: 'write-1', function: { name: 'suggest_blueprint', arguments: JSON.stringify(correction ? {
+      ? { tool_calls: [{ index: 0, id: 'write-1', function: { name: 'suggest_blueprint', arguments: JSON.stringify(fog ? {
+        message:'雾港雏形',blueprint:'雾港每晚封港。',assessment:{established:['封港'],deferred:['缺钟原因']},
+        structure:{entries:[{key:'port',title:'雾港',concept:'地点',basis:{kind:'blueprint',excerpt:'雾港每晚封港。'},
+          body:'雾港每晚封港。去年冬天只响了两声钟，末船留到了春天。'}],relations:[]},
+      } : correction ? {
         message: '已把开放时段补进现有雏形', blueprint: '手工改过的星塔在春分夜开放。',
         assessment: { established: ['开放时段已明确'], deferred: ['建造年代'] },
         structure: { entries: [], relations: [], openQuestions: ['塔名可以以后再定。'] },
@@ -59,10 +64,10 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
           { title: '谁负责守夜？', description: '值守关系还缺负责人。', options: ['塔主', '巡逻队'] },
         ],
         structure: {
-          entries: [{ key: 'tower', title: '潮塔', concept: '地点', basis: expanded ? { kind: 'source', sourceIndex: 0, excerpt: longBasis } : { kind: 'candidate' }, fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
-            { key: 'keeper', title: '守塔人', concept: '人物', basis: { kind: 'candidate' } },
-            ...Array.from({ length: expanded ? 6 : 0 }, (_, i) => ({ key: 'bay' + i, title: '沿岸观测站' + i, concept: '地点', basis: { kind: 'candidate' } })),
-            { key: 'extra', title: '弃用条目', concept: '人物', basis: { kind: 'candidate' } }],
+          entries: [{ key: 'tower', body:'新月灯光。', title: '潮塔', concept: '地点', basis: expanded ? { kind: 'source', sourceIndex: 0, excerpt: longBasis } : { kind: 'candidate' }, fields: [{ name: '灯色', value: '白' }, { name: '弃用字段', value: '旧' }] },
+            { key: 'keeper', body:'守塔人的职责是值守。', title: '守塔人', concept: '人物', basis: { kind: 'candidate' } },
+            ...Array.from({ length: expanded ? 6 : 0 }, (_, i) => ({ key: 'bay' + i, body:'观测海岸。', title: '沿岸观测站' + i, concept: '地点', basis: { kind: 'candidate' } })),
+            { key: 'extra', body:'沿岸居民。', title: '弃用条目', concept: '人物', basis: { kind: 'candidate' } }],
           relations: [{ title: '驻守', source: 'keeper', target: 'tower', basis: { kind: 'candidate' } }, { title: '弃用关系', source: 'tower', target: 'keeper', basis: { kind: 'candidate' } }],
           openQuestions: ['塔名还能再议。'],
         },
@@ -182,6 +187,8 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(launch.getByRole('button')).toHaveText(['取消', '仅生成建议', '按授权应用建议', '全部授权']);
     await expect(launch.getByRole('button', { name: '按授权应用建议' })).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('01-构思授权.png'), animations: 'disabled' });
+    await expect(launch.getByLabel('同时生成条目正文')).toBeChecked();
+    await launch.getByLabel('同时生成条目正文').uncheck();
     await launch.getByRole('button', { name: '取消' }).click();
     await expect(start).toBeFocused();
     expect(recorded).toHaveLength(1);
@@ -440,6 +447,27 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await fullButton.click();
     await expect(logPanel.getByRole('alert')).toHaveText('日志暂不可用');
     await expect(fullButton).toBeEnabled();
+    await page.goto('/#create/draft');
+    await tab().getByRole('textbox',{name:'世界名称'}).fill('雾港纪事');
+    await tab().getByRole('textbox',{name:'世界设定'}).fill('雾港每晚封港。守灯人敲完三声钟，最后一艘船才能离港。去年冬天，钟只响了两声，那艘船一直留到了春天。');
+    await start.click();
+    await nextStep.click();
+    await expect(launch.getByLabel('同时生成条目正文')).toBeChecked();
+    await launch.getByRole('button',{name:'仅生成建议'}).click();
+    await dock.getByRole('button',{name:'仅本次',exact:true}).click();
+    await tab().getByText('编辑并采纳建议',{exact:true}).first().click();
+    const body=editor.getByRole('textbox',{name:'正文',exact:true}).first();
+    await expect(body).toHaveValue(/末船留到了春天/);
+    const edited='去年冬天只响了两声钟，末船留到了春天。手动核对。';
+    await body.fill(edited);
+    await editor.getByRole('button',{name:'采纳并申请写入'}).click();
+    await dock.getByRole('button',{name:'仅本次',exact:true}).click();
+    await expect(tab().getByText('建议已采纳',{exact:true})).toBeVisible();
+    await tab().getByRole('button',{name:'确认创建',exact:true}).click();
+    await tab().getByRole('link',{name:'雾港',exact:true}).click();
+    await expect(tab()).toContainText(edited);
+    await page.reload();
+    await expect(tab()).toContainText(edited);
   } finally {
     beginPartial.resolve();
     disconnect.resolve();

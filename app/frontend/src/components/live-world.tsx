@@ -33,7 +33,7 @@ type WorldFormProps = {
   revision: number;
   refresh(list: WorldList): void;
   navigate(path: string): void;
-  begin?(id: string, name: string, quotes: ResourceQuote[], modelRevision: number, mode: IdeationMode, materials?: MaterialMode): void;
+  begin?(id: string, name: string, quotes: ResourceQuote[], modelRevision: number, mode: IdeationMode, bodyEnabled: boolean, materials?: MaterialMode): void;
   ready?: boolean;
   selectedQuotes?: ResourceQuote[];
   openAssistant?(): void;
@@ -83,7 +83,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   };
   const restoreLaunchFocus = () => { if (!launchStepRef.current) startButton.current?.focus(); };
   const saving = useRef(false);
-  type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode; materials?: MaterialMode };
+  type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode; bodyEnabled: boolean; materials?: MaterialMode };
   const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: SaveIntent; launch?: Launch }>();
   const hasStructureChanges = structure.items.length > 0 || structure.fields.length > 0 || Object.keys(structure.updates).length > 0;
   const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges;
@@ -148,7 +148,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     if (archived || saving.current) return;
     if (intent === 'chat' && !pending && !launch) return;
     if (world && launch && !hasInput && !pending) {
-      begin?.(world.id, world.name, launch.quotes, launch.modelRevision, launch.mode, launch.materials);
+      begin?.(world.id, world.name, launch.quotes, launch.modelRevision, launch.mode, launch.bodyEnabled, launch.materials);
       return;
     }
     saving.current = true;
@@ -203,7 +203,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       if (action.intent === 'confirm' && !heldNotes) navigate(pathFor(action.worldId, 'wiki', 'index'));
       else if (action.intent === 'save' && !world) navigate(pathFor('', 'home', 'drafts'));
       else if (!world) navigate(pathFor(action.worldId, 'create'));
-      if (action.launch) begin?.(action.worldId, result.latest.name || '未命名世界', action.launch.quotes, action.launch.modelRevision, action.launch.mode, action.launch.materials);
+      if (action.launch) begin?.(action.worldId, result.latest.name || '未命名世界', action.launch.quotes, action.launch.modelRevision, action.launch.mode, action.launch.bodyEnabled, action.launch.materials);
     } catch (cause) {
       if (!(cause instanceof UncertainWorkspaceSave)) setPending(undefined);
       setConflict(cause instanceof DraftStructureConflict || cause instanceof ApiClientError && cause.code === 'VERSION_CONFLICT');
@@ -306,10 +306,10 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     </Dialog>
     <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus} reviewOnly={complete} preferredMode={complete ? 'suggest' : preferredMode}
       ready={canLaunch}
-      start={mode => {
+      start={(mode, bodyEnabled) => {
         if (!model.data?.configured) return;
         changeLaunchStep();
-        void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode, materials: count ? options : undefined });
+        void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode, bodyEnabled, materials: count ? options : undefined });
       }} />
     {error && <p role="alert" tabIndex={-1} ref={saveError}>未保存。{error}</p>}
     {!conflict && hasInput && remoteRevision > savedRevision && <p role="status">服务器已有更新。你的输入仍在，保存时会核对版本。</p>}

@@ -36,7 +36,7 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     if (error instanceof AppError) throw error;
     const reason = error instanceof Error && !(error instanceof z.ZodError || error instanceof SyntaxError)
       ? error.message : '模型返回的蓝图格式无效。';
-    if (correction && batches?.count && context) {
+    if ((correction || batches?.repairSpent) && batches?.count && context) {
       verify();
       validated = batches.review((reply,partial)=>validate(reply,context!,partial));
       return '已保留可审阅的部分，等待用户确认。';
@@ -102,7 +102,9 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     name: 'WorldForge Creation', instructions: () => system + '\n' + skills.instructions + (batches ? '\n'+batchInstructions : '') + readInstructions,
     model: adapter, maxOutput: 85_000, maxCalls: 1,
     beforeRequest: () => {
+      if (batches?.repairSpent) throw new AppError('MODEL_OUTPUT','正文补写已结束，请审阅。',502);
       if (reading) reading.beginTurn(); else verify();
+      if (context) batches?.beginRepair();
       preview?.('');
       batches?.stage(correcting ? '正在自动纠正候选结构' : context ? '正在生成世界结构' : '正在准备读取草案和资料');
       correcting = false;
@@ -117,7 +119,7 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
   };
   try {
     let result = await runAgent(agent, input, batches ? 30 : reading ? 20 : 5, signal);
-    if (phased && !validated && !correction) {
+    if (phased && !validated && !correction && !batches?.repairSpent) {
       correction = true;
       result = await runAgent(agent, [...result.history, { role: 'user', content: '请用 suggest_blueprint 返回这一轮的草案成果。' }], 3, signal);
     }

@@ -87,7 +87,7 @@ export class Collaboration {
   private canReview(task: AgentTask) {
     if (!task.conversation?.phase || task.creationExecutor !== 'agents-sdk-v1' || task.conversation.reply ||
         task.receipt || task.command || task.adoption || task.retryable === false ||
-        !['failed','paused','interrupted'].includes(task.status)) return false;
+        !['failed','paused','interrupted','cancelled'].includes(task.status)) return false;
     return Boolean(this.db.prepare("SELECT 1 FROM agent_proposal_parts WHERE task=? AND json_array_length(data,'$.reply.structure.entries')>0").get(task.id));
   }
   read(): CollaborationView {
@@ -176,6 +176,7 @@ export class Collaboration {
           if (action.request.workbench && !this.worldAgentEnabled) fail('WORLD_AGENT_DISABLED', '全局助手试点入口暂不可用。', 503);
           if (action.request.workbench && (action.request.mode !== 'suggest' || action.request.phase || action.authorizeWorld) ||
             action.request.entryIds?.length && !action.request.workbench) fail('MODEL_INVALID', '工作台提议须先给用户审阅，引用条目只用于工作台提议。', 422);
+          if (action.request.bodyEnabled !== undefined && action.request.phase !== 'foundation') fail('MODEL_INVALID','正文选项仅用于首次构思。',422);
           if (action.request.materials?.mode === 'complete' && (action.request.mode !== 'suggest' || action.request.phase !== 'foundation' || !action.request.quotes.length))
             fail('MODEL_INVALID','完整整理必须选择资料，并由用户逐批审阅。',422);
           if (!action.request.phase && (action.request.materials || action.request.quotes.length > 12)) fail('MODEL_INVALID','批量整理请从构思入口发起。',422);
@@ -360,7 +361,8 @@ export class Collaboration {
         default: {
           const task = this.task(action.id);
           if (task.version !== action.expectedVersion) fail('VERSION_CONFLICT', '任务状态已改变，请重新读取。');
-          if (['completed', 'cancelled'].includes(task.status)) return;
+          if (task.status === 'completed' || task.status === 'cancelled' &&
+            !(action.type==='task.resume' && action.reviewOnly && this.canReview(task))) return;
           if (action.type==='task.exclude-source') {
             const work=task.worldAgent;
             if(work?.executor!=='agents-sdk-v1'||!work.review||!['paused','waiting','blocked','interrupted','failed'].includes(task.status))
@@ -415,7 +417,7 @@ export class Collaboration {
           }
           if (action.type === 'task.resume') {
             this.checkRevisionOwner(task);
-            if (!['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
+            if (!(task.status==='cancelled' && action.reviewOnly) && !['paused', 'interrupted'].includes(task.status) && !(task.status === 'failed' && task.retryable !== false)) fail('TASK_STATE', '只有暂停、中断或可重试失败任务可以继续；等待授权的任务须先明确授权，冲突或无效方案须重新准备。');
             if (action.useDefaultEffort && (!task.effort?.rejected || action.reviewOnly)) fail('TASK_STATE', '当前任务无需调整推理强度。');
             if (task.effort?.rejected && !action.useDefaultEffort && !action.reviewOnly) fail('TASK_STATE', '请确认按服务默认重试此步。');
             if(task.worldAgent?.executor==='agents-sdk-v1'&&task.worldAgent.review){
@@ -625,8 +627,8 @@ export class Collaboration {
       };
       const reading = indexed ? new SpaceReading(this.db,this.workspace,task.id,request,controller.signal,
         () => { checkAccess(); checkBaseline(); },step => this.putTask(task.id,{ step })) : undefined;
-      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step})) : undefined;
-      if (task.reviewOnly) {
+      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step}),request.phase==='foundation' && request.bodyEnabled===true) : undefined;
+      if (task.reviewOnly || batches?.repairSpent) {
         if (!batches) fail('TASK_STATE','当前任务没有构思批次。');
         await reading?.prepareIndex();
         checkAccess();

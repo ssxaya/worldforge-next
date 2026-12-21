@@ -389,6 +389,8 @@ export function LiveAssistantDock({
                     </>}
                   </li>)}</ul>}
               </details>}
+              {latest.status==='cancelled' && latest.hasSavedProposal && <Button size="sm" variant="outline" disabled={controlBusy}
+                onClick={()=>void control("task.resume",true)}>仅审阅取消前的候选</Button>}
               {canResume && <>
                 {reviewWork && <label>任务累计调用上限<input type="number" min={3} max={10000} value={budget||''}
                   onChange={e=>setResumeLimit({id:latest.id,value:Number(e.target.value)})} /></label>}

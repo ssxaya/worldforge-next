@@ -549,12 +549,12 @@ export default function App() {
                         ready={Boolean(collaboration.view) && !chat.draft(draft?.id ?? "").busy && !chat.draft(draft?.id ?? "").pending &&
                           !collaboration.view?.tasks.some(task => draft && task.conversation?.worldId === draft.id &&
                             ["queued", "running", "waiting", "blocked"].includes(task.status))}
-                        begin={archived ? undefined : (id, name, quotes, modelRevision, mode, materials) => {
+                        begin={archived ? undefined : (id, name, quotes, modelRevision, mode, bodyEnabled, materials) => {
                           const session = currentConversation(id, chat.draft(id), collaboration.view)
                           setAssistantMode(value => value === "closed" ? "docked" : value)
                           void chat.send(id, name, session, modelRevision, collaboration.act, mode === "full" ? "apply" : mode, {
                             message: "请依据当前草案的灵感、设定和本轮材料开始构思。简要说明发现，整理可编辑的候选结构，并提出仍需我决定的问题。",
-                            phase: "foundation", materials,
+                            phase: "foundation", bodyEnabled, materials,
                             quotes,
                             authorizeWorld: mode === "full" ? true : undefined,
                           })
