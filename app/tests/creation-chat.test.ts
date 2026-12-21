@@ -1333,3 +1333,33 @@ test('两个会话跨重启使用各自的开场、共用段与续编指令',asy
     assert.doesNotMatch(text,/开场甲|首轮[甲乙]/);
   }finally{await f.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('暂停重启撤销会话授权，旧提示词副本不携带读取权限',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'fog-resume-'));
+  const store=new PromptStore(dir);
+  const f=fixture('ask',store);
+  try{
+    const start=f.prepare('suggest');
+    const task={...start,request:{...start.request,phase:'foundation',prompt:''}};
+    f.service.action(task);
+    const waiting=await f.wait(start.id,t=>t.status==='waiting');
+    f.model.action=async()=>{
+      f.control('task.pause',f.service.task(start.id));
+    };
+    f.service.action({type:'task.allow-operation',id:start.id,expectedVersion:waiting.version,operation:'read'});
+    await f.wait(start.id,t=>t.status==='paused');
+    await f.restart();
+    f.model.action=undefined;
+    const before=f.model.requests.length;
+    const {token,defaults}=store.read();
+    store.change({token,changes:{'creation.foundation':{...defaults['creation.foundation'],opening:'新版本'}}},true);
+    f.service.action({type:'session.clear-operation-grants',id:start.sessionId,worldId:f.worldId});
+    f.control('task.resume',f.service.task(start.id));
+    const held=await f.wait(start.id,t=>t.status==='waiting');
+    assert.equal(f.model.requests.length,before);
+    assert.equal(held.promptVersion,waiting.promptVersion);
+    assert.deepEqual(held.operationGrants,[]);
+    assert.ok(held.needed.some(n=>n.operation==='read'));
+    f.control('task.cancel',held);
+  } finally {await f.close();rmSync(dir,{recursive:true,force:true});}
+});

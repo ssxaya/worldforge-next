@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.43.0",
+    "version": "1.44.0",
     "description": "支持手工世界、Wiki 正文逐处修订与按选择采纳、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -6332,7 +6332,8 @@
                       "id",
                       "worldId"
                     ],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "description": "撤销本会话本世界的持续授权，包括未完成任务继承的持续授权。保留任务单独批准与已写入结果。"
                   },
                   {
                     "type": "object",

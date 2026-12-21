@@ -106,7 +106,7 @@ export function ModelQuickSettings({ current, sessionId, worldId, changed, openS
           setBusy(true); setError(""); setNotice("")
           try {
             await act({ type: "session.clear-operation-grants", id: session.id, worldId })
-            setNotice("已撤销本世界后续新任务的持续授权。")
+            setNotice("已撤销本世界的持续授权。未完成任务将在下一次读取或写入前重新核对。")
           } catch (cause) { setError(errorText(cause)) }
           finally { setBusy(false) }
         }}>撤销授权</Button>

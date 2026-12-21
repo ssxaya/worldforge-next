@@ -13,6 +13,7 @@ import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
 import { canonical, objectVersion } from '../core/model.ts';
 import { agentActionSchema, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
+import { chatWorld } from '../../contracts/collaboration.ts';
 import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Session, Target } from '../../contracts/collaboration.ts';
 import { WorkspaceRepository } from './workspace.ts';
 import { CreationModel } from './creation-model.ts';
@@ -134,7 +135,13 @@ export class Collaboration {
         }
         case 'session.clear-operation-grants': {
           const session = this.session(action.id);
-          if (!session.operationGrants?.[action.worldId] && !session.fullWorldGrants?.includes(action.worldId)) return;
+          // Revoke only inherited grants. The original policy and explicit task decisions stay frozen.
+          for (const task of this.tasks()) {
+            if (task.sessionId!==session.id || chatWorld(task)!==action.worldId || task.receipt || task.status==='completed') continue;
+            if (task.fullWorldGrant || task.operationGrants?.length) {
+              this.putTask(task.id,{fullWorldGrant:false,operationGrants:[]});
+            }
+          }
           const operationGrants = { ...session.operationGrants };
           delete operationGrants[action.worldId];
           this.save('agent_sessions', session.id, { ...session, operationGrants, fullWorldGrants: session.fullWorldGrants?.filter(id => id !== action.worldId) });

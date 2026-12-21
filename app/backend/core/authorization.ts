@@ -54,7 +54,7 @@ export const creationRequestSchema = z.object({
 export const agentActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('policy.update'), sessionId: z.string().uuid().optional(), expectedVersion: z.number().int().nonnegative(), policy: policyInput }).strict(),
   z.object({ type: z.literal('session.create'), id: z.string().uuid(), name: z.string().trim().min(1).max(100) }).strict(),
-  z.object({ type: z.literal('session.clear-operation-grants'), id: z.string().uuid(), worldId: z.string().uuid() }).strict(),
+  z.object({ type: z.literal('session.clear-operation-grants'), id: z.string().uuid(), worldId: z.string().uuid() }).strict().describe('撤销本会话本世界的持续授权，包括未完成任务继承的持续授权。保留任务单独批准与已写入结果。'),
   z.object({ type: z.literal('protection.set'), target: targetSchema, enabled: z.boolean(), expectedVersion: z.number().int().nonnegative() }).strict(),
   z.object({ type: z.literal('task.enqueue'), id: z.string().uuid(), sessionId: z.string().uuid(), title: z.string().trim().min(1).max(200), intent: z.enum(['read', 'change']), reads: z.array(targetSchema).max(1000), command: commandSchema.optional() }).strict(),
   z.object({ type: z.literal('task.compose'), id: z.string().uuid(), sessionId: z.string().uuid(), request: creationRequestSchema.refine(r=>!!r.prompt || r.phase==='foundation','请填写消息。'), authorizeWorld: z.literal(true).optional() }).strict(),

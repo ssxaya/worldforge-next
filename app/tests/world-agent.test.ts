@@ -824,7 +824,7 @@ test('授权等待中有人改了职务，批准旧委托不能覆盖手改', as
   } finally { await f.close(); }
 });
 
-test('委托执行继承同会话同世界全部授权，收回只影响后续任务', async () => {
+test('委托执行继承同会话同世界全部授权，收回后旧任务与后续任务都需重新核权', async () => {
   const f = await fieldDelegation('ask');
   try {
     const { service, action, worldId } = f;
@@ -836,8 +836,13 @@ test('委托执行继承同会话同世界全部授权，收回只影响后续�
     await waitFor(service, action.id, 'running');
     service.action({ type: 'session.clear-operation-grants', id: action.sessionId, worldId });
     const id = await f.executionId();
+    const stopped=await waitFor(service,id,'waiting');
+    assert.ok(!stopped.fullWorldGrant && !stopped.receipt);
+    assert.deepEqual(stopped.needed.map(i=>i.operation),['save']);
+    assert.deepEqual(f.job(),['先锋']);
+    service.action({type:'task.approve',id,expectedVersion:stopped.version});
     const written = await waitFor(service, id, 'completed');
-    assert.ok(written.fullWorldGrant && written.receipt);
+    assert.ok(!written.fullWorldGrant && written.receipt);
     assert.deepEqual(f.job(), ['守灯人']);
     f.repo.execute(command(f.repo.read(), worldId, [{ type: 'object.update', id: f.entry.id, set: { [f.field]: ['先锋'] } }]));
     const next = { ...action, id: crypto.randomUUID() };

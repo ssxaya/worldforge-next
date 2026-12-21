@@ -422,6 +422,11 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(questions).toHaveCount(0);
     expect(recorded.at(-1)?.messages.find(message => message.role === 'tool')?.content).toContain('手工改过的星塔。');
     expect(recorded.at(-1)?.messages[0]?.content).toContain('Phase: refine');
+    await modelTrigger.click();
+    await quick.getByRole('button',{name:'撤销授权'}).press('Enter');
+    await expect(quick.getByRole('status')).toContainText('已撤销本世界的持续授权');
+    await expect(quick.getByRole('button',{name:'撤销授权'})).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await page.goto('/#settings/model');
     const fullButton = logPanel.getByRole('button', { name: '下载完整开发日志' });
     const file = page.waitForEvent('download');
