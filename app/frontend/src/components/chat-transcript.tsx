@@ -52,7 +52,7 @@ function transcript(tasks: AgentTask[]) {
     }
     const query = task.worldAgent?.executor === 'agents-sdk-v1' ? task.worldAgent : undefined;
     const conversation = task.adoption ? undefined : task.conversation;
-    const prompt = query?.request.prompt ?? conversation?.prompt;
+    const prompt = query?.request.prompt ?? (conversation?.phase==='foundation' && !conversation.prompt ? '开始构思' : conversation?.prompt);
     const reply = query ? query.reply?.message ?? task.partialReply : conversation?.reply?.message;
     if (prompt) {
       messages.push({ id: task.id, role: 'user', content: prompt });

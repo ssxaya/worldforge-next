@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { readVersion } from './read-version.ts';
 import type Database from 'better-sqlite3';
 import type { Model } from '@openai/agents-core';
@@ -91,13 +92,13 @@ export class SpaceReading {
   }
   private file(i: number) {
     const file = this.files[i];
-    if (!file) throw new Error('请使用目录中的 sourceIndex。');
+    if (!file) throw new Error(promptText('creation.validation','reading94_0'));
     return file;
   }
   private excerpt(file: Selection, start: number, end: number) {
     start = Math.max(file.start,start);
     end = Math.min(file.end,end);
-    if (end <= start) throw new Error('请选择允许的正文区间。');
+    if (end <= start) throw new Error(promptText('creation.validation','reading100_0'));
     return { ...label(file),start,end,text:this.index.read(file,start,end) };
   }
   private summary(file: Selection) {
@@ -127,7 +128,7 @@ export class SpaceReading {
       const offset = this.index.read(file,at,Math.min(file.end,at+65536+excerpt.length)).indexOf(excerpt);
       if (offset >= 0) return at + offset;
     }
-    throw new CitationMismatch('请引用获准范围内可核对的原句。');
+    throw new CitationMismatch(promptText('creation.validation','reading130_0'));
   }
   private hits(query: string, exact: boolean) {
     const hits: Hit[] = [];
@@ -185,7 +186,7 @@ export class SpaceReading {
       // Runner retains each call ID and sends a paired result even for deferred reads.
       invoke: async (...args: Parameters<typeof read.invoke>) => {
         this.check();
-        if (++this.reads > readsPerTurn) return Promise.resolve('本轮最多读取 '+readsPerTurn+' 份资料或片段，本项未执行，请下一轮重新请求。');
+        if (++this.reads > readsPerTurn) return Promise.resolve(promptText('creation.tools','limit',{readsPerTurn}));
         const result = await read.invoke(...args);
         this.check();
         return result;

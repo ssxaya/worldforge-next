@@ -1,3 +1,7 @@
+import {mkdtempSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {PromptStore} from '../backend/server/prompts.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -394,14 +398,14 @@ test('a single long manuscript remains readable; combined oversized inputs fail 
   } finally { await f.close(); }
 });
 
-function fixture(readPermission: 'allow' | 'ask' = 'allow') {
+function fixture(readPermission: 'allow' | 'ask' = 'allow', prompts?:PromptStore) {
   const db = new Database(':memory:');
   let dropReceipt = false;
   const repo = new WorkspaceRepository(db, undefined, stage => {
     if (dropReceipt && stage === 'afterCommit') throw new Error('测试断线');
   });
   const model = new FixtureModel();
-  let service = new Collaboration(db, repo, undefined, model);
+  let service = new Collaboration(db, repo, undefined, model,prompts);
   const { worldId, command: initial } = newWorld(repo.read(), '我的世界', '起初的草案');
   repo.execute(initial);
   const sessionId = crypto.randomUUID();
@@ -424,7 +428,7 @@ function fixture(readPermission: 'allow' | 'ask' = 'allow') {
   }
   return {
     db, model, repo, worldId, get service() { return service; }, prepare, wait, control, loseReceipt() { dropReceipt = true; },
-    async restart() { await service.stop(); service = new Collaboration(db, repo, undefined, model); },
+    async restart() { await service.stop(); service = new Collaboration(db, repo, undefined, model,prompts); },
     async close() { await service.stop(); db.close(); },
   };
 }
@@ -1275,4 +1279,57 @@ for (const stop of ['budget','pause','cancel','success']) test('缺正文时不�
     if (stop!=='success') assert.match(task.conversation!.reply!.reviewNotes!.join(),/雾港/);
     else assert.equal(task.conversation!.reply!.structure!.entries[0]!.body,fogStory);
   } finally {await f.close();}
+});
+
+test('两个会话跨重启使用各自的开场、共用段与续编指令',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'fog-'));
+  const store=new PromptStore(dir);
+  const f=fixture('ask',store);
+  try {
+    function edit(tag:string){
+      const {token,defaults}=store.read();
+      store.change({token,changes:{
+        'creation.foundation':{...defaults['creation.foundation'],goal:'首轮'+tag,opening:'开场'+tag},
+        'creation.shared':{...defaults['creation.shared'],assessment:'共用'+tag},
+        'creation.refine':{goal:'续编'+tag},
+      }},true);
+    }
+    f.model.adapter=()=>nativeModel({async *stream(request){
+      f.model.requests.push(request);
+      const read=!request.messages.some(m=>m.role==='tool');
+      yield {type:'tool',id:crypto.randomUUID(),name:read?'read_world':'suggest_blueprint',arguments:read?'{}':JSON.stringify({
+        message:'提议',blueprint:'雾港',assessment:{established:['封港'],deferred:[]},
+        structure:{entries:[{key:'port',title:'雾港',concept:'地点',basis:{kind:'candidate'},body:'雾港封港。'}],relations:[]}})};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    const first=f.prepare('suggest');
+    const second={...f.prepare('suggest'),sessionId:crypto.randomUUID()};
+    f.service.action({type:'session.create',id:second.sessionId,name:'另一个会话'});
+    for(const [turn,tag] of [[first,'甲'],[second,'乙']] as const){
+      edit(tag);
+      f.service.action({...turn,request:{...turn.request,phase:'foundation',bodyEnabled:true,prompt:''}});
+      await f.wait(turn.id,t=>t.status==='waiting');
+    }
+    await f.restart();
+    for(const turn of [first,second])f.control('task.approve',f.service.task(turn.id));
+    for(const turn of [first,second]){
+      const task=await f.wait(turn.id,t=>t.status==='completed');
+      assert.ok(task.promptKeys?.includes('creation.foundation/goal'));
+    }
+    assert.equal(f.model.requests.length,4);
+    for(const {messages} of f.model.requests){
+      const tag=messages.find(m=>m.role==='user')!.content.at(-1);
+      const system=messages[0]!.content;
+      assert.match(system,new RegExp('共用'+tag+'.*首轮'+tag));
+      assert.doesNotMatch(system,/For foundation|续编[甲乙]|Include assessment/);
+    }
+    const refine=f.prepare('suggest');
+    f.service.action({...refine,request:{...refine.request,phase:'refine'}});
+    const next=await f.wait(refine.id,t=>['waiting','completed'].includes(t.status));
+    if(next.status==='waiting')f.control('task.approve',next);
+    await f.wait(refine.id,t=>t.status==='completed');
+    const text=JSON.stringify(f.model.requests.at(-1)!.messages);
+    assert.match(text,/续编乙/);
+    assert.doesNotMatch(text,/开场甲|首轮[甲乙]/);
+  }finally{await f.close();rmSync(dir,{recursive:true,force:true});}
 });

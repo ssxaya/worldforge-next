@@ -1,4 +1,4 @@
-import { withPrompts, type PromptStore } from './prompts.ts';
+import { promptText, withPrompts, type PromptStore } from './prompts.ts';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
@@ -198,7 +198,7 @@ export class Collaboration {
           }
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, {
-            id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60), intent: action.request.mode === 'apply' ? 'change' : 'read', ...plan,
+            id: action.id, sessionId: action.sessionId, title: action.request.prompt.slice(0, 60) || '开始构思', intent: action.request.mode === 'apply' ? 'change' : 'read', ...plan,
             promptVersion:this.prompts?.pin(), effort: this.model.plan(action.request.phase === 'foundation' ? 'high' : 'medium'),
             conversation: { ...action.request, modelIdentity: provider.identity }, requestedFullWorldGrant: action.authorizeWorld,
             creationExecutor: 'agents-sdk-v1',
@@ -603,7 +603,7 @@ export class Collaboration {
         proposed: reply!.structure?.entries.map(entry => ({ key: entry.key, title: entry.title, concept: entry.concept, fields: entry.fields })),
         relations: reply!.structure?.relations.map(({ title, source, target }) => ({ title, source, target })),
         open: reply!.structure?.openQuestions }).slice(0, 12000);
-      return [user(prompt), assistant(summary)];
+      return prompt ? [user(prompt), assistant(summary)] : [assistant(summary)];
     });
     const controller = new AbortController();
     this.modelCalls.set(task.id, controller);
@@ -667,7 +667,7 @@ export class Collaboration {
         if (!request.phase) return overview;
         const legacy = reading?.legacySelections();
         if (reading && !legacy) return overview;
-        return prepareReading(legacy ? {...overview,quotes:legacy} : context.content, extraction, controller.signal, request.prompt, {
+        return prepareReading(legacy ? {...overview,quotes:legacy} : context.content, extraction, controller.signal, request.prompt || promptText('creation.foundation','opening'), {
           load: index => this.db.prepare('SELECT offset, notes FROM agent_reading_notes WHERE taskId=? AND sourceIndex=?').get(task.id, index) as ReadingCheckpoint | undefined,
           save: (index, checkpoint, step) => this.db.transaction(() => {
             this.db.prepare('INSERT OR REPLACE INTO agent_reading_notes VALUES (?,?,?,?)').run(task.id, index, checkpoint.offset, checkpoint.notes);

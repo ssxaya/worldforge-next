@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { skills as builtins, taskSkills } from './agent-skills.ts';
 import { taskTools, type ToolFactory } from './agent-tools.ts';
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool, type AgentInputItem } from '@openai/agents-core';
@@ -35,11 +36,11 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     if (interrupted) throw interrupted;
     if (error instanceof AppError) throw error;
     const reason = error instanceof Error && !(error instanceof z.ZodError || error instanceof SyntaxError)
-      ? error.message : '模型返回的蓝图格式无效。';
+      ? error.message : promptText('creation.tools','agent38_0');
     if ((correction || batches?.repairSpent) && batches?.count && context) {
       verify();
       validated = batches.review((reply,partial)=>validate(reply,context!,partial));
-      return '已保留可审阅的部分，等待用户确认。';
+      return promptText('creation.tools','agent42_0');
     }
     if (!phased || correction) {
       interrupted = new AppError('MODEL_OUTPUT', reason, batches?.count ? 502 : 422);
@@ -47,7 +48,7 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     }
     correction = true;
     correcting = true;
-    return reason === 'Invalid JSON input for tool' ? '工具参数不是有效 JSON，请修正语法并重新提交。' : reason;
+    return reason === 'Invalid JSON input for tool' ? promptText('creation.tools','agent50_1') : reason;
   }
 
   const skills = taskSkills('creation', Boolean(reading), scope.saved, name => {
@@ -55,21 +56,21 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     scope.save?.({ name, version: builtins[name].version });
   });
   const readInstructions = reading
-    ? '\n单独调用 read_world。每轮可同时调用最多 '+readsPerTurn+' 次资料检索或阅读工具，read_file 每次最多 6000 字符。分轮读取其余片段。单独调用 suggest_blueprint。'
+    ? promptText('creation.tools','readLimit',{readsPerTurn})
     : '';
   const saved = batches?.count ? [tool({
     name:'read_saved_proposal',
-    description:'Read a previously saved candidate by zero-based index in savedProposal or a blueprint slice by character offset. Call read_world first.',
+    description:promptText('creation.tools','agent62_0'),
     parameters:z.object({section:z.enum(['entries','relations','blueprint']),index:z.int().min(0).max(64000)}),
     execute({section,index}) {
       verify();
-      if (!context) throw new Error('请先读取世界。');
+      if (!context) throw new Error(promptText('creation.tools','agent66_0'));
       return batches.savedPart(section,index);
     },
   })] : [];
   const parameters = proposalParameters(phased);
   const sdkParameters = {...parameters,additionalProperties:true as const};
-  const creationTools: ToolFactory = () => [...saved, tool({ name: 'read_world', description: 'Read the authorized current blueprint and exact excerpts explicitly attached by the user.',
+  const creationTools: ToolFactory = () => [...saved, tool({ name: 'read_world', description: promptText('creation.tools','read_world'),
       parameters: z.object({}).strict(), errorFunction: (_run, error) => feedback(error),
       async execute() {
         verify();
@@ -78,28 +79,28 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
         catch (error) { interrupted = error; throw error; }
         return JSON.stringify(batches?.summary ? {...context,savedProposal:batches.summary} : context);
       },
-    }), { ...tool({ name: 'suggest_blueprint', description: 'Return the short user-facing message as the first JSON property, followed by any proposed blueprint, Wiki entries, fields, relations and questions for validation.',
+    }), { ...tool({ name: 'suggest_blueprint', description: promptText('creation.tools','suggest_blueprint'),
       // The SDK's non-strict overload requires true. Expose the closed schema on the resulting tool.
       strict:false, parameters:sdkParameters,
       errorFunction: (_run, error) => feedback(error),
       execute(input) {
         verify();
-        if (!context) throw new Error('请先读取当前世界，再提交蓝图。');
+        if (!context) throw new Error(promptText('creation.tools','agent87_0'));
         if (batches) {
           batches.stage('正在校验条目、关系和原文依据');
           const result = batches.submit(input,(candidate,partial)=>validate(candidate,context!,partial));
           if (!result.reply) { correction = false; return result.feedback; }
           validated = result.reply;
-          return '建议已通过格式与出处校验。';
+          return promptText('creation.tools','agent93_0');
         }
         const reply = modelReplySchema.parse(input);
         validate(reply, context);
         validated = reply;
-        return '建议已通过格式与出处校验。';
+        return promptText('creation.tools','agent93_0');
       },
     }), parameters }];
   const agent: TaskAgent = {
-    name: 'WorldForge Creation', instructions: () => system + '\n' + skills.instructions + (batches ? '\n'+batchInstructions : '') + readInstructions,
+    name: 'WorldForge Creation', instructions: () => system + '\n' + skills.instructions + (batches ? '\n'+batchInstructions() : '') + readInstructions,
     model: adapter, maxOutput: 85_000, maxCalls: 1,
     beforeRequest: () => {
       if (batches?.repairSpent) throw new AppError('MODEL_OUTPUT','正文补写已结束，请审阅。',502);
@@ -121,14 +122,14 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     let result = await runAgent(agent, input, batches ? 30 : reading ? 20 : 5, signal);
     if (phased && !validated && !correction && !batches?.repairSpent) {
       correction = true;
-      result = await runAgent(agent, [...result.history, { role: 'user', content: '请用 suggest_blueprint 返回这一轮的草案成果。' }], 3, signal);
+      result = await runAgent(agent, [...result.history, { role: 'user', content: promptText('creation.tools','agent124_1') }], 3, signal);
     }
     if (validated) return validated;
     if (context && batches?.count) {
       verify();
       return batches.review((reply,partial)=>validate(reply,context!,partial));
     }
-    if (phased) throw new AppError('MODEL_OUTPUT', '请用 suggest_blueprint 返回这一轮的草案成果。', 422);
+    if (phased) throw new AppError('MODEL_OUTPUT', promptText('creation.tools','agent124_1'), 422);
     return modelReplySchema.parse({ message: result.finalOutput });
   } catch (error) {
     if (interrupted) throw interrupted;

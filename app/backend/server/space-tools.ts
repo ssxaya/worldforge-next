@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import { tool } from '@openai/agents-core';
 import { z } from 'zod';
 
@@ -13,18 +14,18 @@ export function spaceTools(service: {
   summary(index: number): object;
 }) {
   return [
-    tool({ name: 'list_files', description: 'List authorized files by path substring, 30 per page. Empty filter lists all. Offset starts at zero.',
+    tool({ name: 'list_files', description: promptText('creation.files','list_files'),
       parameters: z.object({ filter: z.string().max(500), offset: number }), execute: ({ filter, offset }) => service.list(filter, offset) }),
-    tool({ name: 'search_files', description: 'Search authorized paragraphs by subject or keywords.',
+    tool({ name: 'search_files', description: promptText('creation.files','search_files'),
       parameters: z.object({ query: keyword }), execute: ({ query }) => service.search(query) }),
-    tool({ name: 'find_references', description: 'Find literal names or quotations with source coordinates.',
+    tool({ name: 'find_references', description: promptText('creation.files','find_references'),
       parameters: z.object({ query: keyword }), execute: ({ query }) => service.references(query) }),
-    tool({ name: 'read_file', description: 'Read a passage by absolute UTF-16 offset in one authorized file.',
+    tool({ name: 'read_file', description: promptText('creation.files','read_file'),
       parameters: z.object({ sourceIndex: number, start: number, length: z.int().min(1).max(6000) }),
       execute: ({ sourceIndex, start, length }) => service.read(sourceIndex, start, length) }),
-    tool({ name: 'read_context', description: 'Read surrounding text at a source coordinate.',
+    tool({ name: 'read_context', description: promptText('creation.files','read_context'),
       parameters: z.object({ sourceIndex: number, offset: number }), execute: ({ sourceIndex, offset }) => service.context(sourceIndex, offset) }),
-    tool({ name: 'get_summary', description: 'Return headings and opening excerpts from one authorized source.',
+    tool({ name: 'get_summary', description: promptText('creation.files','get_summary'),
       parameters: z.object({ sourceIndex: number }), execute: ({ sourceIndex }) => service.summary(sourceIndex) }),
   ];
 }

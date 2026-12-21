@@ -60,7 +60,7 @@ export function useCreationChat() {
     const search = worldAgent && current.search !== undefined;
     const revision = worldAgent && !turn && !search && current.revisionDraft !== undefined;
     const message = turn?.message ?? (search ? current.search! : revision ? current.revisionDraft! : current.message);
-    if (!worldId || current.upload || working.current.has(worldId) || turn && current.pending || !current.pending && !message.trim()) return;
+    if (!worldId || current.upload || working.current.has(worldId) || turn && current.pending || !current.pending && turn?.phase!=='foundation' && !message.trim()) return;
     const quotes = turn?.quotes ?? (search || revision ? [] : current.quotes);
     const reviewLimit=worldAgent&&!turn&&!search&&!revision?current.reviewLimit:undefined;
     const limit = reviewLimit!==undefined?100:fileLimit(turn?.phase);

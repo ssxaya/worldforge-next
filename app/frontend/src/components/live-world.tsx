@@ -89,6 +89,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges;
   const directory = useWorkspaceRead(section === 'draft' ? world?.id ?? '' : '', () => api.directory(world!.id), active, revision);
   const sources = useWorkspaceRead(world?.id ?? '', () => api.files(world!.id), active && !archived, revision);
+  const prompts = useWorkspaceRead(launchStep ? 'prompt-settings' : '', api.prompts, active, revision);
   const model = useWorkspaceRead(launchStep ? 'model-settings' : '', api.modelSettings, active, revision);
   const [options, setOptions] = useState<MaterialMode>({ mode: 'quick', budget: 30 });
   const [selection, setSelection] = useState<Map<string, boolean>>(new Map());
@@ -305,7 +306,9 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       </DialogContent>
     </Dialog>
     <IdeationStart open={active && launchStep === 'confirm'} dismiss={() => changeLaunchStep()} restoreFocus={restoreLaunchFocus} reviewOnly={complete} preferredMode={complete ? 'suggest' : preferredMode}
-      ready={canLaunch}
+      bodyDefault={prompts.data?.active?.features['creation.foundation']?.bodyEnabled !== false}
+      notice={prompts.data?.problem || (prompts.error ? '未能读取提示词配置，请重试。' : undefined)}
+      ready={canLaunch && !!prompts.data?.active}
       start={(mode, bodyEnabled) => {
         if (!model.data?.configured) return;
         changeLaunchStep();

@@ -1,3 +1,4 @@
+import { promptText } from './prompts.ts';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { creationStructureSchema, proposalStructureSchema } from '../core/authorization.ts';
@@ -7,10 +8,7 @@ import type { CreationReply, CreationStructure } from '../../contracts/creation-
 
 export class CitationMismatch extends Error {}
 
-export const batchInstructions = '每次 suggest_blueprint 至多 12 个条目、16 条关系，每条目至多 6 个字段。不要将概念类型重复列入字段。' +
-  '每份提议合计最多 120 个条目、160 条关系、12 个疑点（仅放在 structure.openQuestions，已满时省略）、6 个问题（各最多 4 个选项），assessment 两组各最多 12 条。' +
-  '材料丰富时分批提交，未完成设 more=true，每批只提交新增内容。条目 key 全程唯一，关系可以引用之前已保存的 key。' +
-  '最后一批设 more=false 并提供蓝图及 assessment。纠正时只补交错误项，沿用原 key。read_world 中如有 savedProposal，接着它继续。';
+export const batchInstructions = () => promptText('creation.batches','instructions');
 
 const rowSchema = creationStructureSchema.shape.entries.element;
 const gap = z.string().trim().min(1).max(240).optional();
@@ -35,7 +33,7 @@ function explain(error: z.ZodError, value: unknown, prefix = '') {
     const path = issue.path.reduce<string>((s,k) => s + (typeof k === 'number' ? '['+k+']' : (s ? '.' : '')+String(k)),prefix);
     const at = issue.path.reduce<unknown>((o,k) => (o as Record<PropertyKey,unknown>)?.[k],value);
     if (issue.code === 'too_big' && (Array.isArray(at) || typeof at === 'string'))
-      return path+' 实际 '+at.length+'，上限 '+issue.maximum+'，请减少 '+(at.length-Number(issue.maximum));
+      return path+' 实际 '+at.length+'，上限 '+issue.maximum+promptText('creation.batches','batches35_2')+(at.length-Number(issue.maximum));
     return (path || 'suggest_blueprint')+' '+issue.message;
   }).join('；');
 }
@@ -197,10 +195,10 @@ export class CreationBatches {
     if (structure) {
       const { entries, relations } = structure;
       for (const [name,n,limit] of [['entries',entries.length,12],['relations',relations.length,16]] as const)
-        if (n>limit) notes.push('structure.'+name+' 实际 '+n+'，上限 '+limit+'，超出 '+(n-limit)+'，已逐项处理，后续请分批');
+        if (n>limit) notes.push('structure.'+name+' 实际 '+n+'，上限 '+limit+'，超出 '+(n-limit)+promptText('creation.batches','batches197_4'));
       const questions = [...new Set([...(combined.openQuestions ?? []),...structure.openQuestions ?? []])];
       if (questions.length) combined.openQuestions = questions.slice(0,12);
-      if (questions.length>12) notes.push('疑点已满，保留原有疑点，不再追加');
+      if (questions.length>12) notes.push(promptText('creation.batches','batches200_0'));
       for (const [i,raw] of entries.entries()) {
         const path = 'structure.entries['+i+']';
         const schema = creationStructureSchema.shape.entries.element;
@@ -224,13 +222,13 @@ export class CreationBatches {
         const old = combined.entries.find(e=>e.key===entry.key);
         if (!old && combined.entries.length>=120) {
           missing.delete(entry.key);
-          warnings.add('条目已达 120 个，超出部分请在下一轮整理。');
+          warnings.add(promptText('creation.batches','batches224_0'));
           continue;
         }
-        if (keys.has(entry.key) || old && old.title!==entry.title) { errors.push(path+'.key 重复，请换用唯一编号'); continue; }
+        if (keys.has(entry.key) || old && old.title!==entry.title) { errors.push(path+promptText('creation.batches','batches227_0')); continue; }
         keys.add(entry.key);
         if (combined.entries.some(e=>e.key!==entry.key && (entry.existingId ? e.existingId===entry.existingId : !e.existingId && e.title===entry.title))) {
-          errors.push(path+' 与已提交的条目同名或引用相同对象，请核对编号'); continue;
+          errors.push(path+promptText('creation.batches','batches230_0')); continue;
         }
         try { validateRow(entry); }
         catch (error) { errors.push(path+' ('+entry.key+') '+reason(error)); continue; }
@@ -246,11 +244,11 @@ export class CreationBatches {
         try { validateRow(rel); }
         catch (error) { errors.push(path+' '+reason(error)); continue; }
         const known = (key:string) => missing.has(key) || combined.entries.some(e=>e.key===key);
-        if (!known(rel.source) || !known(rel.target)) { errors.push(path+' 请先提交关系两端的条目'); continue; }
+        if (!known(rel.source) || !known(rel.target)) { errors.push(path+promptText('creation.batches','batches246_0')); continue; }
         // Edges touching a rejected entry wait for that key. Final validation checks both endpoints.
         const index = combined.relations.findIndex(r=>r.title===rel.title && r.source===rel.source && r.target===rel.target);
         if (index<0 && combined.relations.length>=160) {
-          warnings.add('关系已达 160 条，超出部分请在下一轮整理。');
+          warnings.add(promptText('creation.batches','batches250_0'));
           continue;
         }
         if (index<0) combined.relations.push(rel);
@@ -260,15 +258,15 @@ export class CreationBatches {
     if (warnings.size) reply.reviewNotes = [...warnings].slice(0,290);
     const valid = proposalStructureSchema.safeParse(combined);
     if (!valid.success) throw new Error(explain(valid.error,combined,'structure'));
-    if (Buffer.byteLength(JSON.stringify(reply)) > 1_600_000) throw new Error('本次提议超过 1.6 MB，请缩短正文或拆成多轮构思。');
-    if (missing.size) errors.push('待补交条目 '+[...missing].join(','));
+    if (Buffer.byteLength(JSON.stringify(reply)) > 1_600_000) throw new Error(promptText('creation.batches','batches260_0'));
+    if (missing.size) errors.push(promptText('creation.batches','batches261_0')+[...missing].join(','));
     if (!errors.length && !more) {
       try {
         check(reply);
         if (this.bodies) {
           const repair=combined.entries.filter(e=>!e.existingId && !usable(e.title,e.body) && !gaps.has(e.key)).map(e=>e.key);
           if (repair.length) {
-            const issue='仅用 suggest_blueprint 返回 message 和 bodyPatches 数组，仅补以下 key 的正文，每项只传 key 和 body，资料不足用 bodyGap 说明具体缺口，保留原依据，不添加新事实：'+repair.join(',');
+            const issue=promptText('creation.foundation','repair')+repair.join(',');
             this.persist({reply,repair,gaps:[...gaps],missing:[],issue,parts:(this.saved?.parts??0)+1});
             return {feedback:issue};
           }
@@ -280,8 +278,8 @@ export class CreationBatches {
     const issue = [...notes,...errors.slice(0,8)].join('；').slice(0,2400);
     const state = {reply, gaps:[...gaps], missing:[...missing], issue, parts:(this.saved?.parts ?? 0)+1};
     this.persist(state);
-    if (errors.length) throw new Error(issue+'。只补交错误项，已保存的条目无需重复。剩余额度 '+JSON.stringify(this.summary?.remaining));
+    if (errors.length) throw new Error(issue+promptText('creation.batches','batches280_0')+JSON.stringify(this.summary?.remaining));
     return { feedback:'已接收第 '+state.parts+' 批。'+notes.join('；')+' 剩余额度 '+JSON.stringify(this.summary?.remaining)+
-      '。已保存编号 '+combined.entries.map(e=>e.key).join(',')+'。请只提交新增项，最后一批设 more=false。' };
+      '。已保存编号 '+combined.entries.map(e=>e.key).join(',')+promptText('creation.batches','batches282_2') };
   }
 }
