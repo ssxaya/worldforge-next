@@ -92,7 +92,15 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
 
 export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolbar: HTMLElement | null; pin(entry: DirectoryEntry): void; quote?(item: import('../hooks/use-creation-chat.ts').Quote): void }>(function LiveEntry({ worldId, id, revision, entries, active, navigate, toolbar, pin, quote }, ref) {
   const {t}=useLanguage();
-  const item = useWorkspaceRead(worldId + ':' + id, () => api.entry(worldId, id), active, revision);
+  // execute emits one WORKSPACE_CHANGED. Only that next refresh may consume
+  // this save's read. Focus, another revision or a retry must load afresh.
+  const readback = useRef<{ worldId: string; id: string; revision: number; result: ReturnType<typeof api.entry> } | undefined>(undefined);
+  const item = useWorkspaceRead(worldId + ':' + id, () => {
+    const pending = readback.current;
+    readback.current = undefined;
+    if (pending?.worldId === worldId && pending.id === id && pending.revision === revision) return pending.result;
+    return api.entry(worldId, id);
+  }, active, revision);
   const [destination, setDestination] = useState('');
   const [source, setSource] = useState('');
   const [notice, setNotice] = useState('');
@@ -112,9 +120,9 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
     navigate(pathFor(owner, 'wiki', target), !newTab);
   };
   const execute = (command: WorkspaceCommand) => saveWorkspace(command, async () => {
-    const next = await api.entry(worldId, id);
-    item.retry();
-    return workspaceState(next, entries);
+    const result = api.entry(worldId, id);
+    readback.current = { worldId, id, revision: revision + 1, result };
+    return workspaceState(await result, entries);
   });
   async function updatePosition(remove: boolean) {
     if (editor.current?.dirty()) { setError('请先保存或取消当前条目修改。'); return; }
