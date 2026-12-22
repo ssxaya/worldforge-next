@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
+import { affectedFields, editedFields } from '../core/object-edit.ts';
 import { bodyRefs, isFolder, kindOf, locationsOf, resourceText, textResourceKind, titleOf, worldStatus } from '../../client/wiki.ts';
 import type { ContentObject, Definition, Difference, HistoryRecord, Resource, ResourceVersion, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
 import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, HistoricalEntry, SearchMatch, VersionInfo, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../../contracts/workspace-read.ts';
@@ -79,14 +80,12 @@ export class WorkspaceReads {
     return this.db.transaction(() => {
       const original = this.first<ContentObject>('SELECT data FROM core_objects WHERE id=?', edit.id);
       if (!original || kindOf(original) !== 'entry') return;
-      const fields = { ...original.fields, ...edit.set };
-      // Include even removed fields so that relation changes still take the full path.
-      const ids = new Set([...Object.keys(fields), ...(edit.unset ?? [])]);
+      const ids = affectedFields(original, edit);
       const definitions = this.rows<Definition>(
         'SELECT data FROM core_definitions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
         JSON.stringify([...ids]));
       if (definitions.some(d => d.constraints.unique)) return;
-      for (const key of edit.unset ?? []) delete fields[key];
+      const fields = editedFields(original, edit);
       const targets = new Set<string>();
       const files = new Set<string>();
       const versions: [string, number][] = [];

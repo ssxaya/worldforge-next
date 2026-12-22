@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { AppError } from '../core/errors.ts';
+import { affectedFields, affectsRelations, editedFields } from '../core/object-edit.ts';
 import { synchronizeRelations } from '../core/relations.ts';
 import { resourceMembership } from './resource-space.ts';
 import { SpaceIndex } from './space-index.ts';
@@ -13,15 +14,14 @@ export type CommitStage = 'afterRows' | 'beforeHistory' | 'afterCommit';
 export interface PreparedCommand { recovery?: HistoryRecord['recovery']; command: WorkspaceCommand; fingerprint: string; state: WorkspaceState; changes: Difference[]; references: ReferenceIndex[]; referenceOwners?: string[]; versions: ResourceVersion[]; identity?: { actor: 'agent'; taskId: string } & Origin }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function invalid(message: string): never { throw new AppError('MODEL_INVALID', message, 422); }
-const relationMarks = new Set(['relation-definition', 'relation-fields', 'relation-type', 'source', 'target']);
 
 function isOrdinaryUpdate(command: WorkspaceCommand, before: WorkspaceState) {
   if (!command.changes.every(change => change.type === 'object.update')) return false;
-  const special = new Set(before.definitions.filter(d => d.marks.some(mark => relationMarks.has(mark))).map(d => d.id));
+  const special = new Set(before.definitions.filter(affectsRelations).map(d => d.id));
   return command.changes.every(change => {
     const original = before.objects.find(object => object.id === change.id);
     return Boolean(original && kindOf(original) !== 'relation' &&
-      ![...Object.keys(original.fields), ...Object.keys(change.set ?? {}), ...(change.unset ?? [])].some(id => special.has(id)));
+      ![...affectedFields(original, change)].some(id => special.has(id)));
   });
 }
 
@@ -196,8 +196,7 @@ export class WorkspaceRepository {
           if (!object) invalid('要修改的对象不存在。');
           checkBusinessFields(change.set ?? {});
           if (change.unset?.some(fid => fid.startsWith('sys.'))) invalid('系统字段不能移除。');
-          Object.assign(object.fields, change.set);
-          for (const fid of change.unset ?? []) delete object.fields[fid];
+          object.fields = editedFields(object, change);
           touch.add(object.id); break;
         }
         case 'object.delete': {
