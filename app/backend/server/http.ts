@@ -48,6 +48,36 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
   collaboration.model.catalog.attach(options.dataDir);
   const streams = new Set<ServerResponse>();
   let closing = false;
+  // This endpoint has a single local visibility scope, identical to /agent/state.
+  // If filtering is introduced, partition subscribers by scope before sharing frames.
+  const subscribers = new Set<ServerResponse>();
+  const frame = (state: ReturnType<typeof collaboration.read>) =>
+    `id: ${state.eventId}\nevent: collaboration\ndata: ${JSON.stringify(state)}\n\n`;
+  let published = collaboration.eventId();
+  let scheduled = false;
+  function publish() {
+    if (scheduled || !subscribers.size) return;
+    scheduled = true;
+    // changed() may run inside a nested synchronous SQLite transaction.
+    // After the outer transaction unwinds only the committed id is visible.
+    queueMicrotask(() => {
+      scheduled = false;
+      if (closing || !subscribers.size) return;
+      try {
+        if (collaboration.eventId() <= published) return;
+        const state = collaboration.read();
+        const message = frame(state);
+        for (const client of subscribers) {
+          if (!client.writableEnded && !client.destroyed) client.write(message);
+        }
+        published = state.eventId;
+      } catch {
+        // A read failure after commit must never undo the write. Reconnect for a fresh snapshot.
+        for (const client of subscribers) client.end();
+      }
+    });
+  }
+  collaboration.events.on('change', publish);
   const allowedOrigins = new Set(options.frontendOrigins ?? []);
   const server = createServer(async (req, res) => {
     const requestId = randomUUID();
@@ -139,10 +169,12 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       }
       if (url.pathname === '/api/agent/events' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-        const send = () => { if (!res.writableEnded && !res.destroyed) { const state = collaboration.read(); res.write(`id: ${state.eventId}\nevent: collaboration\ndata: ${JSON.stringify(state)}\n\n`); } };
-        streams.add(res); collaboration.events.on('change', send); send();
+        const initial = collaboration.read();
+        if (!subscribers.size) published = initial.eventId;
+        res.write(frame(initial));
+        streams.add(res); subscribers.add(res);
         const beat = setInterval(() => res.write(': heartbeat\n\n'), 15000);
-        res.on('close', () => { clearInterval(beat); collaboration.events.off('change', send); streams.delete(res); }); return;
+        res.on('close', () => { clearInterval(beat); subscribers.delete(res); streams.delete(res); }); return;
       }
       if (url.pathname === '/api/core/snapshot' && req.method === 'GET') {
         json(res, 200, store.db.transaction(() => ({ state: workspace.read(), history: workspace.history(), references: workspace.references() }))()); return;
@@ -199,6 +231,7 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
     async close() {
       if (closing) return;
       closing = true;
+      collaboration.events.off('change', publish);
       for (const stream of streams) stream.end();
       await collaboration.stop();
       await tasks.stop();

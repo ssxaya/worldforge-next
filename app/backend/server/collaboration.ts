@@ -117,8 +117,9 @@ export class Collaboration {
         !['failed','paused','interrupted','cancelled'].includes(task.status)) return false;
     return Boolean(this.db.prepare("SELECT 1 FROM agent_proposal_parts WHERE task=? AND json_array_length(data,'$.reply.structure.entries')>0").get(task.id));
   }
+  eventId() { return this.db.prepare('SELECT eventId FROM agent_meta WHERE id=1').pluck().get() as number; }
   read(): CollaborationView {
-    return this.db.transaction(() => ({ eventId: (this.db.prepare('SELECT eventId FROM agent_meta WHERE id=1').get() as { eventId: number }).eventId,
+    return this.db.transaction(() => ({ eventId: this.eventId(),
       defaults: this.rows<Policy>('agent_policies')[0] ?? initialPolicy(), sessions: this.rows<Session>('agent_sessions'), protections: this.rows<Protection>('agent_protections'),
       tasks: this.tasks().map(task => task.checkEdit || task.wikiEdit ? { ...task, command: undefined } :
         this.canReview(task) ? { ...task, hasSavedProposal:true as const } : task.status === 'conflict' ? comparison(this.workspace, task, this.rows<Protection>('agent_protections')) : task), worldAgentEnabled: this.worldAgentEnabled }))();
