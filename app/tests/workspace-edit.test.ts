@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import Database from 'better-sqlite3';
+import { makeExample } from '../backend/core/example.ts';
+import { AppError } from '../backend/core/errors.ts';
+import { WorkspaceRepository, type CommitStage } from '../backend/server/workspace.ts';
+import type { Change, WorkspaceCommand } from '../contracts/workspace.ts';
+
+function pair(t: TestContext) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 22) });
+  const { command, ids } = makeExample(0);
+  const queries: string[] = [];
+  const db = new Database(':memory:', { verbose: q => queries.push(String(q)) });
+  const control = new Database(':memory:');
+  t.after(() => { db.close(); control.close(); });
+  const local = new WorkspaceRepository(db);
+  const full = new WorkspaceRepository(control);
+  const worldId = ids.worldA!;
+  const input = (changes: Change[]): WorkspaceCommand => ({
+    worldId, operationId: randomUUID(), baseRevision: local.queries.revision(), changes,
+  });
+  const edit = (set: Record<string,unknown[]>, unset?:string[]) =>
+    input([{ type:'object.update', id:ids.alice!, set, unset }]);
+  function compare(cmd: WorkspaceCommand, error?: string, elapsed = 1000) {
+    t.mock.timers.tick(elapsed);
+    const result = (run: () => unknown) => {
+      try { return run(); }
+      catch (e) {
+        if (!(e instanceof AppError)) throw e;
+        return { error:e.code, status:e.status, message:e.message, details:e.details };
+      }
+    };
+    queries.length = 0;
+    const actual = result(()=>local.execute(cmd));
+    const sql = [...queries];
+    assert.deepEqual(actual,result(()=>full.commit(full.prepare(cmd))));
+    if (error) assert.equal((actual as {error:string}).error,error);
+    else assert.equal((actual as {operationId:string}).operationId,cmd.operationId);
+    assert.deepEqual(local.read(),full.read());
+    assert.deepEqual(local.history(),full.history());
+    assert.deepEqual(local.references(),full.references());
+    for (const table of ['core_directory','core_field_search','core_history_objects']) {
+      const query = `SELECT * FROM ${table} ORDER BY 1,2`;
+      assert.deepEqual(db.prepare(query).all(),control.prepare(query).all());
+    }
+    return sql;
+  }
+  compare(command);
+  return { ids, local, db, edit, input, compare };
+}
+
+const fullRead = (sql:string[]) => sql.some(s => /FROM core_objects ORDER BY id/.test(s));
+
+test('direct edit reads one object, while public preparation still supplies all worlds and objects', t => {
+  const { local, ids, compare, edit } = pair(t);
+  const cmd = edit({ [ids.score!]:[0], [ids.name!]:['改名'] });
+  const prepared = local.prepare(cmd,{actor:'agent',taskId:randomUUID()});
+  assert('state' in prepared && prepared.state.objects.some(o=>o.id===ids.other));
+  const sql = compare(cmd);
+  assert.equal(sql.filter(s=>/FROM core_objects/.test(s)).length,1);
+  assert(sql.some(s=>s.includes('FROM core_objects WHERE id=')));
+  assert(!sql.some(s=>/FROM core_(resources|version_info|resource_versions)|FROM core_definitions ORDER/.test(s)));
+  compare(cmd);
+  compare({...cmd, operationId:randomUUID()},'VERSION_CONFLICT');
+  compare({...cmd,changes:edit({[ids.score!]:[20]}).changes},'OPERATION_CONFLICT');
+  compare(edit({[ids.score!]:['0']}),'MODEL_INVALID');
+  compare(edit({[ids.score!]:[]}));
+  compare(edit({},[ids.score!]));
+  compare(edit({'sys.id':[randomUUID()]}),'MODEL_INVALID');
+  compare(edit({[randomUUID()]:[1]}),'MODEL_INVALID');
+});
+
+test('reference targets, versions, duplicate positions, missing and empty values match full preparation', t => {
+  const { ids, compare, edit, input } = pair(t);
+  const link = randomUUID(), restricted = randomUUID(), json = randomUUID();
+  compare(input([
+    {type:'definition.put',definition:{id:link,name:'关联',type:'reference',marks:[],constraints:{}}},
+    {type:'definition.put',definition:{id:restricted,name:'同世界',type:'reference',marks:[],constraints:{sameWorld:true,targetKinds:['entry']}}},
+    {type:'definition.put',definition:{id:json,name:'配置',type:'json',marks:[],constraints:{}}},
+  ]));
+  const sql = compare(edit({
+    [link]:[ids.bob,ids.other,ids.alice,ids.bob].map(ref=>({ref})),
+    [json]:[null,false,0,'', {a:[1,2]}],
+    [ids.body!]:[{resource:ids.file,version:1}],
+  }));
+  assert(!fullRead(sql));
+  assert(sql.some(s=>s.includes('core_version_info')));
+  assert(!sql.some(s=>s.includes('core_resource_versions')));
+  assert(!fullRead(compare(edit({[ids.name!]:['保留原引用']}))));
+  compare(edit({[link]:[{ref:randomUUID()}]}),'MODEL_INVALID');
+  compare(edit({[restricted]:[{ref:ids.other}]}),'MODEL_INVALID');
+  compare(edit({[restricted]:[{ref:ids.worldA}]}),'MODEL_INVALID');
+  compare(edit({[ids.body!]:[{resource:ids.file,version:2}]}),'MODEL_INVALID');
+  compare(edit({[ids.body!]:[null]}),'MODEL_INVALID');
+  compare(edit({[json]:[]},[link,ids.body!]));
+  compare(edit({},[json]));
+});
+
+test('global uniqueness, relation changes and multi-edit swaps take the full path', t => {
+  const { ids, compare, edit, input } = pair(t);
+  const key = randomUUID();
+  compare(input([
+    {type:'definition.put',definition:{id:key,scope:'global',name:'编号',type:'number',marks:[],constraints:{unique:'workspace'}}},
+    {type:'object.update',id:ids.other!,set:{[key]:[24]}},
+    {type:'object.update',id:ids.bob!,set:{[key]:[23]}},
+  ]));
+  assert(fullRead(compare(edit({[key]:[24]}),'MODEL_INVALID')));
+  assert(fullRead(compare(edit({[key]:[22]}))));
+  assert(fullRead(compare(input([
+    {type:'object.update',id:ids.alice!,set:{[key]:[23]}},
+    {type:'object.update',id:ids.bob!,set:{[key]:[22]}},
+  ]))));
+  compare(edit({},[key]));
+  assert(fullRead(compare(edit({},[ids.source!]))));
+  assert(fullRead(compare(input([{type:'object.update',id:ids.relation!,unset:[ids.target!]}]),'MODEL_INVALID')));
+  compare(input([{type:'world.set-deleted',id:ids.worldA!,deleted:true}]));
+  compare({...edit({[ids.score!]:[9]}),worldId:ids.worldB},'WORLD_DELETED');
+  compare({...input([{type:'object.update',id:ids.other!,set:{[ids.local!]:['非法']}}]),worldId:ids.worldB},'MODEL_INVALID');
+  compare(input([{type:'world.set-deleted',id:ids.worldA!,deleted:false}]));
+  compare(edit({[ids.score!]:[9]}));
+});
+
+test('failed direct writes roll back indexes, and lost responses reuse the committed receipt', t => {
+  const { db, ids, local, edit, compare } = pair(t);
+  const cmd = edit({[ids.name!]:['重试']});
+  const before = db.serialize();
+  let fault: CommitStage;
+  const interrupted = new WorkspaceRepository(db,()=>{},stage=>{if (stage===fault) throw Error('injected');});
+  for (fault of ['afterRows','beforeHistory'] as const) {
+    assert.throws(()=>interrupted.execute(cmd),/injected/);
+    assert.deepEqual(db.serialize(),before);
+  }
+  fault='afterCommit';
+  assert.throws(()=>interrupted.execute(cmd),/injected/);
+  compare(cmd, undefined, 0);
+  assert.equal(local.history().filter(h=>h.operationId===cmd.operationId).length,1);
+});

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
 import { bodyRefs, isFolder, kindOf, locationsOf, resourceText, textResourceKind, titleOf, worldStatus } from '../../client/wiki.ts';
-import type { ContentObject, Definition, Difference, HistoryRecord, Resource, ResourceVersion, WorkspaceState } from '../../contracts/workspace.ts';
+import type { ContentObject, Definition, Difference, HistoryRecord, Resource, ResourceVersion, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
 import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, HistoricalEntry, SearchMatch, VersionInfo, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../../contracts/workspace-read.ts';
 import { resourceMembership } from './resource-space.ts';
 import { isRelationDefinition } from '../../contracts/relations.ts';
@@ -70,6 +70,50 @@ export class WorkspaceReads {
 
   private allDefinitions() {
     return this.rows<Definition>('SELECT data FROM core_definitions ORDER BY id');
+  }
+
+  /** Only for validating one ordinary edit. No caller may treat this as a workspace snapshot. */
+  editDependencies(command: WorkspaceCommand): WorkspaceState | undefined {
+    const [edit] = command.changes;
+    if (command.changes.length !== 1 || edit?.type !== 'object.update') return;
+    return this.db.transaction(() => {
+      const original = this.first<ContentObject>('SELECT data FROM core_objects WHERE id=?', edit.id);
+      if (!original || kindOf(original) !== 'entry') return;
+      const fields = { ...original.fields, ...edit.set };
+      // Include even removed fields so that relation changes still take the full path.
+      const ids = new Set([...Object.keys(fields), ...(edit.unset ?? [])]);
+      const definitions = this.rows<Definition>(
+        'SELECT data FROM core_definitions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
+        JSON.stringify([...ids]));
+      if (definitions.some(d => d.constraints.unique)) return;
+      for (const key of edit.unset ?? []) delete fields[key];
+      const targets = new Set<string>();
+      const files = new Set<string>();
+      const versions: [string, number][] = [];
+      for (const d of definitions) {
+        if (d.type !== 'reference' && d.type !== 'resource') continue;
+        for (const value of fields[d.id] ?? []) {
+          // Malformed values go through the same field validator as full reads.
+          const ref = value as { ref?: unknown; resource?: unknown; version?: unknown } | null;
+          if (d.type === 'reference' && typeof ref?.ref === 'string' && ref.ref !== edit.id) targets.add(ref.ref);
+          if (d.type === 'resource' && typeof ref?.resource === 'string' && typeof ref.version === 'number') {
+            files.add(ref.resource);
+            versions.push([ref.resource, ref.version]);
+          }
+        }
+      }
+      const objects = targets.size ? [original].concat(this.rows<ContentObject>(
+        'SELECT data FROM core_objects WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...targets]))) : [original];
+      const resources = files.size ? this.rows<Resource>(
+        'SELECT data FROM core_resources WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...files])) : [];
+      const resourceVersions = versions.length ? this.db.prepare(`
+        SELECT DISTINCT v.id,v.version,v.mime,v.hash,'' AS content FROM json_each(?) AS link
+        CROSS JOIN core_version_info v ON v.id=json_extract(link.value,'$[0]') AND v.version=json_extract(link.value,'$[1]')
+      `).all(JSON.stringify(versions)) as ResourceVersion[] : [];
+      const worlds = this.rows<WorkspaceState['worlds'][number]>(
+        'SELECT data FROM core_worlds WHERE id IN (?,?)', original.worldId, command.worldId ?? original.worldId);
+      return { revision: this.revision(), worlds, definitions, objects, resources, resourceVersions };
+    })();
   }
 
   syncDirectory(objects: ContentObject[], definitions: Definition[], changes?: Difference[]) {

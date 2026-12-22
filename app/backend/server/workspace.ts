@@ -83,22 +83,28 @@ export class WorkspaceRepository {
   }
 
   prepare(input: unknown, identity?: { actor: 'agent'; taskId: string } & Origin, reuse?:string): PreparedCommand | Receipt {
-    return this.prepareCommand(input, identity,undefined,reuse);
+    return this.prepareCommand(input, { identity, reuse });
   }
 
   /** Recovery is only called after deriving the inverse changes from stored history. */
   prepareRecovery(input: WorkspaceCommand, recovery: NonNullable<HistoryRecord['recovery']>) {
-    return this.prepareCommand(input, undefined, recovery);
+    return this.prepareCommand(input, { recovery });
   }
 
-  private prepareCommand(input: unknown, identity?: PreparedCommand['identity'], recovery?: HistoryRecord['recovery'], reuse?:string): PreparedCommand | Receipt {
+  private prepareCommand(input: unknown, options: {
+    identity?: PreparedCommand['identity']; recovery?: HistoryRecord['recovery']; reuse?: string; directEdit?: boolean;
+  }): PreparedCommand | Receipt {
+    const { identity, recovery, reuse, directEdit } = options;
     const command = commandSchema.parse(input);
     const attachments = command.changes.filter(row => row.type === 'resource.put' && row.blobHash).length;
     if (attachments > 10000 || command.changes.length - attachments > 1000) invalid('单次最多导入一万份空间资料和一千项普通修改。');
     const fingerprint = hash(canonical(recovery ? { command, recovery } : command));
     const prior = this.prior(command, fingerprint, identity);
     if (prior) return prior;
-    const before = this.read(false);
+    // Only execute() consumes the result privately. Agent authorization, recovery and
+    // public prepare() callers need a complete candidate even for a single change.
+    const local = directEdit ? this.queries.editDependencies(command) : undefined;
+    const before = local && isOrdinaryUpdate(command, local) ? local : this.read(false);
     if (before.revision !== command.baseRevision) throw new AppError('VERSION_CONFLICT', '资料已改变，请读取当前版本后重新准备修改。', 409);
     const visibility = command.changes.length === 1 && command.changes[0]?.type === 'world.set-deleted';
     const deleted = new Set(before.worlds.filter(world => world.deleted).map(world => world.id));
@@ -267,7 +273,9 @@ export class WorkspaceRepository {
     return result;
   }
 
-  execute(input: unknown): Receipt { return this.commit(this.prepare(input)); }
+  execute(input: unknown): Receipt {
+    return this.commit(this.prepareCommand(input, { directEdit: true }));
+  }
   commit(prepared: PreparedCommand | Receipt): Receipt {
     if (!('command' in prepared)) return prepared;
     if (!this.prepared.has(prepared)) invalid('准备结果不属于当前修改入口，请重新准备。');
