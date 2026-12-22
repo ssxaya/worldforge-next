@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { validateState, type WorkspaceState } from '../backend/core/model.ts';
 import { AppError } from '../backend/core/errors.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
-import { WORKSPACE_DB_VERSION } from '../backend/server/workspace-reads.ts';
+import { WORKSPACE_DB_VERSION } from '../backend/server/storage-version.ts';
 
 type Issue = { table:string; id:string; problem:string };
 type Row = { id:string; data:string };

@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../core/errors.ts';
 import { acquireDataLock } from './data-lock.ts';
-import { WORKSPACE_DB_VERSION } from './workspace-reads.ts';
+import { advanceVersion, supportedVersion } from './storage-version.ts';
 import type { DemoDocument, DemoMessage, DemoTask, Snapshot, TaskStatus } from '../../contracts/demo.ts';
 import type { DemoPhase } from './demo-progress.ts';
 
@@ -58,16 +58,15 @@ export class Store {
   }
 
   private migrate() {
-    const version = this.db.pragma('user_version', { simple: true }) as number;
-    if (version > WORKSPACE_DB_VERSION) throw new Error('数据版本较新，请使用对应版本的程序。');
+    const version = supportedVersion(this.db);
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE demo_document (id INTEGER PRIMARY KEY CHECK (id = 1), markdown TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL);
         CREATE TABLE demo_tasks (id TEXT PRIMARY KEY, prompt TEXT NOT NULL, status TEXT NOT NULL, step TEXT NOT NULL, error TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL);
         CREATE TABLE demo_messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, createdAt TEXT NOT NULL);
         CREATE TABLE app_events (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, createdAt TEXT NOT NULL);
-        PRAGMA user_version = 1;
       `);
+      advanceVersion(this.db,1);
       this.db.prepare('INSERT INTO demo_document VALUES (1, ?, 1, ?)').run(SAMPLE_MARKDOWN, new Date().toISOString());
     })();
   }

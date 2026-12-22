@@ -8,6 +8,7 @@ import { SpaceIndex } from './space-index.ts';
 import { installSpace, SpaceBlobs } from './space-blobs.ts';
 import { WorkspaceReads } from './workspace-reads.ts';
 import { migrateTaskStorage } from './task-storage-migration.ts';
+import { migrateWorkspace, requireChunkReader, supportedVersion } from './storage-version.ts';
 import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitions, validateObjects, validateState, type ContentObject, type Definition, type Difference, type Origin, type HistoryRecord, type Receipt, type ReferenceIndex, type Resource, type ResourceVersion, type WorkspaceCommand, type WorkspaceState } from '../core/model.ts';
 
 export type CommitStage = 'afterRows' | 'beforeHistory' | 'afterCommit';
@@ -41,6 +42,7 @@ export class WorkspaceRepository {
     this.blobs = new SpaceBlobs(db);
     this.index = new SpaceIndex(db, this);
     db.transaction(() => {
+      supportedVersion(db);
       db.exec(`
         CREATE TABLE IF NOT EXISTS core_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS core_worlds (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -57,8 +59,7 @@ export class WorkspaceRepository {
         for (const definition of systemDefinitions()) db.prepare('INSERT INTO core_definitions VALUES (?,?)').run(definition.id, JSON.stringify(definition));
       }
       for (const table of ['definitions', 'objects', 'resources']) db.prepare(`INSERT OR IGNORE INTO core_identities SELECT id, '${table}' FROM core_${table}`).run();
-      this.queries.migrate(() => this.history());
-      migrateTaskStorage(db);
+      migrateWorkspace(db, () => this.queries.migrateDirectory(() => this.history()), () => migrateTaskStorage(db));
       installSpace(db);
     })();
   }
@@ -311,8 +312,9 @@ export class WorkspaceRepository {
         if (change.after === null) this.db.prepare(`DELETE FROM ${table[change.collection]} WHERE id=?`).run(change.id);
         else this.db.prepare(`INSERT INTO ${table[change.collection]} (id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(change.id, JSON.stringify(change.after));
       }
+      if (versions.some(v=>v.chunked !== undefined)) requireChunkReader(this.db);
       for (const version of versions) {
-        if (version.chunked) this.blobs.attach(command.worldId!, version.hash);
+        if (version.chunked !== undefined) this.blobs.attach(command.worldId!, version.hash);
         this.queries.saveVersion(version);
       }
       this.queries.syncDirectory(directory.objects, directory.definitions, changes);

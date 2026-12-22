@@ -74,7 +74,6 @@ export class SpaceBlobs {
   attach(world: string, hash: string) {
     this.size(world, hash);
     this.db.prepare('UPDATE space_blobs SET attached=1 WHERE world=? AND hash=?').run(world, hash);
-    this.db.pragma('user_version = 5');
   }
   bytes(world: string, hash: string) {
     return Buffer.concat([...this.parts(world, hash)], this.size(world, hash));

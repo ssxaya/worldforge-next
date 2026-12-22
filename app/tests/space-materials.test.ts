@@ -34,6 +34,26 @@ function workspace() {
   return { db,repo,worldId,stage };
 }
 
+test('chunk compatibility marker is atomic and never downgrades a future database',()=>{
+  const {db,repo,worldId,stage}=workspace();
+  try {
+    const change=stage(Buffer.from('new content'),'资料/版本.md');
+    const put=command(repo.read(),worldId,[change]);
+    const version=()=>db.pragma('user_version',{simple:true});
+    assert.equal(version(),4);
+    const interrupted=new WorkspaceRepository(db,undefined,phase=>{if(phase==='beforeHistory')throw Error('interrupt');});
+    assert.throws(()=>interrupted.execute(put),/interrupt/);
+    assert.equal(version(),4);
+    assert.equal(db.prepare('SELECT attached FROM space_blobs').pluck().get(),0);
+    repo.execute(put);
+    assert.equal(version(),5);
+    const later=command(repo.read(),worldId,[stage(Buffer.from('another'),'资料/接续.md')]);
+    db.pragma('user_version = 6');
+    assert.throws(()=>repo.execute(later),/版本较新/);
+    assert.throws(()=>new WorkspaceRepository(db),/版本较新/);
+    assert.equal(version(),6);
+  } finally {db.close();}
+});
 test('chunked originals survive retries, revisions and copies without being serialized into snapshots',async () => {
   const { db,repo,worldId,stage } = workspace();
   try {
