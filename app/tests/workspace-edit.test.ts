@@ -127,6 +127,26 @@ test('unchanged world keys still detect historical duplicates without trusting s
   assert(fullRead(compare(edit({},[key]))));
 });
 
+test('body and version pointer roll back together, preserve old links and reject duplicate paths', t => {
+  const { ids, local, db, input, compare } = pair(t);
+  const state = local.read();
+  const file = state.resources.find(row => row.id === ids.file)!;
+  const put = { type:'resource.put' as const, id:file.id, worldId:file.worldId, path:file.path, mime:'text/markdown', content:btoa('next') };
+  const update = { type:'object.update' as const, id:ids.alice!, set:{[ids.body!]:[{resource:file.id,version:2}]} };
+  assert(fullRead(compare(input([{...put,id:randomUUID()}]),'MODEL_INVALID')));
+  compare(input([update]),'MODEL_INVALID');
+  const cmd = input([update,put]);
+  const before = db.serialize();
+  const interrupted = new WorkspaceRepository(db,()=>{},stage=>{ if (stage==='beforeHistory') throw Error('injected'); });
+  assert.throws(()=>interrupted.execute(cmd),/injected/);
+  assert.deepEqual(db.serialize(),before);
+  assert(fullRead(compare(cmd)));
+  const detail = local.queries.entry(file.worldId,ids.relation!);
+  assert.deepEqual(detail.object.fields[ids.body!],[{ resource:file.id, version:1 }]);
+  assert.deepEqual(detail.versions.map(v=>v.version),[1,2]);
+  assert.equal(local.queries.resourceVersion(file.worldId,file.id,1).content,state.resourceVersions[0]!.content);
+});
+
 test('prepared command cannot overwrite a newer direct edit', t => {
   const { ids, local, compare, edit }=pair(t);
   const pending=local.prepare(edit({[ids.name!]:['旧']}));
