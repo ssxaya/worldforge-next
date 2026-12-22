@@ -85,9 +85,24 @@ export class Collaboration {
     return batch;
   }
   tasks() { return this.rows<AgentTask>('agent_tasks'); }
-  task(id: string) { const data = this.db.prepare('SELECT data FROM agent_tasks WHERE id=?').pluck().get(id) as string | undefined;
-    const task = data && JSON.parse(data) as AgentTask; if (!task) fail('NOT_FOUND', '未找到这个任务。', 404); return task; }
-  private session(id: string) { const session = this.rows<Session>('agent_sessions').find(s => s.id === id); if (!session) fail('NOT_FOUND', '未找到这个会话。', 404); return session; }
+  private findTask(id: string): AgentTask | undefined {
+    const data = this.db.prepare('SELECT data FROM agent_tasks WHERE id=?').pluck().get(id) as string | undefined;
+    return data === undefined ? undefined : JSON.parse(data);
+  }
+  task(id: string) {
+    const task = this.findTask(id);
+    if (!task) fail('NOT_FOUND', '未找到这个任务。', 404);
+    return task;
+  }
+  private findSession(id: string): Session | undefined {
+    const data = this.db.prepare('SELECT data FROM agent_sessions WHERE id=?').pluck().get(id) as string | undefined;
+    return data === undefined ? undefined : JSON.parse(data);
+  }
+  private session(id: string) {
+    const session = this.findSession(id);
+    if (!session) fail('NOT_FOUND', '未找到这个会话。', 404);
+    return session;
+  }
   private putTask(id: string, patch: Partial<AgentTask>) {
     const task = this.task(id);
     const used=this.usedPrompts.get(id);
@@ -129,9 +144,10 @@ export class Collaboration {
           else this.save('agent_policies', 'default', policy); break;
         }
         case 'session.create': {
-          const existing = this.read().sessions.find(s => s.id === action.id);
+          const existing = this.findSession(action.id);
           if (existing) { if (existing.name !== action.name) fail('OPERATION_CONFLICT', '会话编号已用于其他会话。'); return; }
-          this.save('agent_sessions', action.id, { id: action.id, name: action.name, policy: { ...this.read().defaults, version: 0 } }); break;
+          const defaults = this.rows<Policy>('agent_policies')[0] ?? initialPolicy();
+          this.save('agent_sessions', action.id, { id: action.id, name: action.name, policy: { ...defaults, version: 0 } }); break;
         }
         case 'session.clear-operation-grants': {
           const session = this.session(action.id);
@@ -157,7 +173,7 @@ export class Collaboration {
           if (action.intent === 'read' && action.command || action.intent === 'change' && !action.command) fail('MODEL_INVALID', '检查/读取任务不能携带修改，修改任务必须有明确命令。', 422);
           if (action.command?.changes.some(change => change.type === 'world.set-deleted')) fail('MODEL_INVALID', '删除或恢复世界必须由用户单独确认。', 422);
           this.session(action.sessionId); for (const target of action.reads) this.targetExists(target);
-          const existing = this.tasks().find(t => t.id === action.id);
+          const existing = this.findTask(action.id);
           if (existing) { const plan = (t: typeof action | AgentTask) => ({ id: t.id, sessionId: t.sessionId, title: t.title, intent: t.intent, reads: t.reads, command: 'originalCommand' in t ? t.originalCommand : t.command }); if (canonical(plan(existing)) !== canonical(plan(action))) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。'); return; }
           const now = new Date().toISOString();
           const { type: _type, ...plan } = action;
@@ -180,7 +196,7 @@ export class Collaboration {
         }
         case 'task.compose': {
           const session = this.session(action.sessionId);
-          const existing = this.tasks().find(task => task.id === action.id);
+          const existing = this.findTask(action.id);
           if (existing) {
             const saved = existing.conversation;
             const { reply: _reply, modelIdentity: _model, ...request } = saved ?? {};
@@ -240,7 +256,7 @@ export class Collaboration {
         case 'task.wiki-apply': {
           const selectedItems = action.type === 'task.wiki-apply' ? action.selectedItems?.slice().sort() : undefined;
           const selectedIds = action.type === 'task.wiki-revise' ? [...action.selectedIds].sort() : undefined;
-          const existing = this.tasks().find(t => t.id === action.id);
+          const existing = this.findTask(action.id);
           if (existing) {
             if (existing.wikiEdit?.proposalId !== action.proposalId ||
                 canonical(existing.wikiEdit?.selectedItems ?? null) !== canonical(selectedItems ?? null) || canonical(existing.wikiEdit?.selectedIds ?? null) !== canonical(selectedIds ?? null)) fail('OPERATION_CONFLICT', '任务编号已用于其他内容。');
@@ -259,7 +275,7 @@ export class Collaboration {
           break;
         }
         case 'task.check-apply': {
-          const existing = this.tasks().find(task => task.id === action.id);
+          const existing = this.findTask(action.id);
           if (existing) {
             if (canonical(existing.checkEdit) !== canonical(action.edit)) fail('OPERATION_CONFLICT', '任务编号已用于另一份修改。');
             return;
@@ -301,7 +317,7 @@ export class Collaboration {
         }
         case 'task.adopt': {
           const { type: _type, id, ...adoption } = action;
-          const existing = this.tasks().find(task => task.id === id);
+          const existing = this.findTask(id);
           if (existing) {
             if (canonical(existing.adoption) !== canonical(adoption)) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。');
             return;
@@ -472,7 +488,7 @@ export class Collaboration {
   private enqueueWorldWork(action: Extract<AgentAction, { type: 'task.world-agent' | 'task.world-check' }>) {
     this.session(action.sessionId);
     const executor = action.type === 'task.world-agent' ? 'agents-sdk-v1' : 'typescript-check-v1';
-    const existing = this.tasks().find(task => task.id === action.id);
+    const existing = this.findTask(action.id);
     if (existing) {
       if (existing.sessionId !== action.sessionId || existing.worldAgent?.executor !== executor || canonical(existing.worldAgent.request) !== canonical(action.request)) fail('OPERATION_CONFLICT', '任务编号已用于另一份任务内容。');
       return;
@@ -782,10 +798,14 @@ export class Collaboration {
 
   private async pump() {
     if (this.closing) return;
-    for (const session of this.read().sessions) {
-      if (this.active.has(session.id)) continue;
+    const sessions = this.rows<Session>('agent_sessions').filter(session => !this.active.has(session.id));
+    if (!sessions.length) return;
+    // One rowid-ordered pass per synchronous scheduling round. Never cache across rounds.
+    const queues = new Map(sessions.map(session => [session.id, [] as AgentTask[]]));
+    for (const task of this.tasks()) queues.get(task.sessionId)?.push(task);
+    for (const session of sessions) {
       // A delegated child occupies its parent's queue position, even on restart.
-      const queue = this.tasks().filter(t => t.sessionId === session.id);
+      const queue = queues.get(session.id)!;
       const pending = new Map(queue.filter(t => !terminal.has(t.status)).map(t => [t.id,t]));
       const task = queue.map(t => pending.get(t.id) ?? (t.worldAgent?.executor === 'agents-sdk-v1'
         ? pending.get(t.worldAgent.delegation?.executionId ?? '') : undefined)).find(Boolean);

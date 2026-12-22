@@ -27,6 +27,26 @@ async function fixture(phase?: (id: string, phase: string) => Promise<void>, aft
   function control(type: string, id: string) { return service.action({ type, id, expectedVersion: service.task(id).version }); }
   return { get store() { return store; }, get repo() { return repo; }, get service() { return service; }, policy, session, enqueue, wait, control, wid: created.worldId, fault() { fault = true; }, async restart() { await service.stop(); store.close(); store = new Store(dir); repo = makeRepository(); service = new Collaboration(store.db, repo); }, async close() { await service.stop(); store.close(); await rm(dir, { recursive: true, maxRetries: 5, retryDelay: 50 }); } };
 }
+test('task lookup and queue scheduling avoid a full task scan for each idle session', async t => {
+  const f = await fixture();
+  try {
+    const sessionId = f.session();
+    const other = f.session();
+    for (let i=0; i<8; i++) f.session();
+    const list = t.mock.method(f.service,'tasks');
+    const request = {type:'task.enqueue',id:crypto.randomUUID(),sessionId,title:'查看',intent:'read',reads:[]};
+    const first = f.service.action(request);
+    assert.equal(list.mock.callCount(),2); // one scheduling pass and one response
+    assert.equal(first.tasks.length,1);
+    await f.wait(request.id,'completed');
+    list.mock.resetCalls();
+    assert.throws(()=>f.service.action({...request,sessionId:other}),/任务编号/);
+    assert.equal(list.mock.callCount(),0);
+    assert.equal(f.service.action(request).tasks.length,1);
+    assert(list.mock.callCount()<=2);
+    assert.throws(()=>f.service.task(crypto.randomUUID()),/未找到这个任务/);
+  } finally { await f.close(); }
+});
 test('default policy is unconfirmed, sessions copy it independently and conflicting user settings are rejected', async () => {
   const f = await fixture(); try {
     assert.equal(f.service.read().defaults.configured, false);
