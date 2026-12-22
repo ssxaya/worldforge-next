@@ -7,6 +7,13 @@ import { saveBody } from '../client/wiki.ts';
 import { AppError } from '../backend/core/errors.ts';
 import { WorkspaceRepository, type CommitStage } from '../backend/server/workspace.ts';
 import type { Change, WorkspaceCommand } from '../contracts/workspace.ts';
+import type { EditDependencies } from '../backend/server/workspace-reads.ts';
+import type { PreparedCommand } from '../backend/server/workspace.ts';
+import type { validateState } from '../backend/core/model.ts';
+
+type MustBeFalse<T extends false> = T;
+type NoPartialValidation = MustBeFalse<EditDependencies extends Parameters<typeof validateState>[0] ? true : false>;
+type NoPartialAuthorization = MustBeFalse<EditDependencies extends PreparedCommand['state'] ? true : false>;
 
 function pair(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 22) });
@@ -52,6 +59,18 @@ function pair(t: TestContext) {
 }
 
 const fullRead = (sql:string[]) => sql.some(s => /FROM core_objects ORDER BY id/.test(s));
+
+test('dependency planning distinguishes missing objects and relation edits from local reads', t => {
+  const { local, edit, input, ids }=pair(t);
+  const plan = (cmd:WorkspaceCommand)=>local.queries.editDependencies(cmd);
+  assert('editRevision' in plan(edit({[ids.name!]:['标题']})));
+  assert.deepEqual(plan(edit({},[ids.source!])),{full:'relation'});
+  assert.deepEqual(plan(input([{type:'object.update',id:randomUUID()}])),{full:'object'});
+  assert.deepEqual(plan(input([{type:'object.delete',id:ids.bob!}])),{full:'command'});
+  t.mock.method(local.queries,'editDependencies',()=>{throw Error('read failure');});
+  assert.throws(()=>local.execute(edit({[ids.score!]:[42]})),/read failure/);
+  assert.equal(local.queries.revision(),1);
+});
 
 test('removal wins over set, including references, without erasing other owners', t => {
   const { ids, local, compare, edit } = pair(t);

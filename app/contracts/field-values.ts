@@ -13,8 +13,11 @@ function jsonValue(value: unknown, depth = 0): boolean {
   if (Array.isArray(value)) return value.every(v => jsonValue(v, depth + 1));
   return Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(v => jsonValue(v, depth + 1));
 }
-/** Pure shared checks. The server always repeats these on the complete candidate. */
-export function fieldValuesError(state: WorkspaceState, d: Definition, owner: Pick<ContentObject, 'id' | 'worldId'> & { kind: ObjectKind }, values: unknown[]): string | undefined {
+export type FieldSources = Pick<WorkspaceState,'objects'|'resources'> & {
+  resourceVersions: Pick<WorkspaceState['resourceVersions'][number], 'id'|'version'>[];
+};
+/** Value checks use identity and version metadata, never resource contents. */
+export function fieldValuesError(state: FieldSources, d: Definition, owner: Pick<ContentObject, 'id' | 'worldId'> & { kind: ObjectKind }, values: unknown[]): string | undefined {
   const c = d.constraints;
   if (d.scope !== 'global' && d.scope !== owner.worldId) return '不能使用其他世界的本地字段。';
   if (d.marks.includes('world-status') && (owner.kind !== 'world' || values.length > 1 || values.some(v => !['draft', 'created'].includes(String(v))))) return '创建进度只能用于世界，值为draft或created且至多一项。';

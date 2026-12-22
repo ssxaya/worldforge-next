@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors.ts';
-import { canonicalValue, fieldValuesError } from '../../contracts/field-values.ts';
+import { canonicalValue, fieldValuesError, type FieldSources } from '../../contracts/field-values.ts';
 import { validateRelations } from './relations.ts';
 import { objectKinds, roles, marks, type ContentObject, type Definition, type WorkspaceState, type ReferenceIndex, type ObjectKind, type WorkspaceCommand } from '../../contracts/workspace.ts';
 export * from '../../contracts/workspace.ts';
@@ -82,7 +82,7 @@ export function validateState(state: WorkspaceState): ReferenceIndex[] {
 }
 
 /** Check touched ordinary objects against the full definition and reference metadata. */
-export function validateObjects(state: WorkspaceState, affected: ContentObject[], definitions = new Map(state.definitions.map(d => [d.id, d])), worlds = new Set(state.worlds.map(w => w.id))): ReferenceIndex[] {
+export function validateObjects(state: FieldSources & Pick<WorkspaceState,'worlds'|'definitions'>, affected: ContentObject[], definitions = new Map(state.definitions.map(d => [d.id, d])), worlds = new Set(state.worlds.map(w => w.id))): ReferenceIndex[] {
   const indexes: ReferenceIndex[] = [];
   for (const o of affected) {
     const p = `objects.${o.id}`;

@@ -12,6 +12,11 @@ import { canonical, commandSchema, kindOf, objectVersion, roles, systemDefinitio
 
 export type CommitStage = 'afterRows' | 'beforeHistory' | 'afterCommit';
 export interface PreparedCommand { recovery?: HistoryRecord['recovery']; command: WorkspaceCommand; fingerprint: string; state: WorkspaceState; changes: Difference[]; references: ReferenceIndex[]; referenceOwners?: string[]; versions: ResourceVersion[]; identity?: { actor: 'agent'; taskId: string } & Origin }
+type PreparedEdit = Omit<PreparedCommand, 'state'|'referenceOwners'> & {
+  directory: Pick<WorkspaceState, 'objects'|'definitions'>;
+  referenceOwners: string[];
+};
+type PrepareOptions = Pick<PreparedCommand,'identity'|'recovery'> & { reuse?: string };
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 function invalid(message: string): never { throw new AppError('MODEL_INVALID', message, 422); }
 
@@ -27,7 +32,7 @@ function isOrdinaryUpdate(command: WorkspaceCommand, before: WorkspaceState) {
 
 /** One command boundary for manual writes; future Agent tools must add authorization before calling it. */
 export class WorkspaceRepository {
-  private prepared = new WeakSet<PreparedCommand>();
+  private prepared = new WeakSet<PreparedCommand | PreparedEdit>();
   readonly queries: WorkspaceReads;
   readonly blobs: SpaceBlobs;
   readonly index: SpaceIndex;
@@ -91,10 +96,14 @@ export class WorkspaceRepository {
     return this.prepareCommand(input, { recovery });
   }
 
-  private prepareCommand(input: unknown, options: {
-    identity?: PreparedCommand['identity']; recovery?: HistoryRecord['recovery']; reuse?: string; directEdit?: boolean;
-  }): PreparedCommand | Receipt {
-    const { identity, recovery, reuse, directEdit } = options;
+  private prepareCommand(input: unknown, options: PrepareOptions): PreparedCommand | Receipt {
+    const result = this.prepareWrite(input, options);
+    if ('directory' in result) invalid('完整准备缺少工作区状态。');
+    return result;
+  }
+
+  private prepareWrite(input: unknown, options: PrepareOptions | 'direct'): PreparedCommand | PreparedEdit | Receipt {
+    const { identity, recovery, reuse } = options === 'direct' ? {} : options;
     const command = commandSchema.parse(input);
     const attachments = command.changes.filter(row => row.type === 'resource.put' && row.blobHash).length;
     if (attachments > 10000 || command.changes.length - attachments > 1000) invalid('单次最多导入一万份空间资料和一千项普通修改。');
@@ -103,16 +112,17 @@ export class WorkspaceRepository {
     if (prior) return prior;
     // Only execute() consumes the result privately. Agent authorization, recovery and
     // public prepare() callers need a complete candidate even for a single change.
-    const local = directEdit ? this.queries.editDependencies(command) : undefined;
-    const before = local && isOrdinaryUpdate(command, local) ? local : this.read(false);
-    if (before.revision !== command.baseRevision) throw new AppError('VERSION_CONFLICT', '资料已改变，请读取当前版本后重新准备修改。', 409);
+    const plan = options === 'direct' ? this.queries.editDependencies(command) : undefined;
+    const before = plan && 'editRevision' in plan ? plan : this.read(false);
+    const revision = 'editRevision' in before ? before.editRevision : before.revision;
+    if (revision !== command.baseRevision) throw new AppError('VERSION_CONFLICT', '资料已改变，请读取当前版本后重新准备修改。', 409);
     const visibility = command.changes.length === 1 && command.changes[0]?.type === 'world.set-deleted';
     const deleted = new Set(before.worlds.filter(world => world.deleted).map(world => world.id));
     const checkOwner = (owner: string | undefined) => {
       if (owner && deleted.has(owner)) throw new AppError('WORLD_DELETED', '此世界已删除。请先恢复再编辑。', 409);
     };
     if (!visibility) checkOwner(command.worldId);
-    const scoped = visibility || isOrdinaryUpdate(command, before);
+    const scoped = 'editRevision' in before || visibility || isOrdinaryUpdate(command, before);
     const state = structuredClone(before);
     const now = new Date().toISOString();
     const touch = new Set<string>();
@@ -238,7 +248,7 @@ export class WorkspaceRepository {
         case 'resource.delete': remove(state.resources, change.id); break;
       }
     }
-    if (!scoped) for (const id of synchronizeRelations(state)) touch.add(id);
+    if ('revision' in state && !scoped) for (const id of synchronizeRelations(state)) touch.add(id);
     for (const id of touch) {
       const object = state.objects.find(o => o.id === id)!;
       const restored = retired.get(id);
@@ -246,7 +256,8 @@ export class WorkspaceRepository {
       object.fields['sys.id'] = [id]; object.fields['sys.created'] = old?.fields['sys.created'] ?? [now];
       object.fields['sys.updated'] = [now]; object.fields['sys.version'] = [(old ? objectVersion(old) : 0) + 1];
     }
-    const references = scoped ? validateObjects(state, state.objects.filter(object => touch.has(object.id))) : validateState(state);
+    const references = 'revision' in state && !scoped ? validateState(state)
+      : validateObjects(state, state.objects.filter(object => touch.has(object.id)));
     const changes: Difference[] = [];
     for (const collection of ['worlds', 'definitions', 'objects', 'resources'] as const) {
       const previous = new Map<string, unknown>(before[collection].map(row => [row.id, row]));
@@ -264,7 +275,10 @@ export class WorkspaceRepository {
       }
     }
     for (const change of changes) if (change.before === null && change.collection !== 'worlds' && !retired.has(change.id) && this.db.prepare('SELECT 1 FROM core_identities WHERE id=?').get(change.id)) invalid('历史身份不可重新使用。');
-    const result = { command, fingerprint, state, changes, references, referenceOwners: scoped ? [...touch] : undefined, versions, identity, recovery };
+    const write = { command, fingerprint, changes, references, versions, identity, recovery };
+    const result = 'editRevision' in state
+      ? { ...write, directory: { objects:state.objects.filter(o => touch.has(o.id)), definitions:state.definitions }, referenceOwners:[...touch] }
+      : { ...write, state, referenceOwners: scoped ? [...touch] : undefined };
     const freeze = (value: unknown) => {
       if (value && typeof value === 'object' && !Object.isFrozen(value)) { Object.values(value).forEach(freeze); Object.freeze(value); }
     };
@@ -273,12 +287,18 @@ export class WorkspaceRepository {
   }
 
   execute(input: unknown): Receipt {
-    return this.commit(this.prepareCommand(input, { directEdit: true }));
+    return this.persist(this.prepareWrite(input, 'direct'));
   }
   commit(prepared: PreparedCommand | Receipt): Receipt {
+    return this.persist(prepared);
+  }
+  private persist(prepared: PreparedCommand | PreparedEdit | Receipt): Receipt {
     if (!('command' in prepared)) return prepared;
     if (!this.prepared.has(prepared)) invalid('准备结果不属于当前修改入口，请重新准备。');
-    const { command, fingerprint, state, changes, references, referenceOwners, versions, identity } = prepared;
+    const { command, fingerprint, changes, references, referenceOwners, versions, identity } = prepared;
+    const directory = 'state' in prepared ? prepared.state : prepared.directory;
+    if ('directory' in prepared && changes.some(c=>c.collection!=='objects' || !prepared.referenceOwners.includes(c.id)))
+      invalid('局部提交超出了已加载对象的范围。');
     const result = this.db.transaction(() => {
       const prior = this.prior(command, fingerprint, identity);
       if (prior) return prior;
@@ -295,7 +315,7 @@ export class WorkspaceRepository {
         if (version.chunked) this.blobs.attach(command.worldId!, version.hash);
         this.queries.saveVersion(version);
       }
-      this.queries.syncDirectory(state.objects, state.definitions, changes);
+      this.queries.syncDirectory(directory.objects, directory.definitions, changes);
       this.fault?.('afterRows');
       if (referenceOwners) {
         const removeReferences = this.db.prepare('DELETE FROM core_references WHERE ownerId=?');

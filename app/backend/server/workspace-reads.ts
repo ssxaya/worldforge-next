@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
-import { affectedFields, editedFields } from '../core/object-edit.ts';
+import { affectedFields, editedFields, fullEditReason } from '../core/object-edit.ts';
 import { bodyRefs, isFolder, kindOf, locationsOf, resourceText, textResourceKind, titleOf, worldStatus } from '../../client/wiki.ts';
 import type { ContentObject, Definition, Difference, HistoryRecord, Resource, ResourceVersion, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
 import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, HistoricalEntry, SearchMatch, VersionInfo, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../../contracts/workspace-read.ts';
@@ -8,6 +8,11 @@ import { resourceMembership } from './resource-space.ts';
 import { isRelationDefinition } from '../../contracts/relations.ts';
 
 export const WORKSPACE_DB_VERSION = 5;
+export type EditDependencies = Pick<WorkspaceState, 'worlds'|'objects'|'definitions'|'resources'> & {
+  editRevision: number;
+  resourceVersions: VersionInfo[];
+};
+type EditRead = EditDependencies | { full: 'command'|'object'|'unique'|'relation' };
 const DIRECTORY_DB_VERSION = 3;
 
 function notFound(message: string): never {
@@ -74,17 +79,18 @@ export class WorkspaceReads {
   }
 
   /** Only for validating one ordinary edit. No caller may treat this as a workspace snapshot. */
-  editDependencies(command: WorkspaceCommand): WorkspaceState | undefined {
+  editDependencies(command: WorkspaceCommand): EditRead {
     const [edit] = command.changes;
-    if (command.changes.length !== 1 || edit?.type !== 'object.update') return;
-    return this.db.transaction(() => {
+    if (command.changes.length !== 1 || edit?.type !== 'object.update') return {full:'command'};
+    return this.db.transaction((): EditRead => {
       const original = this.first<ContentObject>('SELECT data FROM core_objects WHERE id=?', edit.id);
-      if (!original || kindOf(original) !== 'entry') return;
+      if (!original || kindOf(original) !== 'entry') return {full:'object'};
       const ids = affectedFields(original, edit);
       const definitions = this.rows<Definition>(
         'SELECT data FROM core_definitions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
         JSON.stringify([...ids]));
-      if (definitions.some(d => d.constraints.unique)) return;
+      const full = fullEditReason(definitions);
+      if (full) return {full};
       const fields = editedFields(original, edit);
       const targets = new Set<string>();
       const files = new Set<string>();
@@ -106,12 +112,12 @@ export class WorkspaceReads {
       const resources = files.size ? this.rows<Resource>(
         'SELECT data FROM core_resources WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...files])) : [];
       const resourceVersions = versions.length ? this.db.prepare(`
-        SELECT DISTINCT v.id,v.version,v.mime,v.hash,'' AS content FROM json_each(?) AS link
+        SELECT DISTINCT v.id,v.version,v.mime,v.hash FROM json_each(?) AS link
         CROSS JOIN core_version_info v ON v.id=json_extract(link.value,'$[0]') AND v.version=json_extract(link.value,'$[1]')
-      `).all(JSON.stringify(versions)) as ResourceVersion[] : [];
+      `).all(JSON.stringify(versions)) as VersionInfo[] : [];
       const worlds = this.rows<WorkspaceState['worlds'][number]>(
         'SELECT data FROM core_worlds WHERE id IN (?,?)', original.worldId, command.worldId ?? original.worldId);
-      return { revision: this.revision(), worlds, definitions, objects, resources, resourceVersions };
+      return { editRevision: this.revision(), worlds, definitions, objects, resources, resourceVersions };
     })();
   }
 

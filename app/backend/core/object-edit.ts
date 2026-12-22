@@ -17,3 +17,8 @@ const relationMarks = new Set(['relation-definition', 'relation-fields', 'relati
 export function affectsRelations(definition: Definition) {
   return definition.marks.some(mark => relationMarks.has(mark));
 }
+
+export function fullEditReason(definitions: Definition[]) {
+  if (definitions.some(affectsRelations)) return 'relation';
+  if (definitions.some(d => d.constraints.unique)) return 'unique';
+}
