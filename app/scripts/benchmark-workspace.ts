@@ -9,6 +9,8 @@ import { createApplication } from '../backend/server/http.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
 import { makeExample } from '../backend/core/example.ts';
 import { recover } from '../backend/server/recovery.ts';
+import { initialPolicy } from '../backend/core/authorization.ts';
+import { saveBody } from '../client/wiki.ts';
 import type { ContentObject, WorkspaceCommand } from '../contracts/workspace.ts';
 
 const smoke = process.argv.includes('--smoke');
@@ -118,6 +120,42 @@ async function sample(dir: string, extra: number) {
     trace.exec('ROLLBACK');
     assert(objectRows >= 1, 'No edited object observed');
     console.log(JSON.stringify({full,extra,seedMs,sqlCount:recorded.filter(s=>!s.startsWith('EXPLAIN')).length,objectRows,plans}));
+    if (process.argv.includes('--paths')) {
+      // Each case starts at the same revision. Timings include instrumentation, not disk commit.
+      const state = repo.read();
+      const save = saveBody(state, state.objects.find(o=>o.id===alice)!, '新版正文');
+      const unique = crypto.randomUUID();
+      const run = (path:string, operation:()=>void) => {
+        trace.exec('BEGIN');
+        sql.length=0;
+        objectRows=0;
+        const start = performance.now();
+        try {
+          operation();
+          console.log(JSON.stringify({path,extra,objectRows,ms:round(performance.now()-start),
+            fullReads:sql.filter(q=>q.startsWith('SELECT data FROM core_objects ORDER BY id')).length}));
+        } finally { trace.exec('ROLLBACK'); }
+      };
+      run('single',()=>repo.execute(update(1)));
+      run('body',()=>repo.execute(save));
+      run('batch',()=>repo.execute({...update(1),changes:[...update(1).changes,
+        {type:'object.update',id:ids.bob!,set:{[score]:[11]}}]}));
+      run('agent-prepare-commit',()=>repo.commit(repo.prepare(update(1),{actor:'agent',taskId:crypto.randomUUID()})));
+      repo.execute(update(1));
+      run('recovery',()=>{
+        const view={eventId:0,defaults:initialPolicy(),tasks:[],protections:[],sessions:[]};
+        const input={worldId:a,operationId:crypto.randomUUID(),scope:{kind:'version',revision:1}};
+        const preview=recover(repo,view,input);
+        assert(preview.token);
+        assert(recover(repo,view,{...input,confirm:preview.token}).receipt);
+      });
+      repo.execute({...update(2),changes:[
+        {type:'definition.put',definition:{id:unique,type:'text',name:'编号',marks:[],constraints:{unique:'world'}}},
+        {type:'object.update',id:alice,set:{[unique]:['001']}},
+      ]});
+      run('unchanged-unique',()=>repo.execute(update(3)));
+      return;
+    }
   } finally { trace.close(); }
 
   const started = performance.now();
@@ -174,7 +212,7 @@ async function sample(dir: string, extra: number) {
   } finally { await app.close(); }
 }
 
-const sizes = smoke ? [0] : [0,1000,10000,100000];
+const sizes = smoke ? [0] : process.argv.includes('--paths') ? [0,10000] : [0,1000,10000,100000];
 for (const size of sizes) {
   const dir = mkdtempSync(join(tmpdir(),'worldforge-benchmark-'));
   try { await sample(dir,size); }

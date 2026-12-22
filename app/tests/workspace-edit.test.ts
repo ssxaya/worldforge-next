@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { makeExample } from '../backend/core/example.ts';
+import { saveBody } from '../client/wiki.ts';
 import { AppError } from '../backend/core/errors.ts';
 import { WorkspaceRepository, type CommitStage } from '../backend/server/workspace.ts';
 import type { Change, WorkspaceCommand } from '../contracts/workspace.ts';
@@ -40,8 +41,8 @@ function pair(t: TestContext) {
     assert.deepEqual(local.read(),full.read());
     assert.deepEqual(local.history(),full.history());
     assert.deepEqual(local.references(),full.references());
-    for (const table of ['core_directory','core_field_search','core_history_objects']) {
-      const query = `SELECT * FROM ${table} ORDER BY 1,2`;
+    for (const table of ['core_directory','core_field_search','core_history_objects','core_version_info','core_resource_owners','core_identities']) {
+      const query = `SELECT * FROM ${table} ORDER BY 1,2` + (table === 'core_field_search' ? ',3,4' : '');
       assert.deepEqual(db.prepare(query).all(),control.prepare(query).all());
     }
     return sql;
@@ -51,6 +52,49 @@ function pair(t: TestContext) {
 }
 
 const fullRead = (sql:string[]) => sql.some(s => /FROM core_objects ORDER BY id/.test(s));
+
+test('removal wins over set, including references, without erasing other owners', t => {
+  const { ids, local, compare, edit } = pair(t);
+  const prior = local.references();
+  compare(edit({[ids.body!]:[{resource:ids.file, version:1}]}));
+  const cmd = edit({[ids.body!]:[{resource:randomUUID(),version:99}],[ids.name!]:['discard']},[ids.body!,ids.name!]);
+  compare(cmd);
+  const saved = local.read().objects.find(o=>o.id===ids.alice)!;
+  assert(!Object.hasOwn(saved.fields,ids.body!));
+  assert(!Object.hasOwn(saved.fields,ids.name!));
+  assert.deepEqual(local.references(),prior);
+  compare(cmd);
+});
+
+test('unchanged unique field, body revisions and recovery candidates retain their dependencies', t => {
+  const { ids, local, compare, input, edit } = pair(t);
+  const key = randomUUID();
+  compare(input([
+    {type:'definition.put',definition:{id:key,type:'text',name:'编号',marks:[],constraints:{unique:'world'}}},
+    {type:'object.update',id:ids.alice!,set:{[key]:['A'],[ids.body!]:[{resource:ids.file,version:1}]}},
+  ]));
+  compare(edit({[ids.name!]:['新名称']}));
+  const state=local.read();
+  const entry=state.objects.find(o=>o.id===ids.alice)!;
+  assert.deepEqual(entry.fields[key],['A']);
+  const cmd=saveBody(state,entry,'第二版',ids.body!,ids.file!);
+  compare(cmd);
+  compare(cmd);
+  assert.deepEqual(local.read().resourceVersions.map(v=>v.version).sort(),[1,2]);
+  const recovered=local.prepareRecovery(edit({[ids.body!]:[{resource:ids.file,version:1}]}),{
+    requestHash:'test',scope:{kind:'version',revision:state.revision},operations:[cmd.operationId],
+  });
+  assert('state' in recovered && recovered.state.objects.some(o=>o.id===ids.other));
+  assert.equal(recovered.state.resourceVersions.length,2);
+});
+
+test('prepared command cannot overwrite a newer direct edit', t => {
+  const { ids, local, compare, edit }=pair(t);
+  const pending=local.prepare(edit({[ids.name!]:['旧']}));
+  compare(edit({[ids.name!]:['新']}));
+  assert.throws(()=>local.commit(pending),{code:'VERSION_CONFLICT'});
+  assert.equal(local.queries.directory(ids.worldA!).entries.find(e=>e.id===ids.alice)?.title,'新');
+});
 
 test('direct edit reads one object, while public preparation still supplies all worlds and objects', t => {
   const { local, ids, compare, edit } = pair(t);
