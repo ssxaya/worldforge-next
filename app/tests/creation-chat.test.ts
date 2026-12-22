@@ -94,6 +94,9 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
     service.action({ type: 'protection.set', target: { kind: 'object', id: worldId }, enabled: true, expectedVersion: 0 });
     const edited = { ...adoption, blueprint: '手动选择的新月蓝图' };
     service.action(edited);
+    // A second click with a new operation ID must not start a competing adoption.
+    assert.throws(() => service.action({ ...edited, id: crypto.randomUUID() }), /核对原写入任务/);
+    assert.equal(service.tasks().filter(task => task.adoption?.proposalId === proposal.id).length, 1);
     const waiting = await f.wait(adoption.id, task => task.status === 'waiting');
     assert.equal(repo.read().objects.length, 1);
     f.control('task.approve', waiting);
