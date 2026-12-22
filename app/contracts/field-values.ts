@@ -16,15 +16,42 @@ function jsonValue(value: unknown, depth = 0): boolean {
 export type FieldSources = Pick<WorkspaceState,'objects'|'resources'> & {
   resourceVersions: Pick<WorkspaceState['resourceVersions'][number], 'id'|'version'>[];
 };
+
+// One candidate, one index. A null owner means that at least two distinct objects
+// claim this value. Repetition within an object is checked in original field order.
+export function uniqueLookup(objects: ContentObject[], definitions: Iterable<Definition>) {
+  const unique = new Map<string, Definition>();
+  for (const d of definitions) if (d.constraints.unique) unique.set(d.id, d);
+  const owners = new Map<string,string|null>();
+  function slot(d: Definition, world: string, key: string) {
+    return JSON.stringify([d.id,d.constraints.unique === 'world' ? world : null,key]);
+  }
+  if (unique.size) for (const object of objects) {
+    for (const [id,values] of Object.entries(object.fields)) {
+      const d = unique.get(id);
+      if (!d) continue;
+      for (const value of values) {
+        const key = slot(d,object.worldId,canonicalValue(value));
+        const current = owners.get(key);
+        owners.set(key,current === undefined || current === object.id ? object.id : null);
+      }
+    }
+  }
+  return (d: Definition, owner: Pick<ContentObject,'id'|'worldId'>, key: string) => {
+    const id = owners.get(slot(d,owner.worldId,key));
+    return id !== undefined && id !== owner.id;
+  };
+}
+
 /** Value checks use identity and version metadata, never resource contents. */
-export function fieldValuesError(state: FieldSources, d: Definition, owner: Pick<ContentObject, 'id' | 'worldId'> & { kind: ObjectKind }, values: unknown[]): string | undefined {
+export function fieldValuesError(state: FieldSources, d: Definition, owner: Pick<ContentObject, 'id' | 'worldId'> & { kind: ObjectKind }, values: unknown[], conflicts?: ReturnType<typeof uniqueLookup>): string | undefined {
   const c = d.constraints;
   if (d.scope !== 'global' && d.scope !== owner.worldId) return '不能使用其他世界的本地字段。';
   if (d.marks.includes('world-status') && (owner.kind !== 'world' || values.length > 1 || values.some(v => !['draft', 'created'].includes(String(v))))) return '创建进度只能用于世界，值为draft或created且至多一项。';
   if (d.marks.includes('navigation-folder') && owner.kind !== 'entry') return '导航文件夹用途只能用于条目。';
   if (values.length < Math.max(c.minCount ?? 0, c.required ? 1 : 0) || values.length > (c.maxCount ?? Infinity)) return '字段值数量不符合约束。';
   const seen = new Set<string>();
-  if (c.unique) for (const object of state.objects) if (object.id !== owner.id && (c.unique === 'workspace' || object.worldId === owner.worldId)) for (const value of object.fields[d.id] ?? []) seen.add(canonicalValue(value));
+  if (c.unique) conflicts ??= uniqueLookup(state.objects,[d]);
   for (const value of values) {
     if (!jsonValue(value)) return '值必须是有限深度的有效JSON。';
     if (['text', 'choice', 'link'].includes(d.type) && typeof value !== 'string') return '需要文字值。';
@@ -51,7 +78,9 @@ export function fieldValuesError(state: FieldSources, d: Definition, owner: Pick
       if (c.sameWorld && resource.worldId !== owner.worldId) return '此字段限制同一世界的资源。';
     }
     if (c.unique) {
-      const key = canonicalValue(value); if (seen.has(key)) return '字段值违反唯一性约束。'; seen.add(key);
+      const key = canonicalValue(value);
+      if (seen.has(key) || conflicts?.(d,owner,key)) return '字段值违反唯一性约束。';
+      seen.add(key);
     }
   }
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AppError } from './errors.ts';
-import { canonicalValue, fieldValuesError, type FieldSources } from '../../contracts/field-values.ts';
+import { canonicalValue, fieldValuesError, uniqueLookup, type FieldSources } from '../../contracts/field-values.ts';
 import { validateRelations } from './relations.ts';
 import { objectKinds, roles, marks, type ContentObject, type Definition, type WorkspaceState, type ReferenceIndex, type ObjectKind, type WorkspaceCommand } from '../../contracts/workspace.ts';
 export * from '../../contracts/workspace.ts';
@@ -84,6 +84,7 @@ export function validateState(state: WorkspaceState): ReferenceIndex[] {
 /** Check touched ordinary objects against the full definition and reference metadata. */
 export function validateObjects(state: FieldSources & Pick<WorkspaceState,'worlds'|'definitions'>, affected: ContentObject[], definitions = new Map(state.definitions.map(d => [d.id, d])), worlds = new Set(state.worlds.map(w => w.id))): ReferenceIndex[] {
   const indexes: ReferenceIndex[] = [];
+  const conflicts = uniqueLookup(state.objects, definitions.values());
   for (const o of affected) {
     const p = `objects.${o.id}`;
     if (!worlds.has(o.worldId)) fail(p, '条目的所属世界不存在。');
@@ -99,7 +100,7 @@ export function validateObjects(state: FieldSources & Pick<WorkspaceState,'world
       const d = definitions.get(fid);
       if (!d) fail(fp, '字段定义不存在，不能保留无定义的值。');
       if (d.scope !== 'global' && d.scope !== o.worldId) fail(fp, '不能使用其他世界的本地字段。');
-      const error = fieldValuesError(state, d, { ...o, kind: kindOf(o) }, values);
+      const error = fieldValuesError(state, d, { ...o, kind: kindOf(o) }, values, conflicts);
       if (error) fail(fp, error);
       for (const mark of ['time-start', 'time-end'] as const) if (d.marks.includes(mark)) {
         if (intervalFields.has(mark) || values.length > 1) fail(fp, '一个对象的时间开始和结束各至多一项。');
