@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
-import { affectedFields, editedFields, fullEditReason } from '../core/object-edit.ts';
+import { affectedFields, editedFields, editScope } from '../core/object-edit.ts';
 import { bodyRefs, isFolder, kindOf, locationsOf, resourceText, textResourceKind, titleOf, worldStatus } from '../../client/wiki.ts';
 import type { ContentObject, Definition, Difference, HistoryRecord, Resource, ResourceVersion, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
 import type { DirectoryEntry, EntryDetail, EntryHistory, FileVersions, HistoricalEntry, SearchMatch, VersionInfo, WorldDirectory, WorldFiles, WorldList, WorldSearch } from '../../contracts/workspace-read.ts';
@@ -83,8 +83,8 @@ export class WorkspaceReads {
       const definitions = this.rows<Definition>(
         'SELECT data FROM core_definitions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
         JSON.stringify([...ids]));
-      const full = fullEditReason(definitions);
-      if (full) return {full};
+      const scope = editScope(definitions, [edit]);
+      if ('full' in scope) return scope;
       const fields = editedFields(original, edit);
       const targets = new Set<string>();
       const files = new Set<string>();
@@ -101,8 +101,17 @@ export class WorkspaceReads {
           }
         }
       }
-      const objects = targets.size ? [original].concat(this.rows<ContentObject>(
-        'SELECT data FROM core_objects WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...targets]))) : [original];
+      const objects = [original];
+      if (scope.worldKeys.length) {
+        // Keep historical duplicates visible to uniqueLookup. Search indexes
+        // omit some value types and cannot establish uniqueness.
+        const peers = this.rows<ContentObject>(`SELECT data FROM core_objects WHERE worldId=? AND id<>?
+          AND EXISTS (SELECT 1 FROM json_each(data,'$.fields') WHERE key IN (SELECT value FROM json_each(?)))`,
+          original.worldId, original.id, JSON.stringify(scope.worldKeys));
+        for (const peer of peers) { objects.push(peer); targets.delete(peer.id); }
+      }
+      if (targets.size) objects.push(...this.rows<ContentObject>(
+        'SELECT data FROM core_objects WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...targets])));
       const resources = files.size ? this.rows<Resource>(
         'SELECT data FROM core_resources WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...files])) : [];
       const resourceVersions = versions.length ? this.db.prepare(`

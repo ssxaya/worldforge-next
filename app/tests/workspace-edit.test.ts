@@ -55,7 +55,7 @@ function pair(t: TestContext) {
     return sql;
   }
   compare(command);
-  return { ids, local, db, edit, input, compare };
+  return { ids, local, db, control, edit, input, compare };
 }
 
 const fullRead = (sql:string[]) => sql.some(s => /FROM core_objects ORDER BY id/.test(s));
@@ -92,12 +92,12 @@ test('unchanged unique field, body revisions and recovery candidates retain thei
     {type:'definition.put',definition:{id:key,type:'text',name:'编号',marks:[],constraints:{unique:'world'}}},
     {type:'object.update',id:ids.alice!,set:{[key]:['A'],[ids.body!]:[{resource:ids.file,version:1}]}},
   ]));
-  compare(edit({[ids.name!]:['新名称']}));
+  assert(!fullRead(compare(edit({[ids.name!]:['新名称']}))));
   const state=local.read();
   const entry=state.objects.find(o=>o.id===ids.alice)!;
   assert.deepEqual(entry.fields[key],['A']);
   const cmd=saveBody(state,entry,'第二版',ids.body!,ids.file!);
-  compare(cmd);
+  assert(fullRead(compare(cmd)));
   compare(cmd);
   assert.deepEqual(local.read().resourceVersions.map(v=>v.version).sort(),[1,2]);
   const recovered=local.prepareRecovery(edit({[ids.body!]:[{resource:ids.file,version:1}]}),{
@@ -105,6 +105,26 @@ test('unchanged unique field, body revisions and recovery candidates retain thei
   });
   assert('state' in recovered && recovered.state.objects.some(o=>o.id===ids.other));
   assert.equal(recovered.state.resourceVersions.length,2);
+});
+
+test('unchanged world keys still detect historical duplicates without trusting search rows', t => {
+  const { ids, edit, input, compare, db, control } = pair(t);
+  const key = randomUUID();
+  compare(input([
+    {type:'definition.put',definition:{id:key,scope:'global',type:'json',name:'编号',marks:[],constraints:{unique:'world'}}},
+    {type:'object.update',id:ids.alice!,set:{[key]:[{a:1,b:null}]}},
+    {type:'object.update',id:ids.other!,set:{[key]:[{a:1,b:null}]}},
+  ]));
+  assert(!fullRead(compare(edit({[ids.name!]:['世界内有效']}))));
+  for (const connection of [db,control]) {
+    connection.prepare("UPDATE core_objects SET data=json_set(data,?,json(?)) WHERE id=?")
+      .run('$.fields.' + key, JSON.stringify([{b:null,a:1}]), ids.bob!);
+  }
+  const sql = compare(edit({[ids.name!]:['不能掩盖冲突']}),'MODEL_INVALID');
+  assert(!fullRead(sql));
+  assert(sql.some(s=>s.includes('FROM core_objects WHERE worldId=')));
+  assert(fullRead(compare(edit({[key]:[{a:2}]}))));
+  assert(fullRead(compare(edit({},[key]))));
 });
 
 test('prepared command cannot overwrite a newer direct edit', t => {

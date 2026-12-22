@@ -18,7 +18,14 @@ export function affectsRelations(definition: Definition) {
   return definition.marks.some(mark => relationMarks.has(mark));
 }
 
-export function fullEditReason(definitions: Definition[]) {
-  if (definitions.some(affectsRelations)) return 'relation';
-  if (definitions.some(d => d.constraints.unique)) return 'unique';
+export function editScope(definitions: Definition[], edits: ObjectEdit[]): { full: 'relation'|'unique' } | { worldKeys: string[] } {
+  if (definitions.some(affectsRelations)) return { full: 'relation' };
+  const worldKeys: string[] = [];
+  for (const d of definitions) {
+    if (!d.constraints.unique) continue;
+    if (d.constraints.unique !== 'world' || edits.some(edit =>
+      Object.hasOwn(edit.set ?? {}, d.id) || edit.unset?.includes(d.id))) return { full: 'unique' };
+    worldKeys.push(d.id);
+  }
+  return { worldKeys };
 }
