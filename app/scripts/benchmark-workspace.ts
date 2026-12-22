@@ -12,6 +12,10 @@ import { recover } from '../backend/server/recovery.ts';
 import type { ContentObject, WorkspaceCommand } from '../contracts/workspace.ts';
 
 const smoke = process.argv.includes('--smoke');
+const full = process.argv.includes('--full');
+function selectPath(repo: WorkspaceRepository) {
+  if (full) repo.execute = input => repo.commit(repo.prepare(input));
+}
 const repeats = smoke ? 2 : 50;
 const id = (i: number) => `00000000-0000-4000-8000-${i.toString(16).padStart(12,'0')}`;
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -74,23 +78,46 @@ async function sample(dir: string, extra: number) {
     operationId: crypto.randomUUID(), baseRevision, worldId:a,
     changes:[{type:'object.update', id:alice, set:{[score]:[23 + baseRevision%2]}}],
   });
-  // Trace a separate rolled-back edit. Replay the SELECTs to count returned object rows.
+  // Measure actual statement results. Verbose SQL truncates UUIDs and cannot be replayed.
   const sql: string[] = [];
   const trace = new Database(path, { verbose: line => sql.push(String(line)) });
   let objectRows = 0;
   const plans: unknown[] = [];
   try {
-    const repo = new WorkspaceRepository(trace);
+    const observed = new Proxy(trace, {
+      get(target, key) {
+        if (key !== 'prepare') {
+          const value = Reflect.get(target, key, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+        return (query: string) => {
+          const statement = target.prepare(query);
+          if (!/^SELECT .*FROM core_objects\b/i.test(query)) return statement;
+          return new Proxy(statement, {
+            get(stmt, method) {
+              if (method !== 'all' && method !== 'get') return Reflect.get(stmt, method, stmt);
+              return (...params: unknown[]) => {
+                const rows = stmt[method](...params);
+                objectRows += Array.isArray(rows) ? rows.length : Number(rows !== undefined);
+                plans.push(...target.prepare('EXPLAIN QUERY PLAN '+query).all(...params));
+                return rows;
+              };
+            },
+          });
+        };
+      },
+    });
+    const repo = new WorkspaceRepository(observed);
+    selectPath(repo);
     trace.exec('BEGIN');
     sql.length=0;
+    objectRows=0;
+    plans.length=0;
     repo.execute(update(1));
     const recorded = sql.splice(0);
     trace.exec('ROLLBACK');
-    for (const query of recorded.filter(q=>/^SELECT .*FROM core_objects\b/i.test(q))) {
-      objectRows += trace.prepare(query).all().length;
-      plans.push(...trace.prepare('EXPLAIN QUERY PLAN '+query).all());
-    }
-    console.log(JSON.stringify({extra,seedMs,sqlCount:recorded.length,objectRows,plans}));
+    assert(objectRows >= 1, 'No edited object observed');
+    console.log(JSON.stringify({full,extra,seedMs,sqlCount:recorded.filter(s=>!s.startsWith('EXPLAIN')).length,objectRows,plans}));
   } finally { trace.close(); }
 
   const started = performance.now();
@@ -98,6 +125,7 @@ async function sample(dir: string, extra: number) {
   const openMs = round(performance.now()-started);
   try {
     const { workspace, collaboration } = app;
+    selectPath(workspace);
     const db = app.store.db;
     const q = workspace.queries;
     const directory = stats(measure(()=>q.directory(a)));
@@ -140,7 +168,7 @@ async function sample(dir: string, extra: number) {
     const globalEdit = measure(()=>execute({operationId:crypto.randomUUID(),baseRevision:revision,worldId:a,
       changes:[{type:'definition.put',definition:{id:score,name:'年龄',scope:'global',type:'number',marks:[],constraints:{}}}]}),1);
     const size = (p:string) => existsSync(p) ? statSync(p).size : 0;
-    console.log(JSON.stringify({ extra,repeats,openMs,directory,detail,inbound,rangeMs,tasks,taskFind,taskGet,
+    console.log(JSON.stringify({ full,extra,repeats,openMs,directory,detail,inbound,rangeMs,tasks,taskFind,taskGet,
       save:stats(saveMs),http:stats(httpMs),preview:preview.map(round),globalEdit:globalEdit.map(round),
       processPeakKB:process.resourceUsage().maxRSS,dbBytes:size(path),walBytes:size(path+'-wal') }));
   } finally { await app.close(); }
