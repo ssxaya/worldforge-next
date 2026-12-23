@@ -200,6 +200,35 @@ test('reference targets, versions, duplicate positions, missing and empty values
   compare(edit({},[json]));
 });
 
+test('same-world batches share dependencies, preserve ordering and roll back together', t => {
+  const { ids, input, compare, db } = pair(t);
+  const link = randomUUID(), key = randomUUID();
+  compare(input([
+    {type:'definition.put',definition:{id:link,type:'reference',name:'朋友',marks:[],constraints:{}}},
+    {type:'definition.put',definition:{id:key,type:'text',name:'编号',marks:[],constraints:{unique:'world'}}},
+    {type:'object.update',id:ids.alice!,set:{[key]:['A']}},
+    {type:'object.update',id:ids.bob!,set:{[key]:['B']}},
+  ]));
+  const changes = [
+    {type:'object.update' as const,id:ids.alice!,set:{[key]:['A'],[link]:[{ref:ids.bob},{ref:ids.other}]}},
+    {type:'object.update' as const,id:ids.bob!,set:{[link]:[{ref:ids.alice}],[ids.body!]:[{resource:ids.file,version:1}]}},
+  ].sort((a,b)=>a.id < b.id ? 1 : -1);
+  const cmd = input(changes);
+  const before = db.serialize();
+  const interrupted = new WorkspaceRepository(db,()=>{},stage=>{ if (stage==='beforeHistory') throw Error('injected'); });
+  assert.throws(()=>interrupted.execute(cmd),/injected/);
+  assert.deepEqual(db.serialize(),before);
+  assert(!fullRead(compare(cmd)));
+  compare(cmd);
+  const update = (id:string, set:Record<string,unknown[]>) => ({type:'object.update' as const,id,set});
+  const a = update(ids.alice!,{[ids.name!]:['新姓名']});
+  assert(!fullRead(compare(input([a,update(ids.bob!,{[link]:[{ref:randomUUID()}]})]),'MODEL_INVALID')));
+  assert(fullRead(compare(input([a,a]),'MODEL_INVALID')));
+  assert(fullRead(compare(input([a,update(ids.other!,{[ids.name!]:['另一世界']})]))));
+  assert(fullRead(compare(input([a,update(ids.bob!,{[ids.source!]:[]})]))));
+  assert(fullRead(compare(input([update(ids.alice!,{[key]:['B']}),update(ids.bob!,{[key]:['A']})]))));
+});
+
 test('global uniqueness, relation changes and multi-edit swaps take the full path', t => {
   const { ids, compare, edit, input } = pair(t);
   const key = randomUUID();

@@ -1,4 +1,5 @@
 import type { Change, ContentObject, Definition } from '../../contracts/workspace.ts';
+import { canonicalValue } from '../../contracts/field-values.ts';
 
 export type ObjectEdit = Extract<Change, { type: 'object.update' }>;
 
@@ -18,13 +19,14 @@ export function affectsRelations(definition: Definition) {
   return definition.marks.some(mark => relationMarks.has(mark));
 }
 
-export function editScope(definitions: Definition[], edits: ObjectEdit[]): { full: 'relation'|'unique' } | { worldKeys: string[] } {
+export function editScope(definitions: Definition[], candidates: { original: ContentObject; fields: ContentObject['fields'] }[]): { full: 'relation'|'unique' } | { worldKeys: string[] } {
   if (definitions.some(affectsRelations)) return { full: 'relation' };
   const worldKeys: string[] = [];
   for (const d of definitions) {
     if (!d.constraints.unique) continue;
-    if (d.constraints.unique !== 'world' || edits.some(edit =>
-      Object.hasOwn(edit.set ?? {}, d.id) || edit.unset?.includes(d.id))) return { full: 'unique' };
+    // Wiki submits all present fields even if the user only edited the title.
+    if (d.constraints.unique !== 'world' || candidates.some(({ original, fields }) =>
+      canonicalValue(original.fields[d.id]) !== canonicalValue(fields[d.id]))) return { full: 'unique' };
     worldKeys.push(d.id);
   }
   return { worldKeys };

@@ -72,42 +72,55 @@ export class WorkspaceReads {
     return this.rows<Definition>('SELECT data FROM core_definitions ORDER BY id');
   }
 
-  /** Only for validating one ordinary edit. No caller may treat this as a workspace snapshot. */
+  /** Only for ordinary edits within one world. Never a workspace snapshot. */
   editDependencies(command: WorkspaceCommand): EditRead {
-    const [edit] = command.changes;
-    if (command.changes.length !== 1 || edit?.type !== 'object.update') return {full:'command'};
+    const edits = command.changes;
+    if (!edits.length || !edits.every(change => change.type === 'object.update')) return {full:'command'};
+    const byId = new Map(edits.map(edit => [edit.id, edit]));
+    if (byId.size !== edits.length) return {full:'command'};
     return this.db.transaction((): EditRead => {
-      const original = this.first<ContentObject>('SELECT data FROM core_objects WHERE id=?', edit.id);
-      if (!original || kindOf(original) !== 'entry') return {full:'object'};
-      const ids = affectedFields(original, edit);
+      // Keep the same validation and history order as a full read.
+      const keys = JSON.stringify([...byId.keys()]);
+      const objects = edits.length === 1
+        ? this.rows<ContentObject>('SELECT data FROM core_objects WHERE id=?', edits[0]!.id)
+        : this.rows<ContentObject>('SELECT data FROM core_objects WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id', keys);
+      const world = objects[0]?.worldId;
+      if (!world || objects.length !== edits.length || objects.some(o =>
+        o.worldId !== world || kindOf(o) !== 'entry' || !byId.has(o.id))) return {full:'object'};
+      const ids = new Set<string>();
+      const candidates = objects.map(original => {
+        const edit = byId.get(original.id)!;
+        for (const id of affectedFields(original, edit)) ids.add(id);
+        return { original, fields: editedFields(original, edit) };
+      });
       const definitions = this.rows<Definition>(
         'SELECT data FROM core_definitions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id',
         JSON.stringify([...ids]));
-      const scope = editScope(definitions, [edit]);
+      const scope = editScope(definitions, candidates);
       if ('full' in scope) return scope;
-      const fields = editedFields(original, edit);
       const targets = new Set<string>();
       const files = new Set<string>();
       const versions: [string, number][] = [];
-      for (const d of definitions) {
-        if (d.type !== 'reference' && d.type !== 'resource') continue;
-        for (const value of fields[d.id] ?? []) {
+      const types = new Map(definitions.map(d => [d.id,d.type]));
+      for (const {fields} of candidates) for (const [id,values] of Object.entries(fields)) {
+        const type = types.get(id);
+        if (type !== 'reference' && type !== 'resource') continue;
+        for (const value of values) {
           // Malformed values go through the same field validator as full reads.
           const ref = value as { ref?: unknown; resource?: unknown; version?: unknown } | null;
-          if (d.type === 'reference' && typeof ref?.ref === 'string' && ref.ref !== edit.id) targets.add(ref.ref);
-          if (d.type === 'resource' && typeof ref?.resource === 'string' && typeof ref.version === 'number') {
+          if (type === 'reference' && typeof ref?.ref === 'string' && !byId.has(ref.ref)) targets.add(ref.ref);
+          if (type === 'resource' && typeof ref?.resource === 'string' && typeof ref.version === 'number') {
             files.add(ref.resource);
             versions.push([ref.resource, ref.version]);
           }
         }
       }
-      const objects = [original];
       if (scope.worldKeys.length) {
         // Keep historical duplicates visible to uniqueLookup. Search indexes
         // omit some value types and cannot establish uniqueness.
-        const peers = this.rows<ContentObject>(`SELECT data FROM core_objects WHERE worldId=? AND id<>?
+        const peers = this.rows<ContentObject>(`SELECT data FROM core_objects WHERE worldId=? AND id NOT IN (SELECT value FROM json_each(?))
           AND EXISTS (SELECT 1 FROM json_each(data,'$.fields') WHERE key IN (SELECT value FROM json_each(?)))`,
-          original.worldId, original.id, JSON.stringify(scope.worldKeys));
+          world, keys, JSON.stringify(scope.worldKeys));
         for (const peer of peers) { objects.push(peer); targets.delete(peer.id); }
       }
       if (targets.size) objects.push(...this.rows<ContentObject>(
@@ -119,7 +132,7 @@ export class WorkspaceReads {
         CROSS JOIN core_version_info v ON v.id=json_extract(link.value,'$[0]') AND v.version=json_extract(link.value,'$[1]')
       `).all(JSON.stringify(versions)) as VersionInfo[] : [];
       const worlds = this.rows<WorkspaceState['worlds'][number]>(
-        'SELECT data FROM core_worlds WHERE id IN (?,?)', original.worldId, command.worldId ?? original.worldId);
+        'SELECT data FROM core_worlds WHERE id IN (?,?)', world, command.worldId ?? world);
       return { editRevision: this.revision(), worlds, definitions, objects, resources, resourceVersions };
     })();
   }
