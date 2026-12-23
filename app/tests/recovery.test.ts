@@ -78,6 +78,32 @@ test('雾港：任务字段撤回保留后写内容，展示引用和阅读，�
   assert.equal(run(request(q.scope, edit.selection)).items[0]!.state, 'unchanged');
 });
 
+test('同世界编号被占用时，手动、批量、任务与恢复执行相同的唯一性规则', t => {
+  const { workspace, ids, write, request, run, confirm, worldId } = setup(t);
+  const fieldId = randomUUID(), id = ids.alice!, taskId = randomUUID();
+  const set = (id:string, value:string): Change => ({ type:'object.update', id, set:{[fieldId]:[value]} });
+  write([
+    {type:'definition.put',definition:{id:fieldId,scope:'global',type:'text',name:'编号',marks:[],constraints:{unique:'world'}}},
+    set(id,'A'), set(ids.other!,'A'),
+  ]);
+  const operation = write([set(id,'B')],taskId);
+  write([set(ids.bob!,'A')]);
+  const input = { operationId:randomUUID(), worldId, baseRevision:workspace.queries.revision(), changes:[set(id,'A')] };
+  const conflict = {code:'MODEL_INVALID',details:{path:'objects.'+id+'.fields.'+fieldId}};
+  assert.throws(()=>workspace.execute(input),conflict);
+  assert.throws(()=>workspace.execute({...input,changes:[...input.changes,set(ids.port!,'C')]}),conflict);
+  assert.throws(()=>workspace.prepare(input,{actor:'agent',taskId:randomUUID()}),conflict);
+  const q = request({kind:'task',id:taskId},[{id,fieldId}]);
+  const blocked = run(q);
+  assert.equal(blocked.token,undefined);
+  assert.match(blocked.blockers.join(),/无法配套/);
+  assert.equal(workspace.queries.revision(),input.baseRevision);
+  write([set(ids.bob!,'C')]);
+  assert(run(confirm(q)).receipt);
+  assert.deepEqual(workspace.read().objects.find(o=>o.id===id)!.fields[fieldId],['A']);
+  assert.deepEqual(workspace.history()[0]!.recovery?.operations,[operation]);
+});
+
 test('恢复执行必须重验保护、读取和修改权限、预览版本及运行状态', t => {
   const { workspace, view, ids, write, run, request, confirm } = setup(t);
   const id = ids.alice!, fieldId = ids.name!, taskId = randomUUID();
