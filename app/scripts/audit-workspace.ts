@@ -6,7 +6,7 @@ import { AppError } from '../backend/core/errors.ts';
 import { WorkspaceRepository } from '../backend/server/workspace.ts';
 import { WORKSPACE_DB_VERSION } from '../backend/server/storage-version.ts';
 
-type Issue = { table:string; id:string; problem:string };
+type Issue = { table:string; id:string; problem:string; impact:string };
 type Row = { id:string; data:string };
 
 export function auditCopy(filename:string) {
@@ -19,7 +19,8 @@ export function auditCopy(filename:string) {
 
 function inspect(db:Database.Database) {
   const issues:Issue[]=[];
-  const report=(table:string,id:string,problem:string)=>issues.push({table,id,problem});
+  const report=(table:string,id:string,problem:string,impact='主数据或归属不可靠，暂停迁移')=>
+    issues.push({table,id,problem,impact});
   const version=Number(db.pragma('user_version',{simple:true}));
   if(version<4 || version>WORKSPACE_DB_VERSION) throw Error('Unsupported copy version');
   if(db.pragma('integrity_check',{simple:true})!=='ok') report('SQLite','-','文件或索引完整性检查失败');
@@ -71,6 +72,10 @@ function inspect(db:Database.Database) {
     if(owners.get(row.id)!==collection) report('core_'+collection,row.id,'当前记录与身份登记不符');
     if('worldId' in row && !worlds.has(row.worldId)) report('core_'+collection,row.id,'所属世界不存在');
   }
+  const resourceOwners=new Map((db.prepare('SELECT id,worldId FROM core_resource_owners').all() as
+    {id:string;worldId:string}[]).map(row=>[row.id,row.worldId]));
+  for(const resource of state.resources) if(resourceOwners.get(resource.id)!==resource.worldId)
+    report('core_resource_owners',resource.id,'当前资源与历史归属登记不一致','旧版本的读取范围可能有误');
   // Rebuild only disposable indexes in an independent memory database. Historical
   // identities and retired resource versions intentionally outlive current rows.
   const scratch=new Database(':memory:');
@@ -91,18 +96,25 @@ function inspect(db:Database.Database) {
       for(const row of scratch.prepare(query).iterate() as Iterable<Record<string,string>>)
         expected.set(JSON.stringify(row),row[identity]!);
       for(const row of db.prepare(query).iterate() as Iterable<Record<string,string>>)
-        if(!expected.delete(JSON.stringify(row))) report(table,row[identity]!,'索引多出记录或内容不符');
-      for(const id of expected.values()) report(table,id,'缺少索引记录');
+        if(!expected.delete(JSON.stringify(row))) report(table,row[identity]!,'索引多出记录或内容不符','读取结果可能与原始资料不同');
+      for(const id of expected.values()) report(table,id,'缺少索引记录','读取时可能漏掉资料');
     }
   }catch(error){
     const path=error instanceof AppError ? (error.details as {path?:string}|undefined)?.path : undefined;
     const [kind,id]=path?.split('.')??[];
-    report(kind?'core_'+kind:'workspace',id??'-','业务校验或索引重建未完成，请先核实主数据');
+    const reason=error instanceof AppError && error.code==='MODEL_INVALID' ? error.message : '业务校验或索引重建失败';
+    report(kind?'core_'+kind:'workspace',id??'-',reason,'后续索引对账未完成，先核实主数据再复查');
   }finally{scratch.close();}
   if(tables.includes('agent_tasks') && tables.includes('agent_sessions')){
     const sessions=new Set(load('agent_sessions').map(s=>s.id));
     for(const task of load<{id:string;sessionId:string}>('agent_tasks'))
       if(!sessions.has(task.sessionId)) report('agent_tasks',task.id,'所属会话不存在');
+    for(const [table,field] of [['agent_reading_notes','taskId'],['agent_proposal_parts','task']] as const){
+      if(!tables.includes(table)) continue;
+      const missing=db.prepare(`SELECT DISTINCT p.${field} FROM ${table} p
+        LEFT JOIN agent_tasks t ON t.id=p.${field} WHERE t.id IS NULL`).pluck().all();
+      for(const key of missing) report(table,String(key),'所属任务不存在','断点或候选无法通过原任务恢复');
+    }
   }
   return {version,issues};
 }
