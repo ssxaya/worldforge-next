@@ -225,9 +225,13 @@ export class WorkspaceReads {
     })();
   }
 
+  ownedObject(worldId:string,id:string) {
+    return this.first<ContentObject>('SELECT data FROM core_objects WHERE worldId=? AND id=?', worldId, id);
+  }
+
   entry(worldId: string, id: string): EntryDetail {
     return this.db.transaction(() => {
-      const object = this.first<ContentObject>('SELECT data FROM core_objects WHERE worldId=? AND id=?', worldId, id);
+      const object = this.ownedObject(worldId,id);
       if (!object) notFound('此世界中没有该条目。');
       const definitions = this.rows<Definition>("SELECT data FROM core_definitions WHERE scope IN ('global',?) ORDER BY id", worldId);
       const resources = this.rows<Resource>("SELECT data FROM core_resources WHERE worldId=? UNION SELECT r.data FROM core_resources r JOIN core_references x ON x.targetId=r.id WHERE x.ownerId=? AND x.kind='resource'", worldId, id);
@@ -328,6 +332,11 @@ export class WorkspaceReads {
     return (this.db.prepare(`SELECT x.ownerId FROM core_references x JOIN core_objects o ON o.id=x.ownerId
       JOIN core_definitions d ON d.id=x.fieldId, json_each(d.data,'$.marks') m
       WHERE x.targetId=? AND x.kind='resource' AND o.worldId=? AND m.value='body' ORDER BY x.ownerId LIMIT 1`).get(id, worldId) as { ownerId: string } | undefined)?.ownerId;
+  }
+
+  resourceOwnerObjects(worldId:string,id:string) {
+    return this.rows<ContentObject>(`SELECT o.data FROM core_objects o WHERE o.worldId=? AND o.id IN
+      (SELECT x.ownerId FROM core_references x WHERE x.targetId=? AND x.kind='resource') ORDER BY o.id`,worldId,id);
   }
 
   resourceReferenceOwners(worldId: string, id: string) {

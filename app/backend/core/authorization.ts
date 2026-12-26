@@ -79,7 +79,7 @@ export const targetKey = (target: Target) => canonical(target);
 const requirement = (operation: Requirement['operation'], target?: Target): Requirement => ({ key: `${operation}:${target ? targetKey(target) : '*'}`, operation, ...(target ? { target } : {}) });
 /** Use actual prepared differences, including indirect relation/configuration changes. */
 export function requirements(task: AgentTask, changes: Difference[], before: WorkspaceState, after: WorkspaceState): Requirement[] {
-  const result = task.reads.map(target => requirement('read', target));
+  const result = readRequirements(task.reads);
   const affectedDefinitions = new Set<string>();
   for (const diff of changes) {
     if (diff.collection === 'worlds') continue;
@@ -108,7 +108,10 @@ export function hasActiveProtection(item: Requirement, protections: Protection[]
   const target = item.target;
   return item.operation !== 'read' && Boolean(target && protections.some(protection => protection.enabled && matches(protection.target, target)));
 }
-export function missingPermissions(task: AgentTask, all: Requirement[], protections: Protection[], sessionAllows: (item: Requirement) => boolean = () => false, readState?: WorkspaceState): Requirement[] {
+export function readRequirements(targets: Target[]) {
+  return targets.map(target => requirement('read',target));
+}
+export function missingPermissions(task: AgentTask, all: Requirement[], protections: Protection[], sessionAllows: (item: Requirement) => boolean = () => false, readState?: Pick<WorkspaceState,'objects'>): Requirement[] {
   const result: Requirement[] = [];
   const grants = new Set(task.grants);
   for (const r of all) {

@@ -1136,7 +1136,7 @@ for (const count of [0,2,11,51]) test('无引用聊天与正文无命中成本�
     assert.ok(!reply.coverage?.some(page=>page.ids.length || page.partial));
     assert.doesNotMatch(f.sent.join(''),/银戒只出现在另一个世界|青铜暗纹/);
     assert.equal(f.repo.read().revision,baseline);
-    assert.ok(reads.length<=count+1);
+    assert.equal(reads.length,0);
   } finally { await f.close(); }
 });
 

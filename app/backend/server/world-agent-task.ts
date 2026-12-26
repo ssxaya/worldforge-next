@@ -3,7 +3,8 @@ import {runWorldReview,type ReviewNotes} from './world-review.ts';
 import { wikiAccess } from './wiki-agent.ts';
 import type { AgentTask, Requirement, Target } from '../../contracts/collaboration.ts';
 import type { WorldAgentWork, WorldEvidence, WorldSource } from '../../contracts/world-agent.ts';
-import { missingPermissions, requirements } from '../core/authorization.ts';
+import { missingPermissions, readRequirements } from '../core/authorization.ts';
+import type { WorkspaceState } from '../../contracts/workspace.ts';
 import { AppError } from '../core/errors.ts';
 import type { CreationModel } from './creation-model.ts';
 import { askWorldAgent, evidencePosition } from './world-agent.ts';
@@ -33,10 +34,10 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
       sessionEligible:task.policy?.permissions.read !== 'deny'});
     throw new AppError('PERMISSION_REQUIRED','需要授权查询当前世界。',403);
   }
-  function readAllowed(targets: Target[], versionScope: string, state = workspace.read(false), probe = false) {
+  function readAllowed(targets: Target[], versionScope: string, state: Pick<WorkspaceState,'objects'>, probe = false) {
     signal.throwIfAborted();
     const task = currentTask();
-    const needed = requirements({ ...task, command: undefined, reads: targets }, [], state, state)
+    const needed = readRequirements(targets)
       .map(item => ({ ...item, key: `${item.key}:${versionScope}` }));
     const missing = missingPermissions(task, needed, protections(), () => canRead(task), state);
     if (!probe) for (const item of missing) pending.set(item.key, { ...item, sessionEligible: !item.protection && task.policy?.permissions.read !== 'deny' });
@@ -46,9 +47,9 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
   function sourceAllowed(source: WorldSource, probe = false) {
     reader.current(source);
     if (!probe) reviewed.set(source.resourceId, source);
-    const owners = workspace.queries.resourceReferenceOwners(worldId, source.resourceId);
-    const targets: Target[] = [{ kind: 'resource', id: source.resourceId }, ...owners.map(id => ({ kind: 'object' as const, id }))];
-    const allowed = readAllowed(targets, `resource:${source.resourceId}:v${source.version}`, undefined, probe);
+    const objects = workspace.queries.resourceOwnerObjects(worldId, source.resourceId);
+    const targets: Target[] = [{ kind: 'resource', id: source.resourceId }, ...objects.map(({id}) => ({ kind: 'object' as const, id }))];
+    const allowed = readAllowed(targets, `resource:${source.resourceId}:v${source.version}`, {objects}, probe);
     if (allowed && !probe) seen.set(source.resourceId, source);
     return allowed;
   }

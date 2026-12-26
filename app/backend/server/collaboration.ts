@@ -503,17 +503,17 @@ export class Collaboration {
     let work: WorldAgentWork, title: string;
     if (action.type === 'task.world-agent') {
       const reader = new WorldEvidenceReader(this.workspace, worldId);
-      for (const source of sources) reader.current(source);
-      const state = this.workspace.read(false);
+      const limit=action.request.reviewLimit;
+      for (const source of sources) {
+        const resource=reader.current(source);
+        if(limit && !resource.space) fail('MODEL_INVALID','逐份核对只接受当前空间文件。',422);
+      }
       for (const entry of action.request.objects) {
-        const object = state.objects.find(row => row.id === entry.id && row.worldId === worldId);
+        const object = this.workspace.queries.ownedObject(worldId,entry.id);
         if (!object) fail('NOT_FOUND', '当前世界没有此引用条目。', 404);
         if (objectVersion(object) !== entry.version) fail('VERSION_CONFLICT', '引用条目已变更，请重新加入引用。');
       }
       title = action.request.prompt.slice(0, 60);
-      const limit=action.request.reviewLimit;
-      if(limit&&sources.some(s=>!state.resources.some(r=>r.id===s.resourceId&&r.worldId===worldId&&r.space)))
-        fail('MODEL_INVALID','逐份核对只接受当前空间文件。',422);
       work = { executor: 'agents-sdk-v1', modelIdentity: provider.identity, request: action.request,
         ...(limit?{review:{limit,used:0,done:[],waiting:[],excluded:[]}}:{}) };
     } else {
