@@ -1168,6 +1168,59 @@ for (const count of [0,2,11,51]) test('无引用聊天与正文无命中成本�
   } finally { await f.close(); }
 });
 
+test('51 份资料首尾命中与第二页不随另一世界一万条对象扩大读取', async t => {
+  const f = await queryFixture('allow', '法师塔简介');
+  try {
+    const first = '00000000-0000-4000-8000-000000000001';
+    const last = 'ffffffff-ffff-4fff-bfff-ffffffffffff';
+    const ids = [first, ...Array.from({length:46}, () => crypto.randomUUID()), last];
+    f.repo.execute(command(f.repo.read(), f.worldId, ids.map((id, i) => ({
+      type:'resource.put', id, worldId:f.worldId, path:'资料/海图'+i+'.md', mime:'text/markdown',
+      content:encodeText(id === first ? '渡口。'.repeat(4) : id === last ? '渡口。' : '航道。'),
+    }))));
+    f.protect('resource', f.protectedId);
+    const samples = [];
+    for (const background of [0, 10000]) {
+      for (let i = 0; i < background; i += 1000) {
+        f.repo.execute({operationId:crypto.randomUUID(), baseRevision:f.reader.revision(), worldId:f.otherWorld,
+          changes:Array.from({length:1000}, () => ({
+            type:'object.create', id:crypto.randomUUID(), worldId:f.otherWorld, kind:'entry', fields:{},
+          }))});
+      }
+      const reads = t.mock.method(f.repo, 'read');
+      const owners = t.mock.method(f.repo.queries, 'resourceOwnerObjects');
+      const sources = t.mock.method(f.repo.queries, 'ownedResources');
+      const statements = t.mock.method(f.store.db, 'prepare');
+      const start = f.sent.length;
+      const heap = process.memoryUsage().heapUsed;
+      for (const offset of [0, 4]) f.replies.push(() => toolCall('page'+offset, 'query_text', {...textPage, offset}));
+      f.replies.push(() => frame({content:'已核对。'}, 'stop'));
+      const reply = await f.complete();
+      const heapDelta = process.memoryUsage().heapUsed - heap;
+      const sent = f.sent.slice(start);
+      const sample = {
+        fullReads:reads.mock.callCount(),
+        coreReads:statements.mock.calls.filter(c => /FROM core_(objects|resources|references|resource_versions)\b/i.test(String(c.arguments[0]))).length,
+        protections:statements.mock.calls.filter(c => String(c.arguments[0]).includes('agent_protections')).length,
+        owners:owners.mock.calls.reduce((n,c) => n + (c.result?.length ?? 0), 0),
+        sources:sources.mock.calls.map(c => c.result?.length),
+        requests:sent.length, bytes:Buffer.byteLength(sent.join('')),
+      };
+      t.mock.restoreAll();
+      // Polling and initial text indexing vary. Compare workspace reads, report total prepares separately.
+      t.diagnostic(JSON.stringify({background, heapDelta, statements:statements.mock.callCount(), ...sample}));
+      assert.deepEqual(reply.coverage?.map(c => c.next), [4, null]);
+      assert.deepEqual(reply.evidence.map(e => e.resourceId), [first, first, first, first, last]);
+      assert.doesNotMatch(sent.join(''), /青铜暗纹|银戒只出现在另一个世界/);
+      assert.equal(sample.fullReads, 0);
+      assert.deepEqual(sample.sources, [51, 51]);
+      assert.equal(sample.requests, 3);
+      samples.push(sample);
+    }
+    assert.deepEqual(samples[1], samples[0]);
+  } finally { await f.close(); }
+});
+
 test('query_wiki 只在可读结果内翻页，组合零值、否和有向关系，排除未知、同名和反向', async () => {
   const f = await queryFixture();
   try {
