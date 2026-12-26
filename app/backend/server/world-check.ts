@@ -9,6 +9,11 @@ import { runTextAgent } from './agent-runtime.ts';
 import type { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorkspaceRepository } from './workspace.ts';
 
+// A narrow correction must not consume surrounding sentences, even with unique coordinates.
+function exceedsSentence(text:string) {
+  return /(?:[。！？!?；;]|\.(?=\s)|[\r\n])\s*[^。！？!?；;”’"』」\s]/u.test(text.trim());
+}
+
 const interpretation = z.object({
   conclusion: z.enum(['consistent', 'conflict', 'uncertain']),
   explanation: z.string().trim().min(1).max(1200),
@@ -75,6 +80,12 @@ export async function runWorldCheck(request: WorldCheckRequest, reader: WorldEvi
   }
   const summary = parsed.conclusion === 'conflict' ? '可能存在设定分歧' : '暂未发现这两处说法冲突';
   const change=suggestion && evidence[suggestion.evidenceIndex] ? suggestion : undefined;
+  if(change && change.replacement===evidence[change.evidenceIndex]!.excerpt) {
+    return [...findings,{rule:'meaning',message:summary+'。'+parsed.explanation+' 建议与所选原文相同，已取消该修改。',coverage,evidence}];
+  }
+  if(change && exceedsSentence(evidence[change.evidenceIndex]!.excerpt)) {
+    return [...findings,{rule:'meaning',message:summary+'。'+parsed.explanation+' 修改范围跨越多句，请缩小选段后重新检查。',coverage,evidence}];
+  }
   return [...findings,{rule:'meaning',message:summary+'。'+parsed.explanation,coverage,evidence,choices,suggestion:change}];
 }
 
@@ -88,7 +99,7 @@ export function prepareCheckEdit(workspace: WorkspaceRepository, item: WorldEvid
   if (saved.chunked && saved.chunked > 1_000_000) throw new AppError('MODEL_INVALID','大型原件请在空间上传修订版，保留当前版本。',422);
   const original = saved.chunked ? { ...saved, chunked:undefined, content:workspace.blobs.bytes(item.worldId,saved.hash).toString('base64') } : saved;
   const text = resourceText({ ...state, resourceVersions: [original] }, item.resourceId, item.version);
-  if (text.slice(item.start, item.end) !== item.excerpt) throw new AppError('VERSION_CONFLICT', '引文已变更，请重新检查。', 409);
+  if (exceedsSentence(item.excerpt) || text.slice(item.start, item.end) !== item.excerpt) throw new AppError('VERSION_CONFLICT', '引文已变更，请重新检查。', 409);
   if (replacement === item.excerpt) throw new AppError('MODEL_INVALID', '替换文字与原文相同。', 422);
   return { operationId, baseRevision: state.revision, worldId: item.worldId,
     changes: [{ type: 'resource.put', id: resource.id, worldId: item.worldId, path: resource.path, space: true, mime: saved.mime,
@@ -108,6 +119,8 @@ export function checkBasis(workspace:WorkspaceRepository,parent:import('../../co
   if (!finding?.coverage || finding.rule!=='meaning' || finding.suggestion?.evidenceIndex!==edit.evidenceIndex || !item || !evidence ||
       new Set(evidence.map(e=>e.resourceId)).size<2)
     throw new AppError('TASK_STATE','缺少可核对的修改依据，请重新检查。',409);
+  if(exceedsSentence(item.excerpt) || finding.suggestion.replacement===item.excerpt)
+    throw new AppError('TASK_STATE','原建议不适合直接修改，请重新检查。',409);
   const start=edit.start ?? item.start;
   if (finding.choices ? !finding.choices.some(c=>c.start===edit.start) : start!==item.start)
     throw new AppError('TASK_STATE','请先选择正确的引文位置。',409);

@@ -481,6 +481,8 @@ test('resolved checks share one durable result and confirmed edits reconcile aft
     service.action(edit);
     const waiting = await waitFor(service, editId, 'waiting');
     assert.equal(waiting.command?.operationId, editId);
+    // An unrelated world revision should not invalidate verified, unchanged evidence.
+    f.repo.execute(newWorld(f.repo.read(),'无关的航海录','').command);
     assert.equal(service.read().tasks.find(item => item.id === editId)?.command, undefined);
     service.action({ type: 'task.approve', id: editId, expectedVersion: waiting.version });
     await waitFor(service, editId, 'interrupted');
@@ -1937,9 +1939,9 @@ test('check edits require a disambiguated excerpt, current support and an active
   const target=crypto.randomUUID(),sessionId=crypto.randomUUID();
   const put=(id:string,path:string,text:string)=>repo.execute(command(repo.read(),worldId,[{type:'resource.put',worldId,id,path,mime:'text/markdown',content:encodeText(text)}]));
   put(target,'年份.md','甲年驻守。乙年驻守。'+'海'.repeat(6000));
-  let conclusion='conflict';
+  let conclusion='conflict',quote='驻守',suggestionTarget=0;
   const model=new CreationModel(undefined,{baseUrl:'http://127.0.0.1:1234',apiKey:'',model:'fixture'},async()=>frame({content:JSON.stringify({
-    conclusion,explanation:'年月不同',citations:[{index:0,quote:'驻守'},{index:1,quote:claim}],suggestion:{evidenceIndex:0,replacement:'离开'}
+    conclusion,explanation:'年月不同',citations:[{index:0,quote},{index:1,quote:claim}],suggestion:{evidenceIndex:suggestionTarget,replacement:suggestionTarget?claim:'离开'}
   })},'stop'));
   const service=new Collaboration(f.store.db,repo,undefined,model);
   try{
@@ -1965,6 +1967,14 @@ test('check edits require a disambiguated excerpt, current support and an active
     assert.deepEqual(finding.choices?.map(c=>c.start),[2,7]);
     assert.equal(finding.coverage?.[0]?.end,6000);
     assert.equal(finding.coverage?.[0]?.size,6010);
+    quote='甲年驻守。乙年驻守。';
+    const wide=await check();
+    assert.equal(wide.finding.suggestion,undefined);
+    assert.throws(()=>service.action({type:'task.check-apply',id:crypto.randomUUID(),edit:{checkId:wide.task.id,findingIndex:0,evidenceIndex:0,replacement:'乙年离开。'}}),/依据/);
+    quote='驻守';
+    suggestionTarget=1;
+    assert.equal((await check()).finding.suggestion,undefined);
+    suggestionTarget=0;
     conclusion='consistent';
     assert.equal((await check()).finding.suggestion,undefined);
     service.action({type:'task.check-decision',id:task.id,expectedVersion:task.version,decision:'dismiss'});

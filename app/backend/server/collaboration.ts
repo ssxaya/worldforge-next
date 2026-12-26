@@ -549,6 +549,13 @@ export class Collaboration {
       const basis=checkBasis(this.workspace,parent,task.checkEdit);
       if(parent.sessionId!==task.sessionId || basis.reads.some(r=>!task.reads.some(t=>t.kind===r.kind && t.id===r.id)))
         fail('VERSION_CONFLICT','检查所需的读取范围已变化，请重新检查。');
+      if(task.command && task.command.baseRevision!==before.revision){
+        const fresh=prepareCheckEdit(this.workspace,basis.target,task.checkEdit.replacement,task.id);
+        if(canonical(fresh)!==canonical({...task.command,baseRevision:before.revision}))
+          fail('VERSION_CONFLICT','检查目标已有变化，请重新检查。');
+        this.putTask(id,{command:fresh});
+        task=this.task(id);
+      }
     }
     if (task.wikiEdit) this.checkRevisionOwner(task);
     if (task.wikiEdit && !task.wikiEdit.selectedIds) {
