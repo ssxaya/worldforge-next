@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx'
 import type { CreationDraft } from "@/hooks/use-creation-chat"
 import { useRef, useState } from "react"
 import { BookOpen, FileText, Search } from "lucide-react"
@@ -44,7 +45,12 @@ export function WorkspaceSearch({
 }) {
   const [input, setInput] = useState("")
   const [field, setField] = useState("")
-  const [submitted, submit] = useState<{ input: string; field: string }>()
+  const {t}=useLanguage()
+  const [submitted, submit] = useState<{ input: string; field: string; offset?:number; revision?:number }>()
+  function highlight(text:string){
+    const at=text.toLowerCase().indexOf(query.toLowerCase())
+    return at<0?text:<>{text.slice(0,at)}<mark>{text.slice(at,at+query.length)}</mark>{text.slice(at+query.length)}</>
+  }
   const toComposer = useRef(false)
   const sample = world.id === sampleWorld.id
   const query = !formal ? input.trim().toLocaleLowerCase() : submitted?.field ? submitted.input : submitted?.input.trim() ?? ""
@@ -71,13 +77,13 @@ export function WorkspaceSearch({
   const definitions = useWorkspaceRead(open && formal ? world.id : "", () => api.entry(world.id, world.id,true))
   const fieldName = definitions.data?.definitions.find(d => d.id === field)?.name
   const question = fieldName ? '请查找「' + fieldName + '」为「' + input + '」的条目，并列出依据。' : input.trim()
-  const live = useWorkspaceRead(open && formal && world.id && query ? JSON.stringify([world.id, query, submitted?.field]) : "",
-    () => api.search(world.id, query, submitted?.field || undefined))
+  const live = useWorkspaceRead(open && formal && world.id && query ? JSON.stringify([world.id,query,submitted?.field,submitted?.offset,submitted?.revision]) : "",
+    () => api.search(world.id, query, submitted?.field || undefined,submitted?.offset,submitted?.revision))
   const results = !formal ? [...entries, ...files].filter(({ title, text }) =>
     `${title} ${text}`.toLocaleLowerCase().includes(query)
   ) : (live.data?.matches ?? []).map(match => ({
     title: match.title, subtitle: match.source,
-    href: pathFor(world.id, match.kind === "entry" ? "wiki" : "space", match.id),
+    href: pathFor(world.id, match.kind === "entry" ? "wiki" : "space", match.id,match.version,match.start!==undefined && match.end!==undefined?{start:match.start,end:match.end}:undefined),
     icon: match.kind === "entry" ? BookOpen : FileText,
     match,
   }))
@@ -127,8 +133,9 @@ export function WorkspaceSearch({
             />
           </div>
           {formal && world.id && <>
+            <small>{t('searchFieldTypes')}</small>
             <SettingsSelect label="按字段精确查找" value={field} onChange={setField} options={[
-              { value: "", label: "所有内容" }, ...(definitions.data?.definitions.filter(item => !item.system)
+              { value: "", label: "所有内容" }, ...(definitions.data?.definitions.filter(item => !item.system && ['text','choice','number','boolean'].includes(item.type))
                 .map(item => ({ value: item.id, label: item.name })) ?? []),
             ]} />
             <div className="flex flex-wrap items-center gap-2">
@@ -160,7 +167,7 @@ export function WorkspaceSearch({
                 <span className="asset-folder">{subtitle}</span>
               </Button>
               {match && quote && <Button type="button" size="sm" variant="ghost" aria-label="加入引用" aria-describedby={`search-result-${match.id}`} onClick={() => { quote(match); close() }}>引用</Button>}</div>
-              {match?.excerpt && <p className="px-2 pb-1 text-xs text-muted-foreground">{match.excerpt}</p>}
+              {match?.excerpt && <p className="px-2 pb-1 text-xs text-muted-foreground">{highlight(match.excerpt)}</p>}
               </div>
             ))
           ) : (
@@ -168,6 +175,11 @@ export function WorkspaceSearch({
               {query ? "没有匹配结果。" : "暂无可搜索的条目或资料。"}
             </p>
           )}
+          {!!live.data?.skipped && <p>{t('searchExcluded',{count:live.data.skipped})}</p>}
+          {submitted && live.data && <div>
+            {!!submitted.offset && <Button type="button" onClick={()=>submit({...submitted,offset:Math.max(0,(submitted.offset??0)-60)})}>{t('searchBack')}</Button>}
+            {!!live.data.next && <Button type="button" onClick={()=>submit({...submitted,offset:live.data!.next!,revision:live.data!.revision})}>{t('searchNext')}</Button>}
+          </div>}
         </div>
       </DialogContent>
     </Dialog>

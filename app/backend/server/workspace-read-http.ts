@@ -1,3 +1,4 @@
+import {AppError} from '../core/errors.ts';
 import type { SpaceIndex } from './space-index.ts';
 import { z } from 'zod';
 import { API } from '../../contracts/api.ts';
@@ -17,19 +18,29 @@ export async function readWorkspaceRoute(url: URL, reads: WorkspaceReads, index:
     const field = url.searchParams.get('field');
     const input = url.searchParams.get('q');
     const query = z.string().min(1).max(250).parse(field === null ? input?.trim() : input);
-    if (field !== null) return reads.search(worldId, query, id.parse(field));
-    const result = reads.search(worldId,query);
-    if (result.matches.length < 60) {
-      const found = new Set(result.matches.map(item => item.id));
-      for (const file of reads.files(worldId).files) {
-        if (found.has(file.id) || !file.bytes && !/\.(docx|pdf)$/i.test(file.path)) continue;
-        const hit = await index.find({worldId,resourceId:file.id,version:file.version},query);
-        if (hit && reads.ownedResource(worldId,file.id)?.version === file.version)
-          result.matches.push({kind:'file',id:file.id,title:file.path,source:'空间原文',excerpt:hit});
-        if (result.matches.length >= 60) break;
+    const offset=z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER-61).parse(url.searchParams.get('offset')??0);
+    const revision=reads.revision();
+    const stale=()=>{throw new AppError('VERSION_CONFLICT','资料已更新，请重新搜索。',409)};
+    if(offset && url.searchParams.get('revision')!==String(revision)) stale();
+    const limit=offset+61;
+    const {matches}=reads.search(worldId,query,field===null?undefined:id.parse(field),limit);
+    let skipped=0;
+    if(field===null && matches.length<limit){
+      const found=new Set(matches.filter(m=>m.kind==='file').map(m=>m.id));
+      for(const file of reads.files(worldId).files){
+        if(found.has(file.id)) continue;
+        if(!file.bytes && !/\.(docx|pdf)$/i.test(file.path)){
+          if(!/\.(txt|md|markdown)$/i.test(file.path)) skipped++;
+          continue;
+        }
+        const hit=await index.find({worldId,resourceId:file.id,version:file.version},query);
+        if(reads.revision()!==revision) stale();
+        if(hit===null) skipped++;
+        if(hit) matches.push({kind:'file',id:file.id,title:file.path,version:file.version,source:'空间原文',...hit});
+        if(matches.length>=limit) break;
       }
     }
-    return result;
+    return {matches:matches.slice(offset,offset+60),revision,skipped,next:matches.length>=limit?offset+60:null};
   }
   if (section === 'entries' && target) {
     const entryId = id.parse(target);

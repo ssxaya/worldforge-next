@@ -133,14 +133,14 @@ export class SpaceIndex {
     let file: Source;
     try { file = await this.ensure(ref); }
     catch (error) {
-      if (error instanceof AppError && ['MODEL_SOURCE_FORMAT','NOT_FOUND'].includes(error.code)) return;
+      if (error instanceof AppError && ['MODEL_SOURCE_FORMAT','NOT_FOUND'].includes(error.code)) return null;
       throw error;
     }
     const needle = query.toLowerCase();
     for (let offset = 0; offset < file.size; offset += 65536) {
       const text = this.read(file,offset,offset+65536+query.length);
       const pos = text.toLowerCase().indexOf(needle);
-      if (pos >= 0) return this.read(file,Math.max(0,offset+pos-36),offset+pos+query.length+64);
+      if (pos >= 0) return {start:offset+pos,end:offset+pos+query.length,excerpt:this.read(file,Math.max(0,offset+pos-36),offset+pos+query.length+64)};
       if (offset % 1048576 === 0) await tick();
     }
   }

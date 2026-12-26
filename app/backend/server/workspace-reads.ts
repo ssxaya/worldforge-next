@@ -375,31 +375,38 @@ export class WorkspaceReads {
     return this.first<ResourceVersion>('SELECT data FROM core_resource_versions WHERE id=? AND version=?', id, version) ?? notFound('该资源版本不存在。');
   }
 
-  search(worldId: string, query: string, fieldId?: string): WorldSearch {
+  search(worldId: string, query: string, fieldId?: string, limit=60): WorldSearch {
     return this.db.transaction(() => {
       this.world(worldId);
       const matches = new Map<string, SearchMatch>();
       const needle = query.toLowerCase();
-      const record = (kind: SearchMatch['kind'], id: string, title: string, source: string, value: string) => {
+      const record = (kind: SearchMatch['kind'], id: string, title: string, source: string, value: string, version?:number) => {
         const position = value.toLowerCase().indexOf(needle);
         const key = kind + ':' + id;
-        if (position !== -1 && !matches.has(key) && matches.size < 60) {
-          matches.set(key, { kind, id, title, source, excerpt: value.slice(Math.max(0, position - 36), position + query.length + 64) });
+        if (position !== -1 && !matches.has(key) && matches.size < limit) {
+          matches.set(key, { kind, id, title, source, ...(version?{version,start:position,end:position+query.length}:{}), excerpt: value.slice(Math.max(0, position - 36), position + query.length + 64) });
         }
       };
       if (fieldId) {
         const field = this.first<Definition>("SELECT data FROM core_definitions WHERE id=? AND scope IN ('global',?)", fieldId, worldId);
-        if (!field || !['text', 'choice'].includes(field.type)) return { matches: [] };
-        const rows = (indexedField(field)
-          ? this.db.prepare('SELECT d.id,d.title,t.value FROM core_field_search t JOIN core_directory d ON d.id=t.objectId WHERE t.worldId=? AND t.fieldId=? AND t.value=? ORDER BY d.title,d.id LIMIT 60').all(worldId, fieldId, query)
-          : this.db.prepare("SELECT DISTINCT d.id,d.title,v.value FROM core_objects o JOIN core_directory d ON d.id=o.id, json_each(o.data,?) v WHERE o.worldId=? AND d.kind!='world' AND v.type='text' AND v.value=? ORDER BY d.title,d.id LIMIT 60").all('$.fields."' + fieldId + '"', worldId, query)
-        ) as { id: string; title: string; value: string }[];
-        for (const row of rows) record('entry', row.id, row.title, 'Wiki 字段', row.value);
-        return { matches: [...matches.values()] };
+        if (!field) return {matches:[]};
+        const numeric=field.type==='number', flag=field.type==='boolean';
+        if(!numeric&&!flag&&!['text','choice'].includes(field.type))
+          throw new AppError('MODEL_INVALID','暂不支持按此字段类型精确搜索。',422);
+        if(numeric && (!query.trim() || !Number.isFinite(Number(query))) ||
+          flag && !['true','false','是','否'].includes(query.trim().toLowerCase()))
+          throw new AppError('MODEL_INVALID',numeric?'请输入有效数字。':'请输入 true、false、是或否。',422);
+        const key=numeric?Number(query):flag?Number(['true','是'].includes(query.trim().toLowerCase())):query;
+        const types=numeric?"('integer','real')":flag?"('true','false')":"('text')";
+        const rows = (!numeric && !flag && indexedField(field)
+          ? this.db.prepare('SELECT DISTINCT d.id,d.title FROM core_field_search t JOIN core_directory d ON d.id=t.objectId WHERE t.worldId=? AND t.fieldId=? AND t.value=? ORDER BY d.title,d.id LIMIT ?').all(worldId,fieldId,key,limit)
+          : this.db.prepare("SELECT DISTINCT d.id,d.title FROM core_objects o JOIN core_directory d ON d.id=o.id, json_each(o.data,?) v WHERE o.worldId=? AND d.kind!='world' AND v.type IN "+types+" AND v.value=? ORDER BY d.title,d.id LIMIT ?").all('$.fields."'+fieldId+'"',worldId,key,limit)
+        ) as {id:string;title:string}[];
+        return {matches:rows.map(row=>({...row,kind:'entry' as const,source:'Wiki 字段',excerpt:flag?String(Boolean(key)):String(key)}))};
       }
       const entries = this.directory(worldId).entries.filter(entry => entry.kind !== 'world');
       for (const entry of entries) record('entry', entry.id, entry.title, 'Wiki 标题', entry.title);
-      const values = this.db.prepare('SELECT d.id,d.title,t.value FROM core_field_search t JOIN core_directory d ON d.id=t.objectId WHERE t.worldId=? ORDER BY d.id').iterate(worldId) as Iterable<{ id: string; title: string; value: string }>;
+      const values = this.db.prepare('SELECT d.id,d.title,t.value FROM core_field_search t JOIN core_directory d ON d.id=t.objectId WHERE t.worldId=? ORDER BY d.id,t.fieldId,t.value').iterate(worldId) as Iterable<{ id: string; title: string; value: string }>;
       for (const row of values) record('entry', row.id, row.title, 'Wiki 字段', row.value);
       const definitions = this.rows<Definition>("SELECT data FROM core_definitions WHERE scope IN ('global',?) ORDER BY id", worldId);
       const scoped = this.rows<ContentObject>("SELECT data FROM core_objects WHERE worldId=? AND json_extract(data,'$.fields.\"sys.kind\"[0]') != 'world'", worldId);
@@ -415,7 +422,7 @@ export class WorkspaceReads {
         try { return resourceText({ ...state, resourceVersions: [saved] }, id, version); } catch { return ''; }
       };
       for (const object of scoped) {
-        if (matches.size >= 60) break;
+        if (matches.size >= limit) break;
         if (matches.has('entry:' + object.id)) continue;
         for (const [field, values] of Object.entries(object.fields)) {
           if (!field.startsWith('sys.')) for (const value of values) if (typeof value === 'string') record('entry', object.id, titleOf(state, object), 'Wiki 字段', value);
@@ -428,10 +435,10 @@ export class WorkspaceReads {
         }
       }
       for (const resource of resources) {
-        if (matches.size >= 60) break;
+        if (matches.size >= limit) break;
         if (!resource.space) continue;
         record('file', resource.id, resource.path, '空间资料', resource.path);
-        if (!matches.has('file:' + resource.id)) record('file', resource.id, resource.path, '空间原文', text(resource.id, resource.version, resource.path));
+        if (!matches.has('file:' + resource.id)) record('file', resource.id, resource.path, '空间原文', text(resource.id, resource.version, resource.path),resource.version);
       }
       return { matches: [...matches.values()] };
     })();

@@ -4,6 +4,10 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  "searchNext":"下一页",
+  "searchBack":"上一页",
+  "searchExcluded":"已跳过 {count} 份无法检索的原文",
+  "searchFieldTypes":"精确查找支持文字、选项、数字和布尔值（是或否）。",
   "pickField":"选择同名字段",
   "fieldMode":"已有值的处理方式",
   "appendValue":"保留并追加",
@@ -141,6 +145,10 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  "searchNext":"Next",
+  "searchBack":"Previous",
+  "searchExcluded":"Skipped {count} unsearchable files",
+  "searchFieldTypes":"Exact lookup supports text, choices, numbers and booleans (true or false).",
   "pickField":"Choose a field",
   "fieldMode":"Existing values",
   "appendValue":"Keep and append",

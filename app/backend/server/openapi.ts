@@ -88,9 +88,12 @@ export const openApiDocument = {
     [API.fileVersions]: { get: scopedRead(API.fileVersions, '读取一个资源的版本目录', z.object({ versions: z.array(versionInfo) })) },
     [API.fileVersion]: { get: scopedRead(API.fileVersion, '按资源身份及版本读取原始内容', workspace.shape.state.shape.resourceVersions.element) },
     [API.worldSearch]: { get: scopedRead(API.worldSearch, '搜索单个世界的条目、正文和空间资料，最多返回60个结果', z.object({
-      matches: z.array(z.object({ kind: z.enum(['entry', 'file']), id, title: z.string(), source: z.string(), excerpt: z.string() })),
+      revision:z.int(),next:z.int().nullable(),skipped:z.int(),
+      matches: z.array(z.object({ kind: z.enum(['entry', 'file']), id, title: z.string(), source: z.string(), excerpt: z.string(),version:z.int().optional(),start:z.int().optional(),end:z.int().optional() })),
     }), [
       { name: 'q', in: 'query', required: true, schema: { type: 'string', minLength: 1, maxLength: 250 } },
+      { name:'offset',in:'query',required:false,schema:{type:'integer',minimum:0} },
+      { name:'revision',in:'query',required:false,schema:{type:'integer',minimum:0} },
       { name: 'field', in: 'query', required: false, schema: { type: 'string', format: 'uuid' } },
     ]) },
     [API.commands]: { post: endpoint('一次整体应用命令，相同操作编号和负载返回原收据', receipt, commandSchema) },

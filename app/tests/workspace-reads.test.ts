@@ -251,3 +251,41 @@ test('a copied v2 database backfills directory edges, historical versions and sp
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+import {readWorkspaceRoute} from '../backend/server/workspace-read-http.ts';
+import type {WorldSearch} from '../contracts/workspace-read.ts';
+test('字段精确查找保留零、假和空格，普通搜索能翻到第61项并检测版本变化',async t=>{
+  const db=new Database(':memory:');
+  t.after(()=>db.close());
+  const repo=new WorkspaceRepository(db);
+  const world=newWorld(repo.read(),'南港','');
+  repo.execute(world.command);
+  const id=world.worldId,entry=newObject(repo.read(),id,'领航员','entry');
+  repo.execute(entry.command);
+  const age=crypto.randomUUID(),missing=crypto.randomUUID(),home=crypto.randomUUID();
+  repo.execute(command(repo.read(),id,[
+    {type:'definition.put',definition:{id:age,name:'年龄',type:'number',marks:[],constraints:{}}},
+    {type:'definition.put',definition:{id:missing,name:'失踪',type:'boolean',marks:[],constraints:{}}},
+    {type:'definition.put',definition:{id:home,name:'籍贯',type:'text',marks:[],constraints:{}}},
+    {type:'object.update',id:entry.id,set:{[age]:[0],[missing]:[false],[home]:[' 远湾 ']}},
+    ...Array.from({length:61},(_,i)=>({type:'resource.put' as const,worldId:id,id:crypto.randomUUID(),space:true,path:'灯塔'+i+'.txt',mime:'text/plain',content:encodeText('海上晨雾')}))
+  ]));
+  const search=(q:string)=>readWorkspaceRoute(new URL('http://localhost/api/core/worlds/'+id+'/search?'+q),repo.queries,repo.index) as Promise<WorldSearch>;
+  for(const [field,value] of [[age,'0'],[missing,'false'],[home,' 远湾 ']] as const) {
+    assert.deepEqual((await search('field='+field+'&q='+encodeURIComponent(value))).matches.map(m=>m.id),[entry.id]);
+  }
+  assert.equal((await search('field='+home+'&q=远湾')).matches.length,0);
+  assert.equal((await search('field='+missing+'&q=true')).matches.length,0);
+  const first=await search('q=灯塔');
+  assert.equal(first.matches.length,60);
+  assert.equal(first.next,60);
+  const page='q=灯塔&offset=60&revision='+first.revision;
+  const second=await search(page);
+  assert.equal(second.next,null);
+  assert.equal(new Set([...first.matches,...second.matches].map(m=>m.id)).size,61);
+  const hit=(await search('q=晨雾')).matches[0];
+  assert.deepEqual([hit?.version,hit?.start,hit?.end],[1,2,4]);
+  repo.execute(newObject(repo.read(),id,'船长','entry').command);
+  await assert.rejects(search(page),/重新搜索/);
+});

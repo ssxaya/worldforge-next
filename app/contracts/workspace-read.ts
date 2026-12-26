@@ -31,5 +31,5 @@ export interface EntryHistoryRecord extends HistoryRecord {
 }
 export interface EntryHistory { history: EntryHistoryRecord[] }
 export interface FileVersions { versions: VersionInfo[] }
-export interface SearchMatch { kind: 'entry' | 'file'; id: string; title: string; source: string; excerpt: string }
-export interface WorldSearch { matches: SearchMatch[] }
+export interface SearchMatch { kind: 'entry' | 'file'; id: string; title: string; source: string; excerpt: string; version?:number; start?:number; end?:number }
+export interface WorldSearch { matches: SearchMatch[]; revision?:number; next?:number|null; skipped?:number }
