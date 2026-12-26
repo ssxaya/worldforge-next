@@ -386,8 +386,23 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await upload.setInputFiles({
       name: '只存原件.md', mimeType: 'text/markdown', buffer: Buffer.from('先归档，再从原件构思。'),
     });
+    await page.route('**/api/space/upload', route => route.abort(), { times: 1 });
     await materials.getByRole('button', { name: '仅保存草案' }).click();
+    await expect(tab().getByRole('alert')).toContainText('已保存世界草案');
+    const interrupted = await (await request.get('/api/core/snapshot')).json() as WorkspaceView;
+    const draft = interrupted.state.objects.find(item => titleOf(interrupted.state, item) === '只有旧稿的草案')!;
+    expect(interrupted.state.resources.filter(item => item.worldId === draft.id && item.path.includes('只存原件'))).toHaveLength(0);
+    await page.route('**/api/core/commands', async route => {
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort();
+    }, { times: 1 });
+    await tab().getByRole('button', { name: '核对并重试原保存' }).click();
+    await expect(tab().getByRole('alert')).toContainText('保存结果待核对');
+    await tab().getByRole('button', { name: '核对并重试原保存' }).click();
     await expect(page).toHaveURL(/#home\/drafts$/);
+    const resumed = await (await request.get('/api/core/snapshot')).json() as WorkspaceView;
+    expect(resumed.state.objects.filter(item => titleOf(resumed.state, item) === '只有旧稿的草案').map(item => item.id)).toEqual([draft.id]);
+    expect(resumed.state.resources.filter(item => item.worldId === draft.id && item.path.includes('只存原件'))).toHaveLength(1);
     await tab().getByRole('link', { name: '只有旧稿的草案 继续草案', exact: true }).click();
     expect(recorded).toHaveLength(7);
     await start.click();

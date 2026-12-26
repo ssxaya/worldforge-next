@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { appendDraftStructure, editWorld, newWorld, titleOf, type DraftStructureChanges } from '../../../client/wiki.ts';
+import { appendDraftStructure, command, confirmWorld, editWorld, newWorld, titleOf, type DraftStructureChanges } from '../../../client/wiki.ts';
+import { useLanguage } from '../language.tsx';
 import { ApiClientError } from '../../../client/index.ts';
 import type { EntryDetail, WorldList, WorldSummary } from '../../../contracts/workspace-read.ts';
 import type { WorkspaceCommand } from '../../../contracts/workspace.ts';
@@ -22,7 +23,7 @@ import { CallLimit } from './call-limit.tsx';
 import { SettingsSelect } from './settings-select.tsx';
 import { FileTree } from './file-tree.tsx';
 import { FileBadge, MaterialPicker, SpaceSelection } from './material-picker.tsx';
-import { fileName, uploadFiles } from '../space-upload.ts';
+import { fileName, uploadFiles, validateUploads } from '../space-upload.ts';
 import { materialPattern, maxFiles, type MaterialMode } from '../../../contracts/space-materials.ts';
 import type { CreationRequest } from '../../../contracts/creation-chat.ts';
 
@@ -84,7 +85,9 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
   const restoreLaunchFocus = () => { if (!launchStepRef.current) startButton.current?.focus(); };
   const saving = useRef(false);
   type Launch = { quotes: ResourceQuote[]; modelRevision: number; mode: IdeationMode; bodyEnabled: boolean; materials?: MaterialMode };
-  const [pending, setPending] = useState<{ command: WorkspaceCommand; worldId: string; intent: SaveIntent; launch?: Launch }>();
+  const { t } = useLanguage();
+  type Save = { command: WorkspaceCommand; worldId: string; intent: SaveIntent; launch?: Launch; stage: 'draft' | 'upload' | 'commit'; canReopen?: boolean };
+  const [pending, setPending] = useState<Save>();
   const hasStructureChanges = structure.items.length > 0 || structure.fields.length > 0 || Object.keys(structure.updates).length > 0;
   const hasInput = name !== saved.name || notes !== saved.notes || files.length > 0 || hasStructureChanges;
   const directory = useWorkspaceRead(section === 'draft' ? world?.id ?? '' : '', () => api.directory(world!.id), active, revision);
@@ -155,31 +158,48 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
     saving.current = true;
     const heldNotes = Boolean(saved.notesUnavailable && notes !== saved.notes);
     setBusy(true); setError(''); setNotice(''); setConflict(false);
+    let prepared = pending;
     try {
-      let prepared = pending;
       if (!prepared) {
-        const confirm = intent === 'confirm';
+        const needsDraft = !world && files.length > 0;
+        const confirm = intent === 'confirm' && !needsDraft;
+        const plan: Pick<Save, 'intent' | 'launch' | 'stage'> = { intent, launch, stage: needsDraft ? 'draft' : 'upload' };
+        if (needsDraft) validateUploads(files, undefined, true);
         if (world) await verifyDraftStructure(world.id, nextStructure);
         const state = saved.detail && world ? workspaceState(saved.detail, directory.data?.entries) : { ...emptyState, revision: list?.revision ?? (await api.worlds()).revision };
         if (saved.detail && world) {
-          prepared = { command: editWorld(state, saved.detail.object, name.trim(), notes, name !== saved.name, !saved.notesUnavailable && notes !== saved.notes, confirm), worldId: world.id, intent };
+          prepared = { command: editWorld(state, saved.detail.object, name.trim(), notes, name !== saved.name, !saved.notesUnavailable && notes !== saved.notes, confirm), worldId: world.id, ...plan };
         } else {
-          prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft', stagedId.current), intent };
+          prepared = { ...newWorld(state, name, notes, undefined, confirm ? 'created' : 'draft', stagedId.current), ...plan };
         }
         appendDraftStructure(state, prepared.command, prepared.worldId, nextStructure);
-        const id = prepared.worldId;
         if (referenced.some(q => uploads.has(q.path) && 'start' in q && q.start !== undefined)) {
           throw new Error('本次上传会替换已引用的选段，请先移除该选段或给文件改名。');
         }
+      }
+      // Give chunks a persisted owner. Retry each uncertain write with its original operation ID.
+      if (prepared.stage === 'draft') {
+        const id = prepared.worldId;
+        setPending(prepared);
+        const state = await saveWorkspace(prepared.command, async receipt => {
+          const [detail, worlds] = await Promise.all([api.entry(id, id), api.worlds()]);
+          refresh(worlds);
+          return { ...workspaceState(detail), revision: receipt.revision };
+        });
+        prepared = { ...prepared, stage: 'upload', command: intent === 'confirm' ? confirmWorld(state, id) : command(state, id, []) };
+        setPending(prepared);
+      }
+      if (prepared.stage === 'upload') {
+        const { worldId: id, launch } = prepared;
         const imported = await uploadFiles(files, id, sources.data?.files ?? [], setNotice, undefined, true);
-        prepared.command.changes.push(...imported.changes);
+        prepared = { ...prepared, stage: 'commit', command: { ...prepared.command, changes: [...prepared.command.changes, ...imported.changes] } };
         if (launch) {
           const replaced = new Set(imported.quotes.map(item => item.resourceId));
           prepared.launch = { ...launch, quotes: [...launch.quotes.filter(item => !replaced.has(item.resourceId)), ...imported.quotes] };
         }
       }
-      setPending(prepared);
-      const action = prepared;
+      const action = { ...prepared, canReopen: false };
+      setPending(action);
       const result = await saveWorkspace(action.command, async receipt => {
         const [worlds, latest] = await Promise.all([api.worlds(), readBlueprint(action.worldId)]);
         return { worlds, latest, newer: latest.detail.revision > receipt.revision };
@@ -206,7 +226,11 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       else if (!world) navigate(pathFor(action.worldId, 'create'));
       if (action.launch) begin?.(action.worldId, result.latest.name || '未命名世界', action.launch.quotes, action.launch.modelRevision, action.launch.mode, action.launch.bodyEnabled, action.launch.materials);
     } catch (cause) {
-      if (!(cause instanceof UncertainWorkspaceSave)) setPending(undefined);
+      if (!(cause instanceof UncertainWorkspaceSave)) {
+        if (!world && files.length && prepared && prepared.stage !== 'draft') setPending({ ...prepared, canReopen: true });
+        else setPending(undefined);
+      }
+      setNotice('');
       setConflict(cause instanceof DraftStructureConflict || cause instanceof ApiClientError && cause.code === 'VERSION_CONFLICT');
       setError(errorText(cause));
     } finally { saving.current = false; setBusy(false); }
@@ -314,7 +338,12 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         changeLaunchStep();
         void submit('chat', { quotes: referenced, modelRevision: model.data.revision, mode, bodyEnabled, materials: count ? options : undefined });
       }} />
-    {error && <p role="alert" tabIndex={-1} ref={saveError}>未保存。{error}</p>}
+    {error && <p role="alert" tabIndex={-1} ref={saveError}>{!world && files.length > 0 && pending && pending.stage !== 'draft' ? t('draftStored') : '未保存。'}{error}</p>}
+    {error && pending?.canReopen && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+      stagedId.current = crypto.randomUUID();
+      setPending(undefined); setFiles([]); setName(''); setNotes(''); setStructure(emptyStructure);
+      navigate(pathFor(pending.worldId, 'create'));
+    }}>{t('reopenDraft')}</Button>}
     {!conflict && hasInput && remoteRevision > savedRevision && <p role="status">服务器已有更新。你的输入仍在，保存时会核对版本。</p>}
     {conflict && !pending && <Button ref={saveRecovery} variant="outline" disabled={busy} onClick={() => void readLatest()}>读取最新版本，保留我的输入</Button>}
     {structureConflict && <Button variant="outline" size="sm" disabled={busy || Boolean(pending)} onClick={() => {

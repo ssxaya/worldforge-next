@@ -15,18 +15,25 @@ export function rejected(file: File) {
   return '';
 }
 
-export async function uploadFiles(files: File[], worldId: string, existing: (Resource & { hash?: string })[], progress: (msg: string) => void, pathOverride?: string, draft = false) {
+export function validateUploads(files: File[], pathOverride?: string, draft = false) {
   if (files.length > maxFiles || files.reduce((n, f) => n + f.size, 0) > maxWorldBytes) throw new Error('最多一万份资料，合计 5 GB。');
-  const paths = new Map(existing.map(item => [item.path, item]));
   const seen = new Set<string>();
-  const changes: Change[] = [];
-  const quotes = [];
   for (const file of files) {
     const path = pathOverride ?? importPath(file, draft);
     if (rejected(file)) throw new Error(file.name + ' · ' + rejected(file));
     if (seen.has(path)) throw new Error('有多个同路径文件，请分别导入。' + path);
     seen.add(path);
-    const report = (msg: string) => progress(seen.size + ' / ' + files.length + ' · ' + file.name + ' · ' + msg);
+  }
+}
+
+export async function uploadFiles(files: File[], worldId: string, existing: (Resource & { hash?: string })[], progress: (msg: string) => void, pathOverride?: string, draft = false) {
+  validateUploads(files, pathOverride, draft);
+  const paths = new Map(existing.map(item => [item.path, item]));
+  const changes: Change[] = [];
+  const quotes = [];
+  for (const [index, file] of files.entries()) {
+    const path = pathOverride ?? importPath(file, draft);
+    const report = (msg: string) => progress((index + 1) + ' / ' + files.length + ' · ' + file.name + ' · ' + msg);
     const read = async (offset: number) => new Uint8Array(await file.slice(offset, offset + partSize).arrayBuffer());
     report('核对内容');
     const digest = sha256.create();

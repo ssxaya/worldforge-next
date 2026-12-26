@@ -4,6 +4,7 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  draftStored:'已保存世界草案，材料尚待核对。', reopenDraft:'返回已保存的草案，放弃本次上传',
   modelDraft:'模型草稿 · 尚未核验',modelReply:'模型回复 · 写入结果以操作回执为准',
   moreResources:'加载更多资源',resourceStale:'资源列表已变更，请保留草稿并重新核对版本。',
   wikiBody:'Wiki 正文',recheck:'重新核对引文',openEntry:'查看当前条目',locate:'定位资料选段',
@@ -127,6 +128,7 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  draftStored:'World draft saved. Materials are pending verification.', reopenDraft:'Return to the saved draft and discard this upload',
   modelDraft:'Model draft · Unverified',modelReply:'Model reply · Check the operation receipt for saved changes',
   moreResources:'Load more resources',resourceStale:'Resources changed. Keep your draft and check the version again.',
   wikiBody:'Wiki body',recheck:'Recheck quote',openEntry:'View current entry',locate:'Locate passage',
