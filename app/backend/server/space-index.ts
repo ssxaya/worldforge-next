@@ -40,9 +40,13 @@ export class SpaceIndex {
   constructor(private db: Database.Database, private workspace: WorkspaceRepository) {}
 
   async ensure(ref: MaterialRef): Promise<Source> {
+    return this.indexSource(ref,false);
+  }
+
+  private async indexSource(ref:MaterialRef, historical:boolean): Promise<Source> {
     const { worldId: world, resourceId: id, version } = ref;
     const queries = this.workspace.queries;
-    const path = queries.resourcePath(world, id);
+    const path = historical ? queries.versionPath(world,id,version) : queries.resourcePath(world, id);
     if (!path) throw new AppError('NOT_FOUND', '原件已移除。', 404);
     const saved = queries.resourceVersion(world, id, version);
     const { hash } = saved;
@@ -121,7 +125,7 @@ export class SpaceIndex {
       if (!saved.chunked) throw new AppError('INVALID_RANGE', '请通过普通版本接口读取原件。', 422);
       return this.workspace.blobs.page(worldId, saved.hash, offset);
     }
-    const source = await this.ensure(input);
+    const source = await this.indexSource(input,true);
     return { offset, total: source.size, content: this.read(source, offset, offset + 24000) };
   }
 

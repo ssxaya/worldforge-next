@@ -13948,7 +13948,7 @@
     },
     "/api/space/read": {
       "post": {
-        "summary": "分页读取指定空间版本的原件或解析文本",
+        "summary": "按世界归属分页读取指定版本的原件或解析文本，含历史版本",
         "requestBody": {
           "required": true,
           "content": {

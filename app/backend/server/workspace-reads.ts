@@ -320,6 +320,18 @@ export class WorkspaceReads {
     return this.ownedResource(worldId, id)?.path;
   }
 
+  versionPath(worldId:string,id:string,version:number):string|undefined {
+    const current=this.ownedResource(worldId,id);
+    if(current?.version===version) return current.path;
+    this.checkResourceVersion(worldId,id,version);
+    // Path and extension belong to the selected version, even after deletion.
+    return this.db.prepare(`SELECT json_extract(c.value,'$.after.path') FROM core_history h,
+      json_each(h.data,'$.changes') c WHERE json_extract(c.value,'$.collection')='resources'
+      AND json_extract(c.value,'$.id')=? AND json_extract(c.value,'$.after.worldId')=?
+      AND json_extract(c.value,'$.after.version')=? ORDER BY h.revision DESC LIMIT 1`)
+      .pluck().get(id,worldId,version) as string|undefined;
+  }
+
   ownedResources(worldId: string) {
     return this.rows<Resource>('SELECT data FROM core_resources WHERE worldId=? ORDER BY id', worldId);
   }

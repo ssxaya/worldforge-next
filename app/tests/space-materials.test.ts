@@ -49,6 +49,25 @@ test('不存在和已删除世界不能上传或试探进度，恢复后可重�
   assert.equal(repo.blobs.upload(part).offset,1);
 });
 
+for(const chunked of [false,true]) test('历史文本按原版本路径解析，现行查阅不放开已删除原件 '+chunked,async t=>{
+  const {db,repo,worldId,stage}=workspace();
+  t.after(()=>db.close());
+  const bytes=Buffer.from('雾港名册');
+  const item=chunked ? stage(bytes,'资料/名册.md') : {type:'resource.put' as const,id:randomUUID(),worldId,
+    path:'资料/名册.md',mime:'application/octet-stream',space:true,content:bytes.toString('base64')};
+  repo.execute(command(repo.read(),worldId,[item]));
+  repo.execute(command(repo.read(),worldId,[{type:'resource.put',id:item.id,worldId,path:'资料/新版.pdf',
+    mime:'application/pdf',content:'YQ==',space:true}]));
+  const ref={worldId,resourceId:item.id,version:1,format:'text' as const,offset:0};
+  assert.equal((await repo.index.page(ref)).content,'雾港名册');
+  repo.execute(command(repo.read(),worldId,[{type:'resource.delete',id:item.id}]));
+  const fresh=new WorkspaceRepository(db);
+  assert.equal((await fresh.index.page(ref)).content,'雾港名册');
+  await assert.rejects(fresh.index.ensure(ref),{status:404});
+  await assert.rejects(fresh.index.page({...ref,worldId:randomUUID()}),{status:404});
+  await assert.rejects(fresh.index.page({...ref,version:3}),{status:404});
+});
+
 test('chunk compatibility marker is atomic and never downgrades a future database',()=>{
   const {db,repo,worldId,stage}=workspace();
   try {

@@ -63,7 +63,7 @@ export const openApiDocument = {
     [API.spaceBatch]: { post: endpoint('按批读取完整整理的候选和依据', z.object({
       sourceIndex:z.int(),start:z.int(),end:z.int(),path:z.string(),notes:z.string(),structure:creationStructureSchema,
     }),batchRequest) },
-    [API.spaceRead]: { post: endpoint('分页读取指定空间版本的原件或解析文本', materialPage, materialRead) },
+    [API.spaceRead]: { post: endpoint('按世界归属分页读取指定版本的原件或解析文本，含历史版本', materialPage, materialRead) },
     [API.agentLog]: { post: endpoint('导出本机协作任务与运行日志，完整模式包含创作内容', agentLogSchema, agentLogRequest) },
     [API.prompts]:{get:endpoint('读取当前提示词和出厂模板',promptState),
       post:endpoint('校验选中功能，预览合并结果',promptState,promptChange),put:endpoint('按当前版本保存选中功能',promptState,promptChange)},
