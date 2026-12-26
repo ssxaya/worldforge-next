@@ -1,5 +1,6 @@
 import {expect} from '@playwright/test';
 import {test,withAgent} from './agent-fixture.ts';
+import {largeText} from './large-text.ts';
 import {command,encodeText} from '../../../client/wiki.ts';
 import {commit,pageFor,seedEntry,seedWorld,state} from './workbench-fixtures.ts';
 
@@ -19,6 +20,7 @@ for(const many of [true,false]) test(many?'20 份只等待 1 份，拒绝后保�
       await page.screenshot({path:testInfo.outputPath('waiting.png')});
       await dock.getByRole('button',{name:'不授权',exact:true}).click();
       await expect(dock.getByText(/排除 1 份/).first()).toBeVisible();
+      await largeText(dock,testInfo,'excluded');
     }else{
       await expect(dock.getByText(/已用完累计调用额度/)).toBeVisible();
       await page.reload();

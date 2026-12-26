@@ -1,5 +1,6 @@
 import {expect} from '@playwright/test';
 import {test} from './agent-fixture.ts';
+import {largeText} from './large-text.ts';
 import { createServer } from 'node:http';
 import { API } from '../../../contracts/api.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';
@@ -13,7 +14,7 @@ test('分三页查阅九个条目，区分手选、未查页与可定位原文',
   for (let i = 1; i <= 9; i++) entries.push(await seedEntry(request, world, '北岬0' + i));
   const source = crypto.randomUUID();
   await commit(request, command(await state(request), world, [{ type:'resource.put', id:source, worldId:world,
-    path:'归港手记.md', mime:'text/markdown', content:encodeText('北岬09 在秋季归港。') }]));
+    path:'北岸档案/'.repeat(16)+'归港手记.md', mime:'text/markdown', content:encodeText('北岬09 在秋季归港。') }]));
   const revision = (await state(request)).revision;
   const query = (offset: number) => ['query_wiki', { query:'北岬', id:null, fields:[], locationId:null,
     relation:null, source:null, offset, detailOffset:null }] as const;
@@ -75,6 +76,7 @@ test('分三页查阅九个条目，区分手选、未查页与可定位原文',
     await evidence.scrollIntoViewIfNeeded();
     expect(await second.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
     await page.screenshot({ path:testInfo.outputPath('partial.png') });
+    await largeText(second,testInfo,'evidence',evidence.getByRole('link',{name:/归港手记.md · v1/}));
     await evidence.getByRole('link', { name:/归港手记.md · v1/ }).tap();
     await expect(tab(page).locator('mark')).toContainText('北岬09');
     await page.setViewportSize({ width:1440,height:900 });

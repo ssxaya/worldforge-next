@@ -1,5 +1,6 @@
 import {expect} from '@playwright/test';
 import {test} from './agent-fixture.ts';
+import {largeText} from './large-text.ts';
 import { createServer } from 'node:http';
 import { API } from '../../../contracts/api.ts';
 import type { CollaborationView } from '../../../contracts/collaboration.ts';
@@ -61,6 +62,7 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
     await expect(input).toHaveValue('伊莱恩');
     await expect(page.getByText(/不附带草稿引用/)).toBeVisible();
     await expect(input).toBeFocused();
+    await largeText(page.getByRole('complementary',{name:'AI 协作'}),testInfo,'search',input);
     expect(offered).toHaveLength(0);
     await input.press('Enter');
     try {

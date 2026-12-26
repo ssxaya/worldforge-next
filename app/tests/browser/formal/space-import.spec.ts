@@ -1,22 +1,32 @@
 import { test, expect } from '@playwright/test';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { seedWorld, pageFor, state, tab } from './workbench-fixtures.ts';
+import {largeText} from './large-text.ts';
 
 test('all 67 draft files retain their paths, including folders with identical names', async ({page,request},info) => {
   const world = await seedWorld(request,'档案室');
   await page.setViewportSize({width:964,height:665});
   for (const dir of ['北','南']) await mkdir(info.outputPath('手稿',dir,'记录'),{recursive:true});
   for (let i=0;i<67;i++) await writeFile(info.outputPath('手稿',i<34?'北':'南','记录',String(i%34)+'.md'), '笔记'+i);
+  const deep=info.outputPath('手稿',...Array(9).fill('旧档'));
+  await mkdir(deep,{recursive:true});
+  const extra='沿岸文字资料'.repeat(10)+'.md';
+  await writeFile(deep+'/'+extra,'深层文件');
   await page.goto(pageFor(world,'create','draft'));
   await tab(page).getByRole('button',{name:'构思',exact:true}).click();
   const panel = page.getByRole('dialog',{name:'构思材料'});
   await panel.getByLabel('导入整个文件夹').setInputFiles(info.outputPath('手稿'));
   const files=panel.getByRole('list',{name:'待保存的材料'});
-  await expect(files.locator('.file-node')).toHaveCount(67);
+  await expect(files.locator('.file-node')).toHaveCount(68);
   await expect(files.getByRole('button',{name:'记录',exact:true})).toHaveCount(2);
   expect(await files.locator('.file-node').evaluateAll(nodes=>nodes.every(node=>node.scrollHeight<=node.clientHeight+1))).toBe(true);
   await expect(panel.getByRole('button',{name:'仅保存草案'})).toBeInViewport();
   await panel.screenshot({path:info.outputPath('many-files.png')});
+  await largeText(panel,info,'folders',panel.getByRole('button',{name:'仅保存草案'}));
+  const remove=files.getByRole('button',{name:new RegExp('移除 .*'+extra)});
+  await largeText(panel,info,'deep-file',remove);
+  await remove.click();
+  await expect(files.locator('.file-node')).toHaveCount(67);
   await files.getByRole('button',{name:'移除 手稿/南/记录/32.md',exact:true}).click();
   await expect(files.locator('.file-node')).toHaveCount(66);
   await panel.getByRole('button',{name:'仅保存草案'}).click();
@@ -64,6 +74,7 @@ test('import a folder into space, verify deduplication, version downloads and dr
   await page.getByRole('option', { name: '版本 1', exact: true }).click();
   await body.getByRole('button',{name:'下一段'}).click();
   await expect(body.getByText(/24001–48000/)).toBeVisible();
+  await largeText(body,info,'download',body.getByRole('button',{name:'下载原件'}));
   const pending = page.waitForEvent('download');
   await body.getByRole('button',{name:'下载原件'}).click();
   expect((await readFile(await (await pending).path())).equals(content)).toBe(true);

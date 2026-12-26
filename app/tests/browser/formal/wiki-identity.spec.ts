@@ -1,5 +1,6 @@
 import {expect} from '@playwright/test';
 import {test,withAgent} from './agent-fixture.ts';
+import {largeText} from './large-text.ts';
 import {newObject,valuesFor} from '../../../client/wiki.ts';
 import {commit,seedEntry,seedWorld,state} from './workbench-fixtures.ts';
 
@@ -19,6 +20,7 @@ for (const preview of [false,true]) test(preview?'引用人物，预览后解除
     const proposal=page.getByRole('region',{name:'组合修改建议'});
     await expect(proposal).toContainText('洛塔 → 隶属 → 骑士团');
     if (preview) {
+      await largeText(proposal,testInfo,'relation',proposal.getByRole('button',{name:'采纳 1 项'}));
       await page.setViewportSize({width:390,height:844});
       expect((await state(request)).revision).toBe(revision);
       await proposal.scrollIntoViewIfNeeded();

@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { bodyRefs, command, encodeText, newObject, saveBody } from '../../../client/wiki.ts';
 import { commit, pageFor, seedEntry, seedWorld, state, tab } from './workbench-fixtures.ts';
+import {largeText} from './large-text.ts';
 
 test.use({ reducedMotion: 'reduce', hasTouch: true });
 async function archive(request: APIRequestContext) {
@@ -25,6 +26,30 @@ async function archive(request: APIRequestContext) {
   for (const name of ['隶属于','受训于']) await commit(request, newObject(await state(request), world, name, 'relation', [person], [guild]).command);
   return { world, guild, war, person, blank };
 }
+
+test('长字段和多端关系在大字号下可以展开和阅读',async({page,request},info)=>{
+  const {world,person,guild,war,blank}=await archive(request);
+  const name='沿岸烽塔历任守卫共同参加'.repeat(6);
+  await commit(request,newObject(await state(request),world,name,'relation',[person,blank],[guild,war]).command);
+  const field=crypto.randomUUID();
+  await commit(request,command(await state(request),world,[
+    {type:'definition.put',definition:{id:field,scope:world,name:'冬日守灯与海岸通行记录'.repeat(7),type:'text',constraints:{},marks:[]}},
+    {type:'object.update',id:person,set:{[field]:['守灯人的冬日值班记录'.repeat(16)]}},
+  ]));
+  await page.goto(pageFor(world,'wiki',person));
+  const current=tab(page);
+  await expect(current.locator('.wiki-profile')).toContainText(name);
+  await page.setViewportSize({width:480,height:580});
+  const toggle=current.locator('.wiki-profile-toggle');
+  if(await toggle.getAttribute('aria-expanded')!=='true') await toggle.press('Enter');
+  const endpoints=current.locator('.wiki-profile').getByText(name,{exact:false}).first();
+  await expect(endpoints).toBeVisible();
+  await endpoints.scrollIntoViewIfNeeded();
+  await largeText(current,info,'endpoints');
+  await current.getByRole('tab',{name:'字段'}).click();
+  await expect(current).toContainText('冬日守灯与海岸通行记录');
+  await largeText(current,info,'fields');
+});
 
 test('百科阅读与关系方向', async ({ page, request }) => {
   const { world, person, guild, blank } = await archive(request);
@@ -91,12 +116,12 @@ test('取消、保存与冲突时的资料栏及输入', async ({ page, request 
   await expect(input).toHaveValue('队长');
 });
 
-test('同名章节定位、正文引用、预览与阅读位置', async ({ page, request }) => {
+test('同名章节定位、正文引用、预览与阅读位置', async ({ page, request },info) => {
   const {world, war, person} = await archive(request);
   const before = await state(request);
   const entry = before.objects.find(o => o.id === war)!;
   const ref = bodyRefs(before, entry)[0]!;
-  const text = '伊莱恩在城外。\n\n## **冬日**\n\n~~~\n# 不是章节\n~~~\n\n' + '灯光照亮了海岸。\n\n'.repeat(28)
+  const text = '伊莱恩在城外。\n\n## **冬日**\n\n~~~\n# 不是章节\n~~~\n\n' + '灯光照亮了海岸。'.repeat(2400)+'\n\n'
     + '## 冬日\n\n**伊莱恩**遇到[[' + person + '|守灯人]]。\n\n' + '海面结冰。\n\n'.repeat(26);
   await commit(request, saveBody(before, entry, text, ref.fieldId, ref.resource));
   await page.goto(pageFor(world, 'wiki', war));
@@ -104,6 +129,7 @@ test('同名章节定位、正文引用、预览与阅读位置', async ({ page,
   await current.getByRole('button', { name: /章节目录/ }).press('Enter');
   const chapters = current.getByRole('navigation', {name: '章节目录'}).getByRole('button');
   await expect(chapters).toHaveCount(2);
+  await largeText(current,info,'long-body',chapters.last());
   await chapters.last().press('Enter');
   const headings = current.getByRole('heading', { name: '冬日' });
   await expect(headings.last()).toBeFocused();

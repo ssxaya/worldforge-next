@@ -2,6 +2,7 @@ import {expect} from '@playwright/test';
 import {test,withAgent} from './agent-fixture.ts';
 import {commit,seedWorld,state} from './workbench-fixtures.ts';
 import {spells} from '../../batch-fixture.ts';
+import {largeText} from './large-text.ts';
 
 test.use({reducedMotion:'reduce',hasTouch:true});
 for(const count of [12,300])test('批量试算并重开 '+count+' 个法术',async({page,request},testInfo)=>{
@@ -23,6 +24,7 @@ for(const count of [12,300])test('批量试算并重开 '+count+' 个法术',asy
       await region.getByRole('button',{name:'采纳 8 项'}).press('Enter');
     }
     await expect(region).toContainText('已写入 · 版本 '+(revision+1),{timeout:30000});
+    if(count===300)await largeText(region,testInfo,'batch');
     const after=await state(request);
     expect(after.objects.filter(o=>o.fields[dest])).toHaveLength(preview?8:300);
     expect(after.objects.find(o=>o.id===ids[0])?.fields[dest]).toEqual([0]);

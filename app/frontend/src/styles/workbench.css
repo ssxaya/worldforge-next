@@ -1,4 +1,5 @@
 .dark {
+  --composer-background: #252627;
   color-scheme: dark;
   --background: #18191a;
   --foreground: #f0f0f0;

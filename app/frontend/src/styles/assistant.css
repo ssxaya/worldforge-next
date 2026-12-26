@@ -286,7 +286,7 @@
 .composer {
   border: 1px solid var(--input);
   border-radius: 8px;
-  background: #252627;
+  background: var(--composer-background, var(--muted));
 }
 .composer:focus-within {
   border-color: var(--ring);

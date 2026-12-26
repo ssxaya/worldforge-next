@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
+import {largeText} from './large-text.ts';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 
@@ -30,6 +31,7 @@ test('只读审阅三视图、逐处决定、键盘与窄屏退出', async ({ pa
   const shot = async (name: string) => page.screenshot({path: 'test-results/wiki-reading/review-' + name + '.png'});
   await expect(paper.locator('del')).toHaveText(['1221','先锋']);
   await shot('changes');
+  await largeText(dialog,test.info(),'revision',button('接受'));
   await button('原文').press('Enter');
   const original = await paper.textContent();
   await shot('source');
