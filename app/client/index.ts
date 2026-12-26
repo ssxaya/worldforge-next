@@ -65,7 +65,7 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
     resourcePage: (worldId:string,offset:number)=>request<WorldFiles>(worldPath(API.worldFiles,worldId)+'?pickerOffset='+offset),
     history: (worldId: string, entryId: string) => request<EntryHistory>(worldPath(API.entryHistory, worldId).replace('{entryId}', encodeURIComponent(entryId))),
     versions: (worldId: string, resourceId: string) => request<FileVersions>(worldPath(API.fileVersions, worldId).replace('{resourceId}', encodeURIComponent(resourceId))),
-    resourceVersion: (worldId: string, resourceId: string, version: number) => request<ResourceVersion>(worldPath(API.fileVersion, worldId).replace('{resourceId}', encodeURIComponent(resourceId)).replace('{version}', String(version))),
+    resourceVersion: (worldId: string, resourceId: string, version: number, withPath=false) => request<ResourceVersion & {path?:string}>(worldPath(API.fileVersion, worldId).replace('{resourceId}', encodeURIComponent(resourceId)).replace('{version}', String(version))+(withPath?'?path=version':'')),
     search: (worldId: string, q: string, field?: string, offset=0, revision?:number) => request<WorldSearch>(worldPath(API.worldSearch, worldId) + '?' + new URLSearchParams({ q, ...(field ? { field } : {}),...(offset?{offset:String(offset),revision:String(revision)}:{}) })),
     execute: (command: WorkspaceCommand) => request<Receipt>(API.commands, 'POST', command),
     example: () => request<ExampleResponse>(API.example, 'POST', {}),

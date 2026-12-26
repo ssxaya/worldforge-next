@@ -249,7 +249,7 @@ export function DraftsIndex({
   )
 }
 
-export function WorldOverview({ world }: { world: World }) {
+export function WorldOverview({ world,count=0 }: { world: World; count?:number }) {
   const isSample = world.id === sampleWorld.id
   return (
     <Page
@@ -269,7 +269,7 @@ export function WorldOverview({ world }: { world: World }) {
           <ResourceRow
             href={pathFor(world.id, "wiki", "index")}
             title="Wiki"
-            description={`${isSample ? articleIds.length : 0} 个条目`}
+            description={`${isSample ? articleIds.length : count} 个条目`}
           />
           <Button variant="ghost" className="asset-row" asChild>
             <a href={pathFor(world.id, "wiki", "timeline")}>
@@ -363,7 +363,7 @@ export function SourcesIndex({ isSample }: { isSample: boolean }) {
   )
 }
 
-export function SpaceOverview({ world, files }: { world: World; files?: import("../../../contracts/workspace").Resource[] }) {
+export function SpaceOverview({ world, files,checkStatus }: { world: World; checkStatus?:string; files?: import("../../../contracts/workspace").Resource[] }) {
   const isSample = world.id === sampleWorld.id
   return (
     <Page
@@ -401,7 +401,7 @@ export function SpaceOverview({ world, files }: { world: World; files?: import("
         <CardContent className="text-sm text-muted-foreground">
           {isSample
             ? `最近的示例结果：${taskTitle}，有 1 处待补充。`
-            : "这个空间还没有检查结果。"}
+            : checkStatus ?? "这个空间还没有检查结果。"}
         </CardContent>
       </Card>
     </Page>

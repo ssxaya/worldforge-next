@@ -101,6 +101,7 @@ const initialSettings: Collaboration = {
   participation: "协助起草",
 }
 
+const emptyFiles: import('../../contracts/workspace.ts').Resource[]=[]
 export default function App() {
   const {t}=useLanguage()
   const [demoWorlds, setWorlds] = useState(() => [
@@ -139,12 +140,15 @@ export default function App() {
   const { area, item } = current
   const currentSummary = list?.worlds.find(entry => entry.id === current.world)
   const deleted = list?.deletedWorlds?.find(entry => entry.id === current.world)
-  const blueprint = useWorkspaceRead(demo ? "" : current.world, async () => readEntryNotes(await api.entry(current.world, current.world)), !deleted && (area === "home" || item === "overview"), revision)
+  const blueprint = useWorkspaceRead(demo ? "" : current.world, async () => readEntryNotes(await api.entry(current.world, current.world,true)), !deleted && (area === "home" || item === "overview"), revision)
   const world =
     worlds.find((entry) => entry.id === current.world) ?? (demo ? sampleWorld : emptyWorld)
   const displayedWorld = !demo && blueprint.data ? { ...world, notes: blueprint.data.notes } : world
   const wiki = useWorkspaceRead(demo ? "" : current.world, () => api.directory(current.world), true, revision)
-  const files = useWorkspaceRead(demo ? "" : current.world, () => api.files(current.world), true, revision)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [pickingFiles,setPickingFiles]=useState(false)
+  const needFiles=area==="space" || area==="home" || area==="create" || searchOpen || pickingFiles
+  const files = useWorkspaceRead(demo ? "" : current.world, () => api.files(current.world), needFiles, revision)
   const entries = wiki.data?.entries ?? []
   const wikiEntries = wikiRows(entries)
   const fileEntries = files.data?.files.map(file => ({ id: file.id, ...fileLabel(file.path) })) ?? []
@@ -169,14 +173,13 @@ export default function App() {
   const returnAssistantFocus = useRef(false)
   const [drawer, setDrawer] = useState<"main" | "tree" | null>(null)
   const [pins, setPins] = useState<DirectoryEntry[]>([])
-  const [searchOpen, setSearchOpen] = useState(false)
   const [assistantMode, setAssistantMode] = useState<
     "closed" | "docked" | "floating"
   >("closed")
   const assistantOpen = assistantMode !== "closed"
   const chat = useCreationChat()
   const collaboration = useCollaboration(!demo && (assistantOpen || searchOpen || Boolean(current.world) && area === "home" ||
-    openTabs.some(tab => ["tasks", "settings", "create", "history"].includes(tab.area) || tab.area === "space" && tab.item === "checks")),
+    openTabs.some(tab => ["tasks", "settings", "create", "history"].includes(tab.area) || tab.area === "space" && ["checks","overview"].includes(tab.item))),
     () => setRevision(value => value + 1))
   const worldTasks = collaboration.view?.tasks.filter(task => chatWorld(task) === current.world) ?? []
   const lastTask = worldTasks.at(-1)
@@ -688,7 +691,7 @@ export default function App() {
                 throw new Error("请先处理当前发送、搜索或返工草稿。")
               chat.edit(current.world, { revisionDraft: message, revisionKind: kind, error: "" })
             },
-          }}><LiveAssistantDock
+          }}><LiveAssistantDock pickingFiles={setPickingFiles}
             worldName={currentSummary?.name ?? ""}
             attachFiles={(limit, selected) => { if (currentSummary) void chat.attachFiles(currentSummary.id, limit, selected) }}
             worldId={currentSummary?.id ?? ""} revision={revision} navigate={navigate}
@@ -709,7 +712,7 @@ export default function App() {
             removeQuote={quote => chat.removeQuote(current.world, quote)}
             openFile={quote => navigate(quote.entryId ? pathFor(quote.worldId, "wiki", quote.entryId) : pathFor(quote.worldId, "space", quote.resourceId, quote.version,
               quote.start !== undefined && quote.end !== undefined ? { start: quote.start, end: quote.end } : undefined))}
-            entries={entries} files={files.data?.files ?? []} quoteFile={quoteResource}
+            entries={entries} files={files.data?.files ?? emptyFiles} quoteFile={quoteResource}
           /></RevisionContext.Provider>}
           {assistantOpen && demo && (
             <AssistantDock
@@ -757,7 +760,7 @@ export default function App() {
                 setAssistantMode(mode => mode === "closed" ? "docked" : mode)
               } else {
                 const file = files.data?.files.find(item => item.id === match.id)
-                if (file) quoteResource({ worldId: file.worldId, resourceId: file.id, version: file.version, path: file.path, text: "" })
+                if (file || match.version) quoteResource({worldId:currentSummary.id, resourceId:match.id,version:match.version??file!.version,path:match.title,text:'',start:match.start,end:match.end})
               }
             } : undefined}
           />

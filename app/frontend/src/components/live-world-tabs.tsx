@@ -1,3 +1,5 @@
+import {useLanguage} from '../language.tsx'
+import {useLiveCollaboration} from '../hooks/use-collaboration.ts'
 import type { Ref } from "react"
 import type { DirectoryEntry } from "../../../contracts/workspace-read"
 import type { DirtyHandle } from "@/hooks/useDirtyGuard"
@@ -25,19 +27,23 @@ export function LiveWorldTab({ view, world, active, revision, entries, files, to
   quoteObjects(entries: DirectoryEntry[]): void;
 }) {
   const { world: worldId, area, item } = view
+  const {t}=useLanguage()
+  const {view:activity,error}=useLiveCollaboration()
+  const checks=area==='space' && item==='overview'?activity?.tasks.filter(task=>task.worldAgent?.executor==='typescript-check-v1' && task.worldAgent.request.worldId===worldId):undefined
   const common = { active, revision, worldId }
   const wiki = { ...common, entries, navigate }
   let page
   if (area === "wiki") {
     if (item === "timeline") page = <TimelinePage />
     else if (item === "graph") page = <LiveWorldGraph {...common} entries={entries} add={quoteObjects} />
-    else if (item === "overview") page = <WorldOverview world={world} />
+    else if (item === "overview") page = <WorldOverview world={world} count={entries.filter(e=>e.kind==='entry'&&!e.folder&&!e.relationDefinition).length} />
     else if (item === "index") page = <LiveWikiIndex ref={editorRef} {...wiki} />
     else if (item === "definitions") page = <LiveDefinitions ref={editorRef} {...wiki} />
     else page = <LiveEntry ref={editorRef} {...wiki} id={item} toolbar={toolbar} pin={pin} quote={quote} />
   } else if (area === "space") {
     if (item === "checks") page = <LiveWorldChecks {...common} />
-    else if (item === "overview") page = <SpaceOverview world={world} files={files} />
+    else if (item === "overview") page = <SpaceOverview world={world} files={files} checkStatus={error?t('checkOffline'):!checks?t('checkLoading'):checks.length?
+      t('checkTotals',{count:checks.length,done:checks.filter(task=>task.status==='completed').length}):undefined} />
     else if (item === "files") page = <LiveSpace ref={editorRef} {...common} worldName={world.name} overview={false} />
     else page = <LiveFile ref={editorRef} {...common} id={item} initialVersion={view.version} focus={view.selection} quote={quote} />
   } else page = <LiveHistory {...common} selected={view.version} entries={entries} id={item === "changes" ? undefined : item} />

@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import { materialPattern } from '../../../contracts/space-materials.ts';
 import { Copy, Download, FileUp, FolderInput, Paperclip } from 'lucide-react';
 import { Input } from './ui/input.tsx';
@@ -89,10 +90,13 @@ export const LiveSpace = forwardRef<DirtyHandle, SpaceProps & { overview: boolea
 export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initialVersion?: number; focus?: SourceSelection; quote(value: Quote): void }>(function LiveFile({ worldId, id, active, revision, quote, initialVersion, focus }, ref) {
   const listing = useWorkspaceRead(worldId, () => api.files(worldId), active, revision);
   const versions = useWorkspaceRead(id, () => api.versions(worldId, id), active, revision);
-  const file = listing.data?.files.find(resource => resource.id === id);
+  const {t}=useLanguage();
+  const current = listing.data?.files.find(resource => resource.id === id);
   const [selected, setSelected] = useState<number | undefined>(initialVersion);
-  const version = selected ?? file?.version;
-  const bytes = useWorkspaceRead(version ? id + ':' + version : '', () => api.resourceVersion(worldId, id, version!), active);
+  const version = selected ?? current?.version;
+  const bytes = useWorkspaceRead(version ? id + ':' + version : '', () => api.resourceVersion(worldId,id,version!,true), active);
+  const historical=!!version && !!listing.data && (!current || version!==current.version);
+  const file:Resource|undefined=historical && bytes.data?.path ? {id,worldId,version:bytes.data.version,path:bytes.data.path,space:true} : current;
   const [raw, setRaw] = useState(Boolean(focus));
   const [target, setTarget] = useState<string>();
   const [replacement, setReplacement] = useState<File>();
@@ -112,6 +116,9 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
   const offset = paged && version === page.version ? page.offset : 0;
   const preview = useWorkspaceRead(paged && version ? id + ':' + version + ':' + offset : '',
     () => api.spaceRead({ worldId, resourceId: id, version: version!, offset, format: 'text' }), active);
+  useEffect(()=>{
+    if(offset>0 && preview.data && preview.data.total<=24000) go({version,offset:0});
+  },[offset,version,preview.data]);
   if (paged) parsed = preview.data?.content;
   else if (bytes.data && textKind) {
     try { parsed = resourceText({ ...emptyState, resourceVersions: [bytes.data] }, id, bytes.data.version); }
@@ -122,7 +129,7 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
   function selectedText(): Quote | undefined {
     const range = window.getSelection()?.rangeCount ? window.getSelection()?.getRangeAt(0) : undefined;
     const element = source.current;
-    if (!file || !version || !range || !element || range.collapsed || !element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
+    if (historical || !file || !version || !range || !element || range.collapsed || !element.contains(range.startContainer) || !element.contains(range.endContainer)) return;
     const prefix = document.createRange();
     prefix.selectNodeContents(element); prefix.setEnd(range.startContainer, range.startOffset);
     const start = offset + prefix.toString().length;
@@ -140,7 +147,7 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
     } catch (cause) { setError(errorText(cause)); } finally { setBusy(false); }
   }
   async function apply(kind: 'move' | 'copy' | 'replace') {
-    if (busy || !file || !listing.data) return;
+    if (busy || historical || !file || !listing.data) return;
     setBusy(true); setError(''); setNotice('');
     try {
       let action = pending;
@@ -177,7 +184,8 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
   return <FileReadingPage title={folders?.at(-1) ?? '资料'} folder={folders?.slice(0, -1).join('/') || undefined}
     format={textKind === 'markdown' ? 'Markdown' : undefined}>
     <ReadStatus {...listing} /><ReadStatus {...versions} /><ReadStatus {...bytes} />
-    {listing.data && !file && <p role="alert">此世界中没有该文件。</p>}
+    {historical && file && <p role="status">{t('historicalFile')}</p>}
+    {listing.data && !file && !bytes.loading && <p role="alert">此世界中没有该文件。</p>}
     {file && <>
       {paged && <ReadStatus {...preview} />}
       {paged && preview.data && preview.data.total > 24000 && <div className="live-actions">
@@ -187,7 +195,7 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
       </div>}
       {parsed !== undefined && (raw || textKind !== 'markdown' ?
         <ContextMenu><ContextMenuTrigger asChild><pre className="wiki-source-preview" ref={source} onContextMenuCapture={() => setSelection(selectedText())}>{highlight ? <>{parsed.slice(0, highlight.start)}<mark ref={mark}>{parsed.slice(highlight.start, highlight.end)}</mark>{parsed.slice(highlight.end)}</> : parsed}</pre></ContextMenuTrigger>
-          <ContextMenuContent><ContextMenuItem disabled={!selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem></ContextMenuContent>
+          <ContextMenuContent><ContextMenuItem disabled={historical || !selection} onSelect={() => { if (selection) quote(selection); }}>引用所选原文</ContextMenuItem></ContextMenuContent>
         </ContextMenu> : <div className="rich-text"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={['img']}>{parsed}</ReactMarkdown></div>)}
       {parsed === undefined && bytes.data && <p>此格式保留原件，可下载查看。</p>}
       <section className="space-file-tools" aria-label="文件操作">
@@ -199,9 +207,9 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
         </div>
         <div className="file-buttons">
           {textKind === 'markdown' && parsed !== undefined && <Button size="sm" variant="ghost" onClick={() => setRaw(value => !value)}>{raw ? '阅读预览' : '查看和引用原文'}</Button>}
-          {bytes.data && <Button size="sm" variant="outline" onClick={() => quote({ worldId, resourceId: id, path: file.path, version: bytes.data!.version, text: '' })}><Paperclip />引用整个文件</Button>}
+          {!historical && bytes.data && <Button size="sm" variant="outline" onClick={() => quote({ worldId, resourceId: id, path: file.path, version: bytes.data!.version, text: '' })}><Paperclip />引用整个文件</Button>}
         </div>
-        <div className="file-destination">
+        {!historical && <><div className="file-destination">
           <label>目标文件路径
             <Input aria-label="文件目标路径" value={target ?? file.path} disabled={busy || Boolean(pending)} onChange={event => setTarget(event.target.value)} />
           </label>
@@ -216,7 +224,7 @@ export const LiveFile = forwardRef<DirtyHandle, SpaceProps & { id: string; initi
           <span title={replacement?.name}>{replacement?.name}</span>
           <Button size="sm" disabled={busy || Boolean(pending) || !replacement} onClick={() => void apply('replace')}>上传新版本</Button>
         </div>
-        {pending && !busy && <Button onClick={() => void apply(pending.kind)}>核对并重试原保存</Button>}
+        {pending && !busy && <Button onClick={() => void apply(pending.kind)}>核对并重试原保存</Button>}</>}
       </section>
     </>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">未保存。{error}</p>}

@@ -119,13 +119,18 @@ function ConversationScroll({ children }: { children: React.ReactNode }) {
 
 type AttachFiles = (limit: number, files?: File[]) => void;
 
-function QuotePicker({ review,files, quotes, limit, locked, add, remove, openSpace, worldName, attachFiles }: {
-  review?:()=>void;worldName: string; attachFiles: AttachFiles;
+function QuotePicker({ pickingFiles,review,files, quotes, limit, locked, add, remove, openSpace, worldName, attachFiles }: {
+  pickingFiles:(active:boolean)=>void;review?:()=>void;worldName: string; attachFiles: AttachFiles;
   files: Resource[]; quotes: Quote[]; limit: number; locked: boolean;
   add(quote: Quote): void; remove(quote: Quote): void; openSpace(): void;
 }) {
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<'add' | 'local' | 'space'>('add');
+  useLayoutEffect(()=>{
+    if(!open || section!=='space') return;
+    pickingFiles(true);
+    return ()=>pickingFiles(false);
+  },[open,section,pickingFiles]);
   const { trigger, measure, placement } = useComposerAnchor(true);
   const picker = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -210,6 +215,7 @@ export function LiveAssistantDock({
   removeQuote,
   openFile,
   files,
+  pickingFiles,
   entries,
   quoteFile,
 }: {
@@ -229,6 +235,7 @@ export function LiveAssistantDock({
   openFile: (quote: Quote) => void
   entries: DirectoryEntry[]
   files: Resource[]
+  pickingFiles:(active:boolean)=>void
   quoteFile: (quote: Quote) => void
 }) {
   const { view, act } = useLiveCollaboration();
@@ -511,7 +518,7 @@ export function LiveAssistantDock({
             className="message-box"
           />
           <div className="composer-actions">
-            {worldId && !searching && !revising && <QuotePicker review={worldAgent&&!reviewing?()=>edit({reviewLimit:20}):undefined} key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
+            {worldId && !searching && !revising && <QuotePicker pickingFiles={pickingFiles} review={worldAgent&&!reviewing?()=>edit({reviewLimit:20}):undefined} key={worldId + ':' + sessionId} files={attachable} quotes={quotes} limit={limit} locked={locked}
               worldName={worldName} attachFiles={attachFiles} add={quoteFile} remove={removeQuote} openSpace={() => openRoute(pathFor(worldId, "space", "files"))} />}
             {worldAgent && !searching && !revising && !reviewing && <Button size="sm" variant="ghost" type="button" disabled={locked || !draft.message.trim() || !model.data?.configured || !view || Boolean(active)}
               onClick={() => { if (model.data?.configured) send(sessionId, model.data.revision, 'suggest', { message: draft.message, quotes, workbench: true, fromComposer: true }); }}>拟修改建议</Button>}

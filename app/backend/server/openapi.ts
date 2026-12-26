@@ -86,7 +86,7 @@ export const openApiDocument = {
       history: z.array(workspace.shape.history.element.extend({ snapshots: z.object({ before: historicalEntry.nullable(), after: historicalEntry.nullable() }) })),
     })) },
     [API.fileVersions]: { get: scopedRead(API.fileVersions, '读取一个资源的版本目录', z.object({ versions: z.array(versionInfo) })) },
-    [API.fileVersion]: { get: scopedRead(API.fileVersion, '按资源身份及版本读取原始内容', workspace.shape.state.shape.resourceVersions.element) },
+    [API.fileVersion]: { get: scopedRead(API.fileVersion, '按资源身份及版本读取原始内容', workspace.shape.state.shape.resourceVersions.element.extend({path:z.string().optional()}),[{name:'path',in:'query',required:false,schema:{type:'string',enum:['version']}}]) },
     [API.worldSearch]: { get: scopedRead(API.worldSearch, '搜索单个世界的条目、正文和空间资料，最多返回60个结果', z.object({
       revision:z.int(),next:z.int().nullable(),skipped:z.int(),
       matches: z.array(z.object({ kind: z.enum(['entry', 'file']), id, title: z.string(), source: z.string(), excerpt: z.string(),version:z.int().optional(),start:z.int().optional(),end:z.int().optional() })),

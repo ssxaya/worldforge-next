@@ -53,7 +53,9 @@ export async function readWorkspaceRoute(url: URL, reads: WorkspaceReads, index:
     if (!target) return reads.files(worldId);
     if (sub === 'versions') {
       const resourceId = id.parse(target);
-      return itemVersion ? reads.resourceVersion(worldId, resourceId, version.parse(itemVersion)) : reads.versions(worldId, resourceId);
+      if (!itemVersion) return reads.versions(worldId,resourceId);
+      const saved=reads.resourceVersion(worldId,resourceId,version.parse(itemVersion));
+      return url.searchParams.get('path')==='version' ? {...saved,path:reads.versionPath(worldId,resourceId,saved.version)} : saved;
     }
   }
 }

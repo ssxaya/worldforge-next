@@ -13,6 +13,8 @@ for (const count of [0, 800, 1200]) {
       }))));
     }
     if (!count) await page.setViewportSize({ width: 390, height: 844 });
+    const listings:string[]=[];
+    page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/worlds/'+worldId+'/files'))listings.push(r.url())});
     await page.goto(pageFor(worldId, 'wiki', id));
     await editEntry(page);
     await tab(page).getByRole('button', { name: '正文源码' }).click();
@@ -36,6 +38,7 @@ for (const count of [0, 800, 1200]) {
     // Include background refreshes scheduled after the success notice.
     await page.waitForTimeout(350);
     console.log(JSON.stringify({ count, requests, responses, ms }));
+    expect(listings).toEqual([]);
     expect(requests).toBe(1);
     expect(responses).toHaveLength(1);
     expect(responses[0]?.versions).toBeGreaterThanOrEqual(1);

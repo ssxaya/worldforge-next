@@ -4,6 +4,10 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  "historicalFile":"历史版本，仅供阅读和下载",
+  "checkTotals":"已完成 {done} 项检查，共 {count} 项。",
+  "checkLoading":"正在读取检查结果…",
+  "checkOffline":"检查记录暂时不可用",
   "searchNext":"下一页",
   "searchBack":"上一页",
   "searchExcluded":"已跳过 {count} 份无法检索的原文",
@@ -145,6 +149,10 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  "historicalFile":"Historical version, read and download only",
+  "checkTotals":"{done} of {count} checks completed.",
+  "checkLoading":"Loading checks…",
+  "checkOffline":"Check history unavailable",
   "searchNext":"Next",
   "searchBack":"Previous",
   "searchExcluded":"Skipped {count} unsearchable files",
