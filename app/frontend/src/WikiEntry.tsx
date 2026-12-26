@@ -9,7 +9,9 @@ import { WikiDocument, type DocumentHandle } from './WikiDocument.tsx';
 import { WikiFields, writableFields, decodeFields } from './WikiFields.tsx';
 import { useDirtyGuard, type DirtyHandle } from './hooks/useDirtyGuard.ts';
 import type { OpenEntry } from './WikiMarkdown.tsx';
-import { UncertainWorkspaceSave } from './workspace-data.ts';
+import { UncertainWorkspaceSave, useWorkspaceRead } from './workspace-data.ts';
+import {api} from './api.ts';
+import {useLanguage} from './language.tsx';
 import { Button } from './components/ui/button.tsx';
 import type { Quote } from './hooks/use-creation-chat.ts';
 import { LiveReadingPage as ReadingPage, type Article } from './components/article-view.tsx';
@@ -26,7 +28,15 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
   const [pending, setPending] = useState<WorkspaceCommand>();
   const [readingTab, setReadingTab] = useState('reading');
   const original = base.objects.find(o => o.id === object.id)!;
-  const visible = { ...base, objects: state.objects.map(entry => entry.id === original.id ? original : entry) };
+  const {t}=useLanguage();
+  const [offset,setOffset]=useState(0);
+  const [extra,setExtra]=useState<WorkspaceState['resources']>([]);
+  const page=useWorkspaceRead(editing && workbench ? [object.worldId,object.id,base.revision,offset].join(':') : '',
+    ()=>api.resourcePage(object.worldId,offset));
+  const stale=page.data && page.data.revision!==base.revision;
+  const resources=editing && workbench ? [...new Map([...base.resources,...extra,...(!stale && page.data ? page.data.files : [])]
+    .map(file=>[file.id,file])).values()] : base.resources;
+  const visible = { ...base, resources, objects: state.objects.map(entry => entry.id === original.id ? original : entry) };
   const systemFields = Object.fromEntries(Object.entries(original.fields).filter(([id]) => id.startsWith('sys.')));
   const dirty = () => busy || Boolean(pending) || JSON.stringify(fields) !== JSON.stringify(writableFields(base, original)) || Boolean(document.current?.dirty());
   useDirtyGuard(ref, dirty);
@@ -38,6 +48,7 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
     if (workbench?.active) (editing ? editorHeading.current : editButton.current)?.focus();
   }, [editing, workbench?.active]);
   const begin = () => {
+    setExtra([]); setOffset(0);
     if (!editing) { restoreFocus.current = Boolean(workbench); setEditing(true); setError(''); setNotice(''); }
   };
   function cancel() {
@@ -51,7 +62,7 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
     try {
       const encoded = decodeFields(base, fields), candidate = { ...original, fields: { ...systemFields, ...encoded } };
       if (isFolder(visible, candidate) && visible.objects.some(o => o.id !== object.id && o.worldId === object.worldId && isFolder(visible, o) && titleOf(visible, o) === titleOf(visible, candidate) && (locationsOf(visible, candidate).length ? locationsOf(visible, candidate).some(id => locationsOf(visible, o).includes(id)) : !locationsOf(visible, o).length))) throw new Error('此位置已有同名文件夹，请改名或取消，不会自动合并。');
-      const next = await execute(pending ?? saveEntry(base, original, encoded, bodies));
+      const next = await execute(pending ?? saveEntry({...base,resources}, original, encoded, bodies));
       restoreFocus.current = Boolean(workbench); setPending(undefined); reset(next); setEditing(false); setNotice('条目已保存，正文和字段一起生效');
     } catch (e) {
       setPending(e instanceof UncertainWorkspaceSave ? e.command : undefined);
@@ -89,7 +100,14 @@ export const WikiEntry = forwardRef<DirtyHandle, { object: ContentObject; state:
             <p className="wiki-note">正文和字段一起保存。</p>
           </header>
           {base.revision !== state.revision && <p className="wiki-note">资料版本已变化；本地输入保留，保存时会核对冲突。</p>}
-          <div className="wiki-editor-sections" inert={busy || Boolean(pending)}>{article}{fieldList}</div>
+          <div className="wiki-editor-sections" inert={busy || Boolean(pending)}>{article}
+            {page.loading && <span role="status">{t('busy')}</span>}
+            {stale && <span role="alert">{t('resourceStale')}</span>}
+            {page.error && <span role="alert">{page.error} <Button variant="outline" onClick={page.retry}>{t('retry')}</Button></span>}
+            {!stale && page.data?.files.length===50 && <Button variant="outline" onClick={()=>{
+              setExtra(resources);setOffset(offset+50);
+            }}>{t('moreResources')}</Button>}
+            {fieldList}</div>
         </section> : undefined} />
     </>;
   }

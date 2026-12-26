@@ -4,6 +4,7 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  moreResources:'加载更多资源',resourceStale:'资源列表已变更，请保留草稿并重新核对版本。',
   wikiBody:'Wiki 正文',recheck:'重新核对引文',openEntry:'查看当前条目',locate:'定位资料选段',
   editTitle:'编辑「{title}」',noSaved:'暂无已保存的修改。保存 Wiki 正文后可在这里查看变更。',
   historyTitle: "世界修改记录",
@@ -125,6 +126,7 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  moreResources:'Load more resources',resourceStale:'Resources changed. Keep your draft and check the version again.',
   wikiBody:'Wiki body',recheck:'Recheck quote',openEntry:'View current entry',locate:'Locate passage',
   editTitle:'Edit “{title}”',noSaved:'No saved changes yet. Save a Wiki article to see its changes here.',
   historyTitle: "World history",

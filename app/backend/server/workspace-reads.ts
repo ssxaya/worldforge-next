@@ -215,6 +215,13 @@ export class WorkspaceReads {
     })();
   }
 
+  picker(worldId:string,offset:number):WorldFiles {
+    return this.db.transaction(()=>({
+      revision:this.revision(),
+      files:this.rows<Resource>('SELECT data FROM core_resources WHERE worldId=? ORDER BY id LIMIT 50 OFFSET ?',worldId,offset),
+    }))();
+  }
+
   files(worldId: string): WorldFiles {
     return this.db.transaction(() => {
       this.world(worldId);
@@ -229,14 +236,20 @@ export class WorkspaceReads {
     return this.first<ContentObject>('SELECT data FROM core_objects WHERE worldId=? AND id=?', worldId, id);
   }
 
-  entry(worldId: string, id: string): EntryDetail {
+  entry(worldId: string, id: string, linkedOnly=false): EntryDetail {
     return this.db.transaction(() => {
       const object = this.ownedObject(worldId,id);
       if (!object) notFound('此世界中没有该条目。');
       const definitions = this.rows<Definition>("SELECT data FROM core_definitions WHERE scope IN ('global',?) ORDER BY id", worldId);
-      const resources = this.rows<Resource>("SELECT data FROM core_resources WHERE worldId=? UNION SELECT r.data FROM core_resources r JOIN core_references x ON x.targetId=r.id WHERE x.ownerId=? AND x.kind='resource'", worldId, id);
+      const referenced = "SELECT r.data FROM core_references x JOIN core_resources r ON x.targetId=r.id WHERE x.ownerId=? AND x.kind='resource'";
+      const resources = linkedOnly ? this.rows<Resource>('SELECT DISTINCT data FROM ('+referenced+')',id)
+        : this.rows<Resource>('SELECT data FROM core_resources WHERE worldId=? UNION '+referenced,worldId,id);
       const linked = this.rows<DirectoryEntry>("SELECT d.data FROM core_directory d WHERE d.id IN (SELECT targetId FROM core_references WHERE ownerId=? AND kind='object' UNION SELECT ownerId FROM core_references WHERE targetId=? AND kind='object')", id, id);
-      const versions = this.db.prepare(`
+      const versions = linkedOnly ? this.db.prepare(`
+        SELECT DISTINCT v.id,v.version,v.mime,v.hash FROM core_references x
+        CROSS JOIN core_version_info v ON v.id=x.targetId
+        WHERE x.ownerId=? AND x.kind='resource' ORDER BY 1,2
+      `).all(id) as VersionInfo[] : this.db.prepare(`
         SELECT v.id,v.version,v.mime,v.hash FROM core_resources r
         CROSS JOIN core_version_info v ON v.id=r.id AND v.version=json_extract(r.data,'$.version')
         WHERE r.worldId=?

@@ -68,7 +68,7 @@ export function WorkspaceSearch({
         match: undefined,
       }))
     : []
-  const definitions = useWorkspaceRead(open && formal ? world.id : "", () => api.entry(world.id, world.id))
+  const definitions = useWorkspaceRead(open && formal ? world.id : "", () => api.entry(world.id, world.id,true))
   const fieldName = definitions.data?.definitions.find(d => d.id === field)?.name
   const question = fieldName ? '请查找「' + fieldName + '」为「' + input + '」的条目，并列出依据。' : input.trim()
   const live = useWorkspaceRead(open && formal && world.id && query ? JSON.stringify([world.id, query, submitted?.field]) : "",

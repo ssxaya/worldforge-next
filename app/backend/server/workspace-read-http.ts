@@ -33,10 +33,12 @@ export async function readWorkspaceRoute(url: URL, reads: WorkspaceReads, index:
   }
   if (section === 'entries' && target) {
     const entryId = id.parse(target);
-    if (!sub) return reads.entry(worldId, entryId);
+    if (!sub) return reads.entry(worldId, entryId,url.searchParams.get('resources')==='linked');
     if (sub === 'history' && !itemVersion) return reads.history(worldId, entryId);
   }
   if (section === 'files') {
+    if (!target && url.searchParams.has('pickerOffset'))
+      return reads.picker(worldId,z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).parse(url.searchParams.get('pickerOffset')));
     if (!target) return reads.files(worldId);
     if (sub === 'versions') {
       const resourceId = id.parse(target);

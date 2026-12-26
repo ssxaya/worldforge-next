@@ -12,7 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collap
 import '../styles/wiki-article.css';
 
 async function readEdge(world: string, id: string, revision: number) {
-  const detail = await api.entry(world, id);
+  const detail = await api.entry(world, id,true);
   const { object } = detail;
   if (detail.revision !== revision || object.worldId !== world || object.id !== id || object.fields['sys.kind']?.[0] !== 'relation') {
     throw new Error('关系版本已变化');

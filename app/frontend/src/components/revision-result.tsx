@@ -33,7 +33,7 @@ export function RevisionResult({ task, worldId, proposal, evidence, navigate }: 
     setLoading(true); setError('');
     try {
       dirty();
-      const detail = await api.entry(worldId,targetId);
+      const detail = await api.entry(worldId,targetId,true);
       const refs = bodyRefs(detail,detail.object);
       if (detail.revision !== proposal.revision || refs.length !== 1 || refs[0]?.resource !== resourceId || refs[0]?.version !== version)
         throw new Error('资料已变化，请打开条目重新选段并提议。');

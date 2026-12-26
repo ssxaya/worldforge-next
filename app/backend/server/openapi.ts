@@ -77,11 +77,11 @@ export const openApiDocument = {
     [API.workspace]: { get: endpoint('一致读取定义、对象、资源、历史与引用', workspace) },
     [API.worlds]: { get: endpoint('读取可用世界及可恢复的已删除世界', z.object({ revision, worlds: z.array(worldSummary), deletedWorlds: z.array(worldSummary).optional() })) },
     [API.worldDirectory]: { get: scopedRead(API.worldDirectory, '按世界读取条目标题、身份和所有目录位置', z.object({ revision, entries: z.array(directoryEntry) })) },
-    [API.worldFiles]: { get: scopedRead(API.worldFiles, '按世界读取空间文件元数据', z.object({ revision, files: z.array(resource.extend({ bytes:z.int().optional(),hash:z.string().optional() })) })) },
+    [API.worldFiles]: { get: scopedRead(API.worldFiles, '按世界读取空间文件元数据，指定 pickerOffset 时返回至多 50 个可选资源，含正文', z.object({ revision, files: z.array(resource.extend({ bytes:z.int().optional(),hash:z.string().optional() })) }),[{name:'pickerOffset',in:'query',required:false,schema:{type:'integer',minimum:0}}]) },
     [API.worldEntry]: { get: scopedRead(API.worldEntry, '读取单条目完整字段、适用定义和资源元数据', z.object({
       revision, object: workspace.shape.state.shape.objects.element, definitions: z.array(definition), resources: z.array(resource),
       linked: z.array(directoryEntry), versions: z.array(versionInfo),
-    })) },
+    }),[{name:'resources',in:'query',required:false,schema:{type:'string',enum:['linked']}}]) },
     [API.entryHistory]: { get: scopedRead(API.entryHistory, '按条目读取该条目的历史差异', z.object({
       history: z.array(workspace.shape.history.element.extend({ snapshots: z.object({ before: historicalEntry.nullable(), after: historicalEntry.nullable() }) })),
     })) },

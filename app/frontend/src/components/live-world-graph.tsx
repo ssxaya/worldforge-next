@@ -19,7 +19,7 @@ export function LiveWorldGraph({ worldId, entries, active, revision, add }: {
   const visible = entries.filter(entry => entry.kind !== 'world' && !entry.folder && !entry.relationDefinition);
   const focus=useGraphFocus(worldId);
   const relations = useDraftRelations(visible, revision, active, () => undefined, async id => {
-    const detail = await api.entry(worldId, id);
+    const detail = await api.entry(worldId, id,true);
     return { ends: relationIds(detail), linked: detail.linked };
   });
   const edges=focus?relations.edges.filter(e=>[e.row.id,...e.source,...e.target].some(id=>focus.has(id))):relations.edges;

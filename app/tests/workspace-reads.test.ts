@@ -9,6 +9,38 @@ import { WorkspaceRepository } from '../backend/server/workspace.ts';
 import { bodyRefs, command, editWorld, encodeText, newObject, newWorld, relocate, resourceText, saveBody, worldStatus } from '../client/wiki.ts';
 import type { ContentObject, Definition, HistoryRecord, Resource, ResourceVersion } from '../contracts/workspace.ts';
 
+test('精简详情不随无关资源增长，编辑器分页保留当前世界的资源',t=>{
+  const db=new Database(':memory:');
+  t.after(()=>db.close());
+  const repo=new WorkspaceRepository(db);
+  const world=newWorld(repo.read(),'港口','雾港');
+  repo.execute(world.command);
+  const worldId=world.worldId;
+  const entry=newObject(repo.read(),worldId,'作者','entry');
+  repo.execute(entry.command);
+  let offset=0;
+  for(const total of [0,1000,10000]){
+    for(;offset<total;offset+=1000) repo.execute(command(repo.read(),worldId,Array.from({length:1000},(_,i)=>({
+      type:'resource.put' as const,id:crypto.randomUUID(),path:'资料/'+(offset+i)+'.txt',worldId,mime:'text/plain',content:'YQ==',space:true,
+    }))));
+    const samples=Array.from({length:21},()=>{
+      const start=performance.now();
+      const payload=JSON.stringify(repo.queries.entry(worldId,entry.id,true));
+      return {bytes:Buffer.byteLength(payload),ms:performance.now()-start};
+    }).sort((a,b)=>a.ms-b.ms);
+    t.diagnostic(JSON.stringify({total,...samples[10]}));
+    const detail=repo.queries.entry(worldId,entry.id,true);
+    assert.equal(detail.resources.length,1);
+    assert.equal(detail.versions.length,1);
+    assert.ok(samples[10]!.bytes<5000);
+    const all=repo.queries.entry(worldId,entry.id);
+    assert.equal(all.resources.length,total+2);
+    const last=repo.queries.picker(worldId,total);
+    assert.equal(last.files.length,2);
+    assert.equal(repo.queries.picker(crypto.randomUUID(),0).files.length,0);
+  }
+});
+
 test('deleting and restoring a world preserves IDs, content, references and refuses new writes while deleted', () => {
   const db = new Database(':memory:');
   try {

@@ -415,7 +415,11 @@ test('Wiki can attach an older version of a previously unreferenced resource', a
   const id = await seedEntry(request, world, '资料条目');
   const field = crypto.randomUUID(), file = crypto.randomUUID();
   const resource = { type: 'resource.put' as const, id: file, worldId: world, path: '资料/版本.md', mime: 'text/markdown' };
+  const candidates=[file,...Array.from({length:52},()=>crypto.randomUUID())].sort();
+  const late=candidates.at(-1)!;
+  resource.id=late;
   await commit(request, command(await state(request), world, [
+    ...candidates.slice(0,-1).map((id,i)=>({...resource,id,path:'资料/背景'+i+'.md',content:'YQ=='})),
     { type: 'definition.put', definition: { id: field, scope: world, name: '相关资料', type: 'resource', marks: [], constraints: {} } },
     { ...resource, content: encodeText('旧版资料') },
   ]));
@@ -425,13 +429,16 @@ test('Wiki can attach an older version of a previously unreferenced resource', a
   await tab(page).getByRole('combobox', { name: '附加已有字段' }).selectOption(field);
   await tab(page).getByRole('button', { name: '附加字段', exact: true }).click();
   await tab(page).getByRole('group', { name: /相关资料/ }).getByRole('button', { name: '添加值' }).click();
-  const versions = page.waitForResponse(response => response.url().endsWith('/files/' + file + '/versions') && response.ok());
-  await tab(page).getByLabel('相关资料 第1项资源').selectOption(file);
+  const more=tab(page).getByRole('button',{name:'加载更多资源'});
+  await more.focus();
+  await more.press('Enter');
+  const versions = page.waitForResponse(response => response.url().endsWith('/files/' + late + '/versions') && response.ok());
+  await tab(page).getByLabel('相关资料 第1项资源').selectOption(late);
   await versions;
   await tab(page).getByLabel('相关资料 第1项版本').selectOption('1');
   await page.getByRole('button', { name: '保存条目' }).click();
   await expect(tab(page).getByText('条目已保存，正文和字段一起生效')).toBeVisible();
-  expect((await state(request)).objects.find(object => object.id === id)?.fields[field]).toEqual([{ resource: file, version: 1 }]);
+  expect((await state(request)).objects.find(object => object.id === id)?.fields[field]).toEqual([{ resource: late, version: 1 }]);
 });
 
 test('emptying the body mark still leaves the old cross-world body available in history', async ({ page, request }) => {

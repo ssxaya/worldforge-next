@@ -29,7 +29,7 @@ type WikiProps = {
 
 export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWikiIndex(props, ref) {
   const { worldId, entries, revision, active, navigate } = props;
-  const root = useWorkspaceRead(worldId, () => api.entry(worldId, worldId), active, revision);
+  const root = useWorkspaceRead(worldId, () => api.entry(worldId, worldId,true), active, revision);
   const [name, setName] = useState('');
   const [folder, setFolder] = useState(false);
   const [location, setLocation] = useState('');
@@ -48,7 +48,7 @@ export const LiveWikiIndex = forwardRef<DirtyHandle, WikiProps>(function LiveWik
       const state = workspaceState(root.data, entries);
       const work = pending ?? newObject(state, worldId, name, 'entry', [], [], folder, location || undefined);
       setPending(work);
-      await saveWorkspace(work.command, () => api.entry(worldId, work.id));
+      await saveWorkspace(work.command, () => api.entry(worldId, work.id,true));
       setPending(undefined); setName(''); setCreating(false); navigate(pathFor(worldId, 'wiki', work.id));
     } catch (cause) {
       if (!(cause instanceof UncertainWorkspaceSave)) setPending(undefined);
@@ -99,7 +99,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
     const pending = readback.current;
     readback.current = undefined;
     if (pending?.worldId === worldId && pending.id === id && pending.revision === revision) return pending.result;
-    return api.entry(worldId, id);
+    return api.entry(worldId, id,true);
   }, active, revision);
   const [destination, setDestination] = useState('');
   const [source, setSource] = useState('');
@@ -120,7 +120,7 @@ export const LiveEntry = forwardRef<DirtyHandle, WikiProps & { id: string; toolb
     navigate(pathFor(owner, 'wiki', target), !newTab);
   };
   const execute = (command: WorkspaceCommand) => saveWorkspace(command, async () => {
-    const result = api.entry(worldId, id);
+    const result = api.entry(worldId, id,true);
     readback.current = { worldId, id, revision: revision + 1, result };
     return workspaceState(await result, entries);
   });
@@ -209,13 +209,13 @@ const AddRelation = forwardRef<DirtyHandle, {
 });
 
 async function entryNotesFromSummary(entries: DirectoryEntry[], worldId: string, id: string) {
-  return entryNotes(await api.entry(entries.find(entry => entry.id === id)?.worldId ?? worldId, id));
+  return entryNotes(await api.entry(entries.find(entry => entry.id === id)?.worldId ?? worldId, id,true));
 }
 
 export const LiveDefinitions = forwardRef<DirtyHandle, WikiProps>(function LiveDefinitions({ worldId, entries, active, revision }, ref) {
-  const root = useWorkspaceRead(worldId, () => api.entry(worldId, worldId), active, revision);
+  const root = useWorkspaceRead(worldId, () => api.entry(worldId, worldId,true), active, revision);
   return <Page title="字段定义"><ReadStatus {...root} />{root.data && <WikiDefinitions ref={ref} state={workspaceState(root.data, entries)} worldId={worldId} execute={command => saveWorkspace(command, async () => {
-    const next = await api.entry(worldId, worldId);
+    const next = await api.entry(worldId, worldId,true);
     root.retry();
     return workspaceState(next, entries);
   })} />}</Page>;

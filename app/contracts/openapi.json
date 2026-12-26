@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.44.0",
+    "version": "1.45.0",
     "description": "支持手工世界、Wiki 正文逐处修订与按选择采纳、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -18103,7 +18103,7 @@
     },
     "/api/core/worlds/{worldId}/files": {
       "get": {
-        "summary": "按世界读取空间文件元数据",
+        "summary": "按世界读取空间文件元数据，指定 pickerOffset 时返回至多 50 个可选资源，含正文",
         "responses": {
           "200": {
             "description": "成功",
@@ -18267,6 +18267,15 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "pickerOffset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         ]
@@ -18735,6 +18744,17 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "resources",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "linked"
+              ]
             }
           }
         ]

@@ -18,7 +18,7 @@ for (const count of [0, 800, 1200]) {
     await tab(page).getByRole('button', { name: '正文源码' }).click();
     const source = tab(page).getByRole('textbox', { name: '条目Markdown源码' });
     await source.fill('保存回读' + count);
-    const url = `**/api/core/worlds/${worldId}/entries/${id}`;
+    const url = `**/api/core/worlds/${worldId}/entries/${id}?resources=linked`;
     let requests = 0;
     const responses: { bytes: number; resources: number; versions: number }[] = [];
     await page.route(url, async route => {
@@ -38,7 +38,9 @@ for (const count of [0, 800, 1200]) {
     console.log(JSON.stringify({ count, requests, responses, ms }));
     expect(requests).toBe(1);
     expect(responses).toHaveLength(1);
-    expect(responses[0]?.versions).toBeGreaterThanOrEqual(count + 1);
+    expect(responses[0]?.versions).toBeGreaterThanOrEqual(1);
+    expect(responses[0]?.resources).toBe(1);
+    expect(responses[0]?.bytes).toBeLessThan(8000);
   });
 }
 
@@ -50,7 +52,7 @@ test('成功提交后详情断线，保留原稿，重试同一回执并响应�
   await tab(page).getByRole('button', { name: '正文源码' }).click();
   const source = tab(page).getByRole('textbox', { name: '条目Markdown源码' });
   await source.fill('断线稿件');
-  const url = `**/api/core/worlds/${world}/entries/${id}`;
+  const url = `**/api/core/worlds/${world}/entries/${id}?resources=linked`;
   await page.route(url, route => route.abort());
   await page.getByRole('button', { name: '保存条目' }).click();
   const retry = page.getByRole('button', { name: '核对并重试原保存' });
