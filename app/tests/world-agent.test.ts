@@ -1111,6 +1111,34 @@ async function queryFixture(read: 'allow' | 'ask' | 'deny' = 'allow',idea='') {
 const wikiPage = { query: '北岬', id: null, fields: [], locationId: null, relation: null, source: null, offset: 0, detailOffset: null };
 const textPage = { query: '渡口', mode: 'all', offset: 0, resourceId: null, version: null };
 
+test('先查人、先查战役或更换关键词均定位同一份证据且不修改资料',async()=>{
+  for(const order of [['人','战役'],['战役','人'],['旧称','人','战役']]) {
+    const f=await queryFixture();
+    try {
+      for(const world of [f.worldId,f.otherWorld]) {
+        f.repo.execute(newObject(f.repo.read(),world,'艾琳','entry').command);
+      }
+      const entry=newObject(f.repo.read(),f.worldId,'艾琳','entry');
+      f.repo.execute(entry.command);
+      const source=crypto.randomUUID(), text='艾琳曾在十年前参与北岬战役。';
+      f.repo.execute(command(f.repo.read(),f.worldId,[{type:'resource.put',id:source,worldId:f.worldId,
+        path:'资料/战报.md',mime:'text/markdown',content:encodeText(text)}]));
+      f.protect('resource',f.protectedId);
+      const revision=f.repo.read().revision;
+      for (const step of order) f.replies.push(()=>step==='人'
+        ? toolCall('person','query_wiki',{...wikiPage,query:'艾琳'})
+        : toolCall(step==='战役'?'battle':'alias','query_text',{...textPage,query:step}));
+      f.replies.push(()=>frame({content:'同名待核实，未修改。'},'stop'));
+      const reply=await f.complete();
+      assert.equal(reply.coverage?.find(c=>c.kind==='wiki')?.ids.length,2);
+      assert.deepEqual(reply.evidence.map(e=>[e.resourceId,e.start,e.end]),[[source,text.indexOf('战役'),text.indexOf('战役')+2]]);
+      assert.equal(f.repo.read().revision,revision);
+      assert.equal(f.sent.length,order.length+1);
+      assert.doesNotMatch(f.sent.join(''),/青铜暗纹|银戒只出现在另一个世界/);
+    } finally {await f.close();}
+  }
+});
+
 for (const count of [0,2,11,51]) test('无引用聊天与正文无命中成本对照 '+count,async t=>{
   const f=await queryFixture('allow','法师塔简介');
   try {
