@@ -6,7 +6,7 @@ import type { WorldAgentRequest, WikiProposal, WikiRevision } from '../contracts
 import { initialPolicy } from '../backend/core/authorization.ts';
 import { delegationDecision } from '../backend/server/delegation.ts';
 
-const entry = (id: string, name: string, worldId = 'sea') => ({ id, worldId, fields: { 'sys.kind': ['entry'], name: [name] } });
+const entry = (id: string, name: string, worldId = 'sea') => ({ id, worldId, fields: { 'sys.kind': ['entry'], 'sys.version':[1], name: [name] } });
 const state: WorkspaceState = {
   revision: 12, worlds: [], resources: [], resourceVersions: [],
   objects: [entry('a', '阿青'), entry('b', '渡口'), entry('c', '阿青', 'mountain')],
@@ -39,6 +39,7 @@ test('only the current user request can delegate, regardless of model claims or 
   for (const initiative of ['respond','suggest','advance'] as const)
     assert.equal(decide(prompt, {policy:{initiative}}), 'execute');
   assert.equal(decide(prompt, {request:{delivery:undefined}}), 'preview');
+  assert.equal(decide(prompt, {request:{objects:[{id:'a',version:2}]}}), 'preview');
   assert.equal(decide(prompt, {request:{delivery:'preview'}}), 'preview');
   assert.equal(decide(prompt, {request:{delivery:'read'}}), 'read');
   assert.equal(decide(prompt, {request:{searchOnly:true}}), 'read');
