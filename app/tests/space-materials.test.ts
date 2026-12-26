@@ -34,6 +34,21 @@ function workspace() {
   return { db,repo,worldId,stage };
 }
 
+test('不存在和已删除世界不能上传或试探进度，恢复后可重试',t=>{
+  const {db,repo,worldId}=workspace();
+  t.after(()=>db.close());
+  const part={worldId,hash:createHash('sha256').update('a').digest('hex'),size:1,offset:0,content:'YQ=='};
+  repo.execute(command(repo.read(),worldId,[{type:'world.set-deleted',id:worldId,deleted:true}]));
+  for(const content of [undefined,'YQ==']){
+    assert.throws(()=>repo.blobs.upload({...part,content,worldId:randomUUID()}),{status:404});
+    assert.throws(()=>repo.blobs.upload({...part,content}),{status:409,code:'WORLD_DELETED'});
+  }
+  for(const table of ['space_blobs','space_parts']) assert.equal(db.prepare('SELECT count(*) FROM '+table).pluck().get(),0);
+  repo.execute(command(repo.read(),worldId,[{type:'world.set-deleted',id:worldId,deleted:false}]));
+  assert.equal(repo.blobs.upload(part).offset,1);
+  assert.equal(repo.blobs.upload(part).offset,1);
+});
+
 test('chunk compatibility marker is atomic and never downgrades a future database',()=>{
   const {db,repo,worldId,stage}=workspace();
   try {

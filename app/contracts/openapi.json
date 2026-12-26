@@ -13424,7 +13424,7 @@
     },
     "/api/space/upload": {
       "post": {
-        "summary": "上传或查询空间原件分块",
+        "summary": "在存在且可编辑的世界上传或查询空间原件分块",
         "requestBody": {
           "required": true,
           "content": {

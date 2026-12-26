@@ -42,7 +42,7 @@ export class WorkspaceRepository {
   readonly index: SpaceIndex;
   constructor(private db: Database.Database, private notify: () => void = () => {}, private fault?: (stage: CommitStage) => void) {
     this.queries = new WorkspaceReads(db);
-    this.blobs = new SpaceBlobs(db);
+    this.blobs = new SpaceBlobs(db,worldId=>this.queries.assertEditableWorld(worldId));
     this.index = new SpaceIndex(db, this);
     db.transaction(() => {
       supportedVersion(db);

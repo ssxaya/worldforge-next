@@ -22,13 +22,14 @@ export function installSpace(db: Database.Database) {
 }
 
 export class SpaceBlobs {
-  constructor(private db: Database.Database) {}
+  constructor(private db: Database.Database,private assertEditableWorld:(worldId:string)=>void) {}
   private find(world: string, hash: string) {
     return this.db.prepare('SELECT size,offset,attached FROM space_blobs WHERE world=? AND hash=?').get(world, hash) as Upload | undefined;
   }
 
   upload({ worldId, hash, size, offset, content }: PartRequest) {
     const result = this.db.transaction(() => {
+      this.assertEditableWorld(worldId);
       const current = this.find(worldId, hash);
       if (current && current.size !== size) throw new AppError('VERSION_CONFLICT', '原件大小已改变，请重新选择文件。', 409);
       const next = current?.offset ?? 0;

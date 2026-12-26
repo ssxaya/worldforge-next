@@ -59,7 +59,7 @@ export const openApiDocument = {
     '/api/demo/tasks/{id}/resume': { post: { ...endpoint('显式继续原演示任务', z.object({ taskId: z.string() }), undefined, 202), parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] } },
     [API.collaboration]: { get: endpoint('读取默认/会话设置、保护和真实准备任务', collaborationSchema) },
     [API.agentActions]: { post: endpoint('用户调整设置、内容保护与任务授权；准备任务进入服务端统一执行', collaborationSchema, agentActionSchema) },
-    [API.spaceUpload]: { post: endpoint('上传或查询空间原件分块', partResponse, partRequest) },
+    [API.spaceUpload]: { post: endpoint('在存在且可编辑的世界上传或查询空间原件分块', partResponse, partRequest) },
     [API.spaceBatch]: { post: endpoint('按批读取完整整理的候选和依据', z.object({
       sourceIndex:z.int(),start:z.int(),end:z.int(),path:z.string(),notes:z.string(),structure:creationStructureSchema,
     }),batchRequest) },
