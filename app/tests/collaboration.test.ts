@@ -140,6 +140,36 @@ test('field and file protection cover definition changes and resource writes, no
     await f.wait(fileTask, 'waiting'); assert.deepEqual(f.repo.read(), state); assert(f.service.task(fileTask).needed.some(r => r.target?.kind === 'resource'));
   } finally { await f.close(); }
 });
+test('旧任务即使默认允许读取，也须核对原件、引用条目和全局字段的保护版本',async()=>{
+  const f=await fixture();
+  try{
+    const state=f.repo.read(), file=state.resources[0]!, field=state.definitions.find(d=>d.marks.includes('title'))!.id;
+    const resource={kind:'resource',id:file.id},owner={kind:'object',id:f.wid};
+    for(const target of [owner,resource]) f.service.action({type:'protection.set',target,enabled:true,expectedVersion:0});
+    for(const target of [resource,{kind:'field',id:field},owner]){
+      const id=crypto.randomUUID();
+      f.service.action({type:'task.enqueue',id,sessionId:f.session('allow'),title:'明确读取',intent:'read',reads:[target]});
+      const waiting=await f.wait(id,'waiting');
+      assert.equal(waiting.result,undefined);
+      assert.ok(waiting.needed.every(n=>n.protection && !n.sessionEligible && !n.label));
+      assert.throws(()=>f.service.authorizedRead(id),{status:403});
+      if(target===resource){
+        assert.equal(waiting.needed.length,2);
+        f.service.action({type:'protection.set',target:resource,enabled:true,expectedVersion:1});
+        f.control('task.approve',id);
+        const changed=await f.wait(id,'waiting');
+        assert.equal(changed.needed.length,1);
+        assert.equal(changed.result,undefined);
+        f.control('task.approve',id);
+        assert.equal((await f.wait(id,'completed')).result?.length,1);
+      } else {
+        f.control('task.cancel',id);
+        assert.equal(f.service.task(id).result,undefined);
+      }
+    }
+  }finally{await f.close();}
+});
+
 test('authorized reading returns only explicit targets and completed reads do not become unlimited future access', async () => {
   const f = await fixture(); try {
     const s = f.session('ask'), state = f.repo.read(), field = state.definitions.find(d => d.marks.includes('title'))!.id, id = crypto.randomUUID();

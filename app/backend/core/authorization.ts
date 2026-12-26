@@ -135,6 +135,24 @@ export function hasActiveProtection(item: Requirement, protections: Protection[]
 export function readRequirements(targets: Target[]) {
   return targets.map(target => requirement('read',target));
 }
+
+/** Legacy tasks can ask for all instances of a field or for a raw original.
+ * Check the records behind those reads without returning extra objects. */
+export function explicitReadTargets(targets:Target[],state:WorkspaceState):Target[] {
+  const fields=new Set(targets.filter(t=>t.kind==='field' && !t.objectId).map(t=>t.id));
+  const files=new Set(targets.filter(t=>t.kind==='resource').map(t=>t.id));
+  if(!fields.size && !files.size) return targets;
+  const resourceFields=new Set(state.definitions.filter(d=>d.type==='resource').map(d=>d.id));
+  const result=[...targets];
+  for(const object of state.objects) {
+    for(const [id,values] of Object.entries(object.fields)) {
+      if(fields.has(id)) result.push({kind:'field',id,objectId:object.id});
+      if(files.size && resourceFields.has(id) && values.some(v=>files.has((v as {resource:string}).resource)))
+        result.push({kind:'object',id:object.id});
+    }
+  }
+  return [...new Map(result.map(t=>[targetKey(t),t])).values()];
+}
 export function missingPermissions(task: AgentTask, all: Requirement[], protections: Protection[], sessionAllows: (item: Requirement) => boolean = () => false, readState?: Pick<WorkspaceState,'objects'>): Requirement[] {
   const result: Requirement[] = [];
   const grants = new Set(task.grants);

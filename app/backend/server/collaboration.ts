@@ -12,7 +12,7 @@ import { ZodError } from 'zod';
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
 import { canonical, objectVersion } from '../core/model.ts';
-import { agentActionSchema, delegatedReads, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
+import { agentActionSchema, delegatedReads, explicitReadTargets, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
 import { chatWorld } from '../../contracts/collaboration.ts';
 import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Session, Target } from '../../contracts/collaboration.ts';
 import { WorkspaceRepository } from './workspace.ts';
@@ -579,7 +579,8 @@ export class Collaboration {
     const worldId = task.conversation?.worldId ?? (task.wikiEdit || task.checkEdit ? task.command?.worldId : undefined);
     const recheckOwners = worldId ? task.reads.flatMap(target =>
       target.kind === 'resource' ? this.workspace.queries.resourceReferenceOwners(worldId, target.id).map(id => ({ kind: 'object' as const, id })) : []) : [];
-    const all = requirements({ ...task, reads: [...task.reads, ...recheckOwners] }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
+    const reads=worldId ? [...task.reads,...recheckOwners] : explicitReadTargets(task.reads,before);
+    const all = requirements({ ...task, reads }, prepared && 'state' in prepared ? prepared.changes : [], before, after);
     const resources = new Map([...before.resources,...after.resources].map(r => [r.id,r]));
     const localResources = new Set([...before.resources,...after.resources].filter(r => r.worldId === worldId).map(r => r.id));
     const inConversationWorld = (target?: Target) => {
@@ -592,12 +593,12 @@ export class Collaboration {
     };
     const missing = missingPermissions(task, all, this.rows<Protection>('agent_protections'), item => inConversationWorld(item.target) && Boolean(
       task.fullWorldGrant || task.policy?.permissions[item.operation] !== 'deny' && task.operationGrants?.includes(item.operation)
-    ), task.conversation || task.wikiEdit || task.checkEdit ? before : undefined);
+    ), before);
     const protectedOperations = new Set(missing.filter(item => item.protection).map(item => item.operation));
     const needed = missing.map(item => {
       const target = item.target;
       const sessionEligible = !protectedOperations.has(item.operation) && task.policy?.permissions[item.operation] !== 'deny' && inConversationWorld(target);
-      if (!target || (task.conversation || task.wikiEdit || task.checkEdit) && protectedOperations.has(item.operation)) return { ...item, sessionEligible };
+      if (!target || protectedOperations.has(item.operation)) return { ...item, sessionEligible };
       const { id, kind } = target;
       const object = after.objects.find(row => row.id === id) ?? before.objects.find(row => row.id === id);
       const label = kind === 'object' ? object && titleOf(after, object)
@@ -898,9 +899,11 @@ export class Collaboration {
   }
   /** The future model tool receives only these explicit targets, never a complete workspace snapshot. */
   authorizedRead(id: string) {
-    const task = this.task(id), state = this.workspace.read();
+    const task = this.task(id);
     if (task.status === 'completed') return task.result ?? [];
-    if (task.status !== 'running' || !task.policy || missingPermissions(task, requirements({ ...task, command: undefined }, [], state, state), []).length) fail('PERMISSION_REQUIRED', '尚未授权本任务的读取范围。', 403);
+    const state = this.workspace.read();
+    const all=requirements({...task,command:undefined,reads:explicitReadTargets(task.reads,state)},[],state,state);
+    if (task.status !== 'running' || !task.policy || missingPermissions(task,all,this.rows<Protection>('agent_protections'),undefined,state).length) fail('PERMISSION_REQUIRED', '尚未授权本任务的读取范围。', 403);
     return task.reads.map(target => { this.targetExists(target); return { target, value: target.kind === 'object' ? state.objects.find(o => o.id === target.id) : target.kind === 'field' ? (target.objectId ? state.objects.find(o => o.id === target.objectId)?.fields[target.id] : state.objects.filter(o => target.id in o.fields).map(o => ({ id: o.id, values: o.fields[target.id] }))) : target.kind === 'definition' ? state.definitions.find(d => d.id === target.id) : state.resourceVersions.find(v => v.id === target.id && v.version === state.resources.find(r => r.id === target.id)?.version) }; });
   }
   async stop() { this.closing = true; for (const call of this.modelCalls.values()) call.abort(); await Promise.allSettled(this.active.values()); for (const task of this.tasks()) if (['queued', 'running'].includes(task.status)) this.putTask(task.id, { status: 'interrupted', step: '进度已保存，点击继续原任务' }); }

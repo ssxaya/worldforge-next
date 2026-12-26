@@ -6157,7 +6157,7 @@
     },
     "/api/agent/actions": {
       "post": {
-        "summary": "用户调整设置、内容保护与任务授权；准备任务进入服务端统一执行",
+        "summary": "用户调整设置、内容保护与任务授权。task.enqueue 读取受保护资料也需本任务批准",
         "requestBody": {
           "required": true,
           "content": {
