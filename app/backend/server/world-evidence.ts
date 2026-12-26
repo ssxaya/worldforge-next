@@ -57,11 +57,13 @@ export class WorldEvidenceReader {
     for (let start=first; start<end; start+=size) {
       signal.throwIfAborted();
       const text = this.workspace.index.read(file,start,Math.min(end,start+size+query.length));
-      for (const hit of textHits(text,query,mode)) {
+      let skipped=false;
+      for (const hit of textHits(text,query,mode,()=>{ skipped=true; })) {
         if (hit.start >= size) break;
         if (hit.end-hit.start > 1500) { yield null; continue; }
         yield this.evidence(source,resource,text.slice(hit.start,hit.end),start+hit.start);
       }
+      if (skipped) yield null;
     }
   }
 
