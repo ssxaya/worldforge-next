@@ -31,12 +31,12 @@ function toolCall(id: string, name: string, args: object) {
   return frame({ reasoning_content: 'provider-continuation', tool_calls: [{ id, function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls');
 }
 
-async function fixture() {
+async function fixture(idea='') {
   const dir = await mkdtemp(path.join(tmpdir(), 'worldforge-world-agent-'));
   const store = new Store(dir);
   const repo = new WorkspaceRepository(store.db);
   function createWorld(title: string) {
-    const world = newWorld(repo.read(), title, '');
+    const world = newWorld(repo.read(), title, idea);
     repo.execute(world.command);
     return world.worldId;
   }
@@ -1068,8 +1068,8 @@ test('只读搜索仅开放读取工具，命中后新增保护会阻止交付',
   } finally { await service.stop(); await f.close(); }
 });
 
-async function queryFixture(read: 'allow' | 'ask' | 'deny' = 'allow') {
-  const f = await fixture();
+async function queryFixture(read: 'allow' | 'ask' | 'deny' = 'allow',idea='') {
+  const f = await fixture(idea);
   const sessionId = crypto.randomUUID();
   const sent: string[] = [];
   const replies: (() => Response)[] = [];
@@ -1110,6 +1110,35 @@ async function queryFixture(read: 'allow' | 'ask' | 'deny' = 'allow') {
 
 const wikiPage = { query: '北岬', id: null, fields: [], locationId: null, relation: null, source: null, offset: 0, detailOffset: null };
 const textPage = { query: '渡口', mode: 'all', offset: 0, resourceId: null, version: null };
+
+for (const count of [0,2,11,51]) test('无引用聊天与正文无命中成本对照 '+count,async t=>{
+  const f=await queryFixture('allow','法师塔简介');
+  try {
+    const initial=f.reader.sources().length;
+    if(count===2 && initial===3) f.repo.execute(command(f.repo.read(),f.worldId,[{type:'resource.delete',id:f.protectedId}]));
+    if (count>initial) f.repo.execute(command(f.repo.read(),f.worldId,Array.from({length:count-initial},(_,i)=>({
+      type:'resource.put' as const,id:crypto.randomUUID(),worldId:f.worldId,path:'资料/记录'+i+'.md',
+      mime:'text/markdown',content:encodeText('海港记录'+i),
+    }))));
+    const baseline=f.repo.read().revision;
+    if(count) assert.equal(f.reader.sources().length,count);
+    const read=t.mock.method(f.repo,'read');
+    const statements=t.mock.method(f.store.db,'prepare');
+    if(count) f.replies.push(()=>toolCall('no-hit','query_text',textPage));
+    f.replies.push(()=>frame({content:'读完了。'},'stop'));
+    const reply=await f.complete();
+    const reads=read.mock.calls.filter(c=>c.arguments[0]===false);
+    t.diagnostic(JSON.stringify({count,reads:reads.length,rows:reads.reduce((n,c)=>n+(c.result?.objects.length??0),0),
+      protections:statements.mock.calls.filter(c=>String(c.arguments[0]).includes('agent_protections')).length,
+      requests:f.sent.length,bytes:Buffer.byteLength(f.sent.join(''))}));
+    assert.equal(f.sent.length,count?2:1);
+    assert.equal(reply.coverage?.length??0,count?1:0);
+    assert.ok(!reply.coverage?.some(page=>page.ids.length || page.partial));
+    assert.doesNotMatch(f.sent.join(''),/银戒只出现在另一个世界|青铜暗纹/);
+    assert.equal(f.repo.read().revision,baseline);
+    assert.ok(reads.length<=count+1);
+  } finally { await f.close(); }
+});
 
 test('query_wiki 只在可读结果内翻页，组合零值、否和有向关系，排除未知、同名和反向', async () => {
   const f = await queryFixture();
