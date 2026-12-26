@@ -12,7 +12,7 @@ import { ZodError } from 'zod';
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
 import { canonical, objectVersion } from '../core/model.ts';
-import { agentActionSchema, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
+import { agentActionSchema, delegatedReads, hasActiveProtection, initialPolicy, missingPermissions, requirements, targetKey } from '../core/authorization.ts';
 import { chatWorld } from '../../contracts/collaboration.ts';
 import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Session, Target } from '../../contracts/collaboration.ts';
 import { WorkspaceRepository } from './workspace.ts';
@@ -772,21 +772,7 @@ export class Collaboration {
         return;
       }
       const now = new Date().toISOString();
-      // Translate only version-bound read grants for targets actually used by
-      // this proposal. Write grants and later protection versions never match.
-      const grants = prepared.reads.flatMap(target => {
-        const key = 'read:' + targetKey(target);
-        const ordinary = parent.grants.includes('read:query:' + work.request.worldId) ? [key] : [];
-        const scopes = ['wiki:' + state.revision];
-        if (target.kind === 'resource') {
-          const file = state.resources.find(r => r.id === target.id && r.worldId === work.request.worldId);
-          if (file) scopes.push('resource:' + file.id + ':v' + file.version);
-        }
-        return ordinary.concat(scopes.flatMap(scope => parent.grants.flatMap(g => {
-          const prefix = key + ':' + scope;
-          return g === prefix || g.startsWith(prefix + ':protection:') ? [key + g.slice(prefix.length)] : [];
-        })));
-      });
+      const grants = delegatedReads(parent.grants,work.request.worldId,prepared.reads,state);
       this.save('agent_tasks', executionId, {
         id:executionId, sessionId:parent.sessionId, title:'执行 Wiki 委托', intent:'change',
         ...prepared, policy:parent.policy, operationGrants:parent.operationGrants, fullWorldGrant:parent.fullWorldGrant,

@@ -76,6 +76,30 @@ export const agentActionSchema = z.discriminatedUnion('type', [
 ]);
 export function initialPolicy(): Policy { return { configured: false, initiative: 'respond', contribution: 'organize', permissions: Object.fromEntries(operations.map(o => [o, 'ask'])) as Policy['permissions'], version: 0 }; }
 export const targetKey = (target: Target) => canonical(target);
+export const queryGrantKey=(worldId:string)=>'read:query:'+worldId;
+export const wikiScope=(revision:number)=>'wiki:'+revision;
+export const resourceScope=(id:string,version:number)=>'resource:'+id+':v'+version;
+
+/** Convert scoped reads only for the child command's actual, same-world dependencies.
+ * Keep the protection suffix so a newer protection will never match an old grant. */
+export function delegatedReads(grants:string[], worldId:string, reads:Target[], state:WorkspaceState) {
+  return reads.flatMap(target=>{
+    const key='read:'+targetKey(target);
+    const scopes=[wikiScope(state.revision)];
+    if(target.kind==='resource') {
+      const file=state.resources.find(r=>r.id===target.id && r.worldId===worldId);
+      if(!file) return [];
+      scopes.push(resourceScope(file.id,file.version));
+    } else if(target.kind==='object' || target.objectId) {
+      if(!state.objects.some(row=>row.id===(target.objectId??target.id) && row.worldId===worldId)) return [];
+    } else if(!state.definitions.some(d=>d.id===target.id && d.scope===worldId)) return [];
+    const ordinary=grants.includes(queryGrantKey(worldId))?[key]:[];
+    return ordinary.concat(scopes.flatMap(scope=>grants.flatMap(g=>{
+      const prefix=key+':'+scope;
+      return g===prefix || g.startsWith(prefix+':protection:') ? [key+g.slice(prefix.length)] : [];
+    })));
+  });
+}
 const requirement = (operation: Requirement['operation'], target?: Target): Requirement => ({ key: `${operation}:${target ? targetKey(target) : '*'}`, operation, ...(target ? { target } : {}) });
 /** Use actual prepared differences, including indirect relation/configuration changes. */
 export function requirements(task: AgentTask, changes: Difference[], before: WorkspaceState, after: WorkspaceState): Requirement[] {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { AgentTask, Policy } from '../contracts/collaboration.ts';
 import type { WorkspaceState } from '../contracts/workspace.ts';
 import type { WorldAgentRequest, WikiProposal, WikiRevision } from '../contracts/world-agent.ts';
-import { initialPolicy } from '../backend/core/authorization.ts';
+import { delegatedReads,initialPolicy,targetKey } from '../backend/core/authorization.ts';
 import { delegationDecision } from '../backend/server/delegation.ts';
 
 const entry = (id: string, name: string, worldId = 'sea') => ({ id, worldId, fields: { 'sys.kind': ['entry'], 'sys.version':[1], name: [name] } });
@@ -35,6 +35,13 @@ function decide(prompt: string, options: {
 }
 
 const prompt = '请只把《阿青》的职责改成“引航员”。';
+test('父任务的读取授权只转交给本世界的当前版本，保留原保护版本',()=>{
+  const a={kind:'object' as const,id:'a'}, foreign={...a,id:'c'};
+  const prefix='read:'+targetKey(a);
+  assert.deepEqual(delegatedReads(['read:query:sea',prefix+':wiki:11',prefix+':wiki:12:protection:old:1',
+    'modify:'+targetKey(a)+':wiki:12','read:'+targetKey(foreign)+':wiki:12'],'sea',[a,foreign],state),
+    [prefix,prefix+':protection:old:1']);
+});
 test('only the current user request can delegate, regardless of model claims or permission grants', () => {
   for (const initiative of ['respond','suggest','advance'] as const)
     assert.equal(decide(prompt, {policy:{initiative}}), 'execute');

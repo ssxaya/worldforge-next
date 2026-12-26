@@ -3,7 +3,7 @@ import {runWorldReview,type ReviewNotes} from './world-review.ts';
 import { wikiAccess } from './wiki-agent.ts';
 import type { AgentTask, Requirement, Target } from '../../contracts/collaboration.ts';
 import type { WorldAgentWork, WorldEvidence, WorldSource } from '../../contracts/world-agent.ts';
-import { missingPermissions, readRequirements } from '../core/authorization.ts';
+import { missingPermissions, queryGrantKey, resourceScope, readRequirements } from '../core/authorization.ts';
 import type { WorkspaceState } from '../../contracts/workspace.ts';
 import { AppError } from '../core/errors.ts';
 import type { CreationModel } from './creation-model.ts';
@@ -22,7 +22,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
   const seen = new Map<string, WorldSource>();
   const adapter = () => model.adapter(work.modelIdentity, currentTask().effort);
 
-  const queryGrant = 'read:query:' + worldId;
+  const queryGrant = queryGrantKey(worldId);
   function canRead(task: AgentTask) {
     return Boolean(task.fullWorldGrant || task.grants.includes(queryGrant) ||
       task.policy?.permissions.read !== 'deny' && task.operationGrants?.includes('read'));
@@ -49,7 +49,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     if (!probe) reviewed.set(source.resourceId, source);
     const objects = workspace.queries.resourceOwnerObjects(worldId, source.resourceId);
     const targets: Target[] = [{ kind: 'resource', id: source.resourceId }, ...objects.map(({id}) => ({ kind: 'object' as const, id }))];
-    const allowed = readAllowed(targets, `resource:${source.resourceId}:v${source.version}`, {objects}, probe);
+    const allowed = readAllowed(targets, resourceScope(source.resourceId,source.version), {objects}, probe);
     if (allowed && !probe) seen.set(source.resourceId, source);
     return allowed;
   }

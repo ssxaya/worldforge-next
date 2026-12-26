@@ -1,4 +1,5 @@
 import { promptText } from './prompts.ts';
+import {wikiScope} from '../core/authorization.ts';
 import { BatchError,compileBatch } from './wiki-batch.ts';
 import {compileSpace} from './agent-space.ts';
 import { batchInput,identityInput,spaceInput } from '../core/composite-input.ts';
@@ -58,7 +59,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   let historyHits:{revision:number;operationId:string}[]|undefined,graphIds:string[]|undefined;
   const files=new Map<string,number>();
   function inspect({area,query,ids,offset}:z.infer<typeof inspectTool>) {
-    const probe=(t:Target)=>allow([t],'wiki:'+state.revision,state,true);
+    const probe=(t:Target)=>allow([t],wikiScope(state.revision),state,true);
     if(area==='files'){
       const list=state.resources.filter(r=>r.worldId===worldId&&r.space&&r.path.includes(query)&&(!ids.length||ids.includes(r.id))
         &&probe({kind:'resource',id:r.id})&&repo.queries.resourceReferenceOwners(worldId,r.id).every(id=>probe({kind:'object',id})));
@@ -137,14 +138,14 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
   function readable(target: Target) {
     const key = target.kind + ':' + target.id;
     if (issued.has(key)) return true;
-    if (!allow([target], 'wiki:' + state.revision, state)) return false;
+    if (!allow([target], wikiScope(state.revision), state)) return false;
     issued.set(key, target);
     return true;
   }
   function verify() {
     if (!issued.size && !wiki && !edit) return;
     if (repo.queries.revision() !== state.revision) throw stale();
-    if (!allow([...issued.values()], 'wiki:' + state.revision, state)) throw new AppError('PERMISSION_REQUIRED', 'Wiki 读取权限已变化。', 403);
+    if (!allow([...issued.values()], wikiScope(state.revision), state)) throw new AppError('PERMISSION_REQUIRED', 'Wiki 读取权限已变化。', 403);
   }
   function summary(o: ContentObject, explicit = false) {
     if (!readable({ kind: 'object', id: o.id })) return;
@@ -182,7 +183,7 @@ export function wikiAccess(repo: WorkspaceRepository, worldId: string, task: Age
     return describe(o, true);
   }
   function query(input: z.infer<typeof wikiQueryInput>) {
-    const page = queryWiki(state,worldId,input,t => allow([t],'wiki:' + state.revision,state,true));
+    const page = queryWiki(state,worldId,input,t => allow([t],wikiScope(state.revision),state,true));
     for (const target of page.reads) if (!readable(target))
       throw new AppError('PERMISSION_REQUIRED','读取权限已变化，请重新确认。',403);
     const matches = page.rows.flatMap(row => summary(row) ?? []);
