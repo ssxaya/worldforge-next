@@ -4,7 +4,7 @@ import type { QueryCoverage } from '../../contracts/world-agent.ts';
 import { wikiTools, type wikiAccess } from './wiki-agent.ts';
 import { skills, taskSkills } from './agent-skills.ts';
 import { readVersion, unavailable } from './read-version.ts';
-import { taskTools, type ToolFactory } from './agent-tools.ts';
+import { checkedWorldTools, taskTools, type ToolFactory } from './agent-tools.ts';
 import { MaxTurnsExceededError, ModelBehaviorError, type Model, tool } from '@openai/agents-core';
 import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
@@ -166,14 +166,9 @@ export async function askWorldAgent(adapter: Model, reader: WorldEvidenceReader,
         return JSON.stringify({ status: 'proposed' });
       },
     })] : [])];
-  const guarded: ToolFactory = () => [...worldTools(), ...queries(), ...(access.wiki ? wikiTools(access.wiki, () => [...evidence.values()], access.searchOnly) : []), ...loaded.tools()].map(binding => ({
-    ...binding,
-    invoke: (...args: Parameters<typeof binding.invoke>) => {
-      checkCall();
-      if (binding.name==='inspect_world' || binding.name === 'query_wiki' || binding.name === 'query_text') access.authorizeQuery?.();
-      return binding.invoke(...args);
-    },
-  }));
+  const guarded = checkedWorldTools([worldTools,queries,() => access.wiki
+    ? wikiTools(access.wiki, () => [...evidence.values()], access.searchOnly) : [],loaded.tools],
+    checkCall, () => access.authorizeQuery?.());
   const agent: TaskAgent = {
     name: 'WorldForge',
     model: adapter, beforeRequest: () => access.beforeRequest([...evidence.values()]),

@@ -1,5 +1,5 @@
 import { skills, type SkillId } from './agent-skills.ts';
-import type { FunctionTool } from '@openai/agents-core';
+import { defineToolInputGuardrail, ToolGuardrailFunctionOutputFactory, type FunctionTool } from '@openai/agents-core';
 
 type Mode = 'creation' | 'world' | 'text';
 type Module = 'space' | 'creation' | 'world' | 'check' | 'evidence' | 'skills';
@@ -32,6 +32,23 @@ export interface TaskContext {
 
 type Binding = FunctionTool<TaskContext, any, any>;
 export type ToolFactory = () => Binding[];
+
+// These broad searches require a world-level grant before looking for candidates.
+// Other readers ask for the specific source or object at the point of use.
+const broadQueries = new Set<ToolId>(['query_text','query_wiki','inspect_world']);
+export function checkedWorldTools(factories: ToolFactory[], count:()=>void, authorize?:()=>void): ToolFactory {
+  return () => factories.flatMap(create=>create()).map(binding => ({
+    ...binding,
+    inputGuardrails: [defineToolInputGuardrail<TaskContext>({
+      name:'world_call',
+      async run() {
+        count();
+        if (broadQueries.has(binding.name as ToolId)) authorize?.();
+        return ToolGuardrailFunctionOutputFactory.allow();
+      },
+    }), ...binding.inputGuardrails ?? []],
+  }));
+}
 
 export function taskTools(scope: Omit<TaskContext, 'allowed' | 'loaded'>, factories: ToolFactory[], loaded: ReadonlySet<SkillId> = new Set()) {
   const allowed = new Set<ToolId>();
