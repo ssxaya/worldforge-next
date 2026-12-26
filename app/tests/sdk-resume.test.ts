@@ -16,10 +16,12 @@ const model:Model={
   },
   async *getStreamedResponse(){throw Error('unexpected stream');},
 };
-const agent=new Agent({name:'approval-test',model,toolUseBehavior:'stop_on_first_tool',tools:[
-  tool({name:'query_text',description:'fixture',parameters:z.object({query:z.string()}),needsApproval:true,
-    execute(){reads++;return 'sample-source';}}),
-]});
+function approvalAgent(model: Model, execute: () => string) {
+  return new Agent({name:'approval-test',model,toolUseBehavior:'stop_on_first_tool',tools:[
+    tool({name:'query_text',description:'fixture',parameters:z.object({query:z.string()}),needsApproval:true,execute}),
+  ]});
+}
+const agent=approvalAgent(model,() => {reads++;return 'sample-source';});
 
 if(process.argv[2]==='--pause'){
   const result=await runner.run(agent,'sample-question');
@@ -32,6 +34,25 @@ if(process.argv[2]==='--pause'){
   assert.match(checkpoint,/sample-question/);
   assert.match(checkpoint,/sample-argument/);
   assert.doesNotMatch(checkpoint,/sample-source/);
+  // A restored SDK decision alone cannot validate a changed product environment.
+  let checks=0;
+  const replacement=approvalAgent({
+    async getResponse(){throw Error('unexpected second model request');},
+    async *getStreamedResponse(){throw Error('unexpected stream');},
+  }, () => {
+    // The same tool now has a different policy. No source is read after revocation.
+    checks++;
+    return 'access-revoked';
+  });
+  const pending=await RunState.fromString(replacement,checkpoint);
+  assert.equal(pending.getInterruptions().length,1);
+  assert.equal(checks,0);
+  pending.approve(pending.getInterruptions()[0]!);
+  const changed=await runner.run(replacement,pending);
+  assert.equal(checks,1);
+  assert.equal(changed.finalOutput,'access-revoked');
+  assert.equal(reads,0);
+  assert.equal(calls,0);
   for(const approved of [false,true]){
     const state=await RunState.fromString(agent,checkpoint);
     const items=state.getInterruptions();
