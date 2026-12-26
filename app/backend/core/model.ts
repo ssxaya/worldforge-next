@@ -78,7 +78,35 @@ export function validateState(state: WorkspaceState): ReferenceIndex[] {
     paths.add(key);
   }
   indexes.push(...validateObjects(state, state.objects, definitions, worlds));
+  validateHierarchy(objects, definitions, indexes);
   return indexes;
+}
+
+// Remove leaves iteratively. Shared parents are valid, even in very deep trees.
+function validateHierarchy(objects: Map<string,ContentObject>, definitions: Map<string,Definition>, indexes: ReferenceIndex[]) {
+  const parents = new Map<string,string[]>();
+  const children = new Map<string,number>();
+  for (const {ownerId,fieldId,targetId} of indexes) {
+    if (!definitions.get(fieldId)?.marks.includes('navigation')) continue;
+    const parent = objects.get(targetId);
+    if (!parent || parent.worldId !== objects.get(ownerId)?.worldId ||
+        !Object.entries(parent.fields).some(([id,values]) =>
+          definitions.get(id)?.marks.includes('navigation-folder') && values.includes(true))) {
+      fail(`objects.${ownerId}.fields.${fieldId}`, '目录位置必须指向同一世界的文件夹。');
+    }
+    if (!parents.has(ownerId)) parents.set(ownerId,[]);
+    parents.get(ownerId)!.push(targetId);
+    children.set(targetId,(children.get(targetId) ?? 0)+1);
+  }
+  const pending = [...parents.keys()].filter(id => !children.has(id));
+  while (pending.length) {
+    for (const id of parents.get(pending.pop()!) ?? []) {
+      const left = children.get(id)! - 1;
+      if (left) children.set(id,left);
+      else { children.delete(id); pending.push(id); }
+    }
+  }
+  if (children.size) fail(`objects.${children.keys().next().value}.fields`, '目录位置不能形成循环。');
 }
 
 /** Check touched ordinary objects against the full definition and reference metadata. */

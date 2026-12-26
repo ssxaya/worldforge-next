@@ -19,8 +19,14 @@ export function affectsRelations(definition: Definition) {
   return definition.marks.some(mark => relationMarks.has(mark));
 }
 
+export function changesHierarchy(d: Definition, original: ContentObject, fields: ContentObject['fields']) {
+  return (d.marks.includes('navigation') || d.marks.includes('navigation-folder')) &&
+    canonicalValue(original.fields[d.id]) !== canonicalValue(fields[d.id]);
+}
+
 export function editScope(definitions: Definition[], candidates: { original: ContentObject; fields: ContentObject['fields'] }[]): { full: 'relation'|'unique' } | { worldKeys: string[] } {
-  if (definitions.some(affectsRelations)) return { full: 'relation' };
+  if (definitions.some(d => affectsRelations(d) ||
+    candidates.some(({original,fields}) => changesHierarchy(d,original,fields)))) return { full: 'relation' };
   const worldKeys: string[] = [];
   for (const d of definitions) {
     if (!d.constraints.unique) continue;

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { AppError } from '../core/errors.ts';
-import { affectedFields, affectsRelations, editedFields } from '../core/object-edit.ts';
+import { affectedFields, affectsRelations, changesHierarchy, editedFields } from '../core/object-edit.ts';
 import { synchronizeRelations } from '../core/relations.ts';
 import { resourceMembership } from './resource-space.ts';
 import { SpaceIndex } from './space-index.ts';
@@ -24,9 +24,12 @@ function invalid(message: string): never { throw new AppError('MODEL_INVALID', m
 function isOrdinaryUpdate(command: WorkspaceCommand, before: WorkspaceState) {
   if (!command.changes.every(change => change.type === 'object.update')) return false;
   const special = new Set(before.definitions.filter(affectsRelations).map(d => d.id));
+  const hierarchy = before.definitions.filter(d => d.marks.includes('navigation') || d.marks.includes('navigation-folder'));
   return command.changes.every(change => {
     const original = before.objects.find(object => object.id === change.id);
-    return Boolean(original && kindOf(original) !== 'relation' &&
+    if (!original || kindOf(original) === 'relation') return false;
+    const next = editedFields(original,change);
+    return Boolean(!hierarchy.some(d => changesHierarchy(d, original, next)) &&
       ![...affectedFields(original, change)].some(id => special.has(id)));
   });
 }
