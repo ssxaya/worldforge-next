@@ -14,7 +14,7 @@ import { assertCreationBaseline, creationBaseline } from './creation-baseline.ts
 const maxContext = 80_000;
 function current(queries: WorkspaceReads, request: CreationRequest) {
   queries.assertEditableWorld(request.worldId);
-  const detail = queries.entry(request.worldId, request.worldId);
+  const detail = queries.entry(request.worldId, request.worldId,true);
   const state: WorkspaceState = {
     revision: detail.revision, worlds: [], objects: [detail.object], definitions: detail.definitions,
     resources: detail.resources, resourceVersions: detail.versions.map(version => ({ ...version, content: '' })),
@@ -81,24 +81,45 @@ export function creationContext(queries: WorkspaceReads, task: AgentTask, reques
   const allowed = new Set(task.reads.filter(item => item.kind === 'object').map(item => item.id));
   const names = new Map(entries.filter(item => allowed.has(item.id)).map(item => [item.id, item.title]));
   const structure = entries.filter(item => item.kind !== 'world' && allowed.has(item.id)).map(item => {
-    const detail = queries.entry(request.worldId, item.id);
-    const definitions = { ...state, definitions: detail.definitions };
-    const fieldValues = detail.definitions.filter(field => !field.system && !field.marks.length && field.type === 'text')
-      .flatMap(field => (detail.object.fields[field.id] ?? []).filter((value): value is string => typeof value === 'string').map(value => ({ name: field.name, value: value.slice(0, 180) }))).slice(0, 4);
-    const endpointNames = (mark: 'source' | 'target') => valuesFor(definitions, detail.object, mark).flatMap(value => {
-      const ref = (value as { ref?: string } | undefined)?.ref;
-      const name = ref && names.get(ref);
-      return name ? [name] : [];
-    }).slice(0, 4);
-    return { ...(item.kind === 'entry' ? { id: item.id } : {}), title: item.title, kind: item.kind, fields: fieldValues,
-      ...(item.kind === 'relation' ? { from: endpointNames('source'), to: endpointNames('target') } : {}) };
+    // This projection only needs the authorized object's fields. Definitions are already in the root snapshot.
+    const object=queries.ownedObject(request.worldId,item.id);
+    if(!object) throw new AppError('VERSION_CONFLICT','条目已变化，请重新读取。',409);
+    const fields=[];
+    let partial=false;
+    for(const field of state.definitions) {
+      const values=object.fields[field.id];
+      if(field.system || field.marks.length || !values?.length) continue;
+      if(!['text','choice','number','boolean'].includes(field.type)) {partial=true;continue;}
+      for(const value of values){
+        if(fields.length>=4) {partial=true;break;}
+        if(typeof value!=='string' && typeof value!=='number' && typeof value!=='boolean') continue;
+        const truncated=typeof value==='string' && value.length>180;
+        fields.push({fieldId:field.id,name:field.name,type:field.type,scope:field.scope==='global'?'global':'world',
+          count:values.length,truncated,value:typeof value==='string'?value.slice(0,180):value});
+        if(truncated) partial=true;
+      }
+    }
+    const endpoints=(mark:'source'|'target')=>{
+      const refs=valuesFor(state,object,mark);
+      const shown=refs.flatMap(value=>{
+        const ref=(value as {ref?:string})?.ref;
+        const name=ref && names.get(ref);
+        return name?[name]:[];
+      }).slice(0,4);
+      if(shown.length!==refs.length) partial=true;
+      return shown;
+    };
+    const links=item.kind==='relation'?{from:endpoints('source'),to:endpoints('target')}:{};
+    return { ...(item.kind === 'entry' ? { id:item.id }:{}), title:item.title,kind:item.kind,fields,...links,partial };
   });
+  const structureCoverage={included:structure.length,partial:structure.some(item=>item.partial) ||
+    entries.some(item=>item.kind!=='world'&&!item.folder&&!allowed.has(item.id))};
   if (!request.phase && blueprint.length + JSON.stringify(structure).length + quotes.reduce((length, quote) => length + quote.text.length, 0) > maxContext) {
     const materials = quotes.map(quote => quote.path.split('/').at(-1)).join('、');
     throw new AppError('MODEL_CONTEXT_SIZE', `本轮材料超过 80,000 字符，模型尚未分析${materials ? '：' + materials : '当前草案'}。请从右侧分批选文件或引用较短的原文片段后重新发送。`, 422);
   }
   return {
-    content: { world: titleOf(state, root), blueprint, quotes, structure, ...(body && !canEdit ? { note: promptText('creation.validation','work100_0') } : {}) },
+    content: { world: titleOf(state, root), blueprint, quotes, structure, structureCoverage, ...(body && !canEdit ? { note: promptText('creation.validation','work100_0') } : {}) },
     revision: state.revision, canEdit,
   };
 }

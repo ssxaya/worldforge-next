@@ -28,9 +28,17 @@ export const proposalStructureSchema = creationStructureSchema.extend({
   entries: z.array(creationStructureSchema.shape.entries.element).max(120),
   relations: z.array(creationStructureSchema.shape.relations.element).max(160),
 });
+// Only manual adoption accepts destructive field choices. The model tool keeps the original closed schema.
+const proposalEntry=proposalStructureSchema.shape.entries.element;
+const adoptionField=proposalEntry.shape.fields.unwrap().element.extend({
+  fieldId:z.uuid().optional(),operation:z.enum(['fill','append','replace','remove']).optional()
+});
+const adoptionStructure=proposalStructureSchema.extend({
+  entries:z.array(proposalEntry.extend({fields:z.array(adoptionField).max(6).optional()})).max(120)
+});
 export const creationAdoptionSchema = z.object({
   versionId: z.uuid().optional(),
-  batch: z.int().nonnegative().optional(), proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: proposalStructureSchema.optional(),
+  batch: z.int().nonnegative().optional(), proposalId: z.string().uuid(), blueprint: z.string().trim().min(1).max(64_000).optional(), structure: adoptionStructure.optional(),
 }).strict();
 export const reworkSchema = z.strictObject({
   worldId: z.uuid(), proposalId: z.uuid(), batch: z.int().nonnegative().optional(), versionId: z.uuid().optional(),

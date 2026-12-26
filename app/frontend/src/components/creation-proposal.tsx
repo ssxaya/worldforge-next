@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import { BookOpen, ChevronDown, ChevronUp, FileText, Network } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog.tsx';
 import { SettingsSelect } from './settings-select.tsx';
@@ -75,6 +76,35 @@ function VersionEditor({ task, onAdopt, batch, readOnly }: { task: AgentTask; ba
     } } }} onAdopt={onAdopt} batch={batch} versionId={versionId} />} />;
 }
 
+type ProposalField=NonNullable<CreationStructure['entries'][number]['fields']>[number];
+function FieldDecision({world,id,field,update}:{world:string;id:string;field:ProposalField;update:(value:ProposalField)=>void}){
+  const {t}=useLanguage();
+  const detail=useWorkspaceRead(world+':'+id,()=>api.entry(world,id,true));
+  if(!detail.data) return detail.error?<p role="alert">{detail.error}</p>:null;
+  const {object,definitions}=detail.data;
+  const named=definitions.filter(d=>!d.system&&d.name===field.name);
+  const bound=named.filter(d=>Object.hasOwn(object.fields,d.id));
+  const options=bound.length?bound:named;
+  const selected=options.length===1?options[0]:options.find(d=>d.id===field.fieldId);
+  const old=selected && object.fields[selected.id];
+  const next=!old ? [] : field.operation==='remove'?old.filter(v=>v!==field.value)
+    :field.operation==='replace'?[field.value]:field.operation==='fill'||old.includes(field.value)?old:[...old,field.value];
+  return <>
+    {options.length>1&&<label>{t('pickField')}<select value={field.fieldId??''} onChange={e=>update({...field,fieldId:e.target.value||undefined,operation:undefined})}>
+      <option value="">{t('selectField')}</option>
+      {options.filter(d=>d.type==='text'&&!d.marks.length).map(d=><option key={d.id} value={d.id}>{d.name} · {d.scope} · {d.id}</option>)}
+    </select></label>}
+    {old?.length && selected?.type==='text' && !selected.marks.length ? <>
+      <p>{t('existingValues')} {JSON.stringify(old)}</p>
+      <label>{t('fieldMode')}<select value={field.operation??'append'} onChange={e=>update({...field,fieldId:selected.id,operation:e.target.value as ProposalField['operation']})}>
+        <option value="append">{t('appendValue')}</option><option value="fill">{t('fillOnly')}</option>
+        <option value="replace">{t('replaceAllValues')}</option><option value="remove">{t('removeMatching')}</option>
+      </select></label>
+      <p>{t('finalValues')} {JSON.stringify(next)}</p>
+    </>:null}
+  </>;
+}
+
 function ProposalEditor({ task, onAdopt, batch, versionId }: { task: AgentTask; batch?: number; onAdopt?(): void; versionId?: string }) {
   const reply = task.conversation!.reply!;
   const { act, view } = useLiveCollaboration();
@@ -149,7 +179,9 @@ function ProposalEditor({ task, onAdopt, batch, versionId }: { task: AgentTask; 
         {entry.concept && <label>概念类型<Input required value={entry.concept} maxLength={80} onChange={event => updateEntry(i, { ...entry, concept: event.target.value })} /></label>}
         {!entry.existingId && <label>正文<Textarea value={entry.body ?? ''} maxLength={4000} onChange={event => updateEntry(i, { ...entry, body: event.target.value })} /></label>}
         {entry.fields?.map((field, j) => <div key={j} className="grid gap-1">
-          <label>字段名称<Input required value={field.name} maxLength={80} onChange={event => updateEntry(i, { ...entry, fields: entry.fields!.map((item, k) => k === j ? { ...item, name: event.target.value } : item) })} /></label>
+          <label>字段名称<Input required value={field.name} maxLength={80} onChange={event => updateEntry(i, { ...entry, fields: entry.fields!.map((item, k) => k === j ? { ...item, name: event.target.value,fieldId:undefined,operation:undefined } : item) })} /></label>
+          {entry.existingId && <FieldDecision world={task.conversation!.worldId} id={entry.existingId} field={field}
+            update={value=>updateEntry(i,{...entry,fields:entry.fields!.map((item,k)=>k===j?value:item)})}/>}
           <label>字段值<Input required value={field.value} maxLength={1000} onChange={event => updateEntry(i, { ...entry, fields: entry.fields!.map((item, k) => k === j ? { ...item, value: event.target.value } : item) })} /></label>
           <Button type="button" variant="ghost" size="sm" onClick={() => updateEntry(i, {
             ...entry, fields: entry.fields?.filter((_, index) => index !== j),

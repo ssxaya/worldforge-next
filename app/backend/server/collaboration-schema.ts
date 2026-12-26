@@ -23,7 +23,7 @@ export const modelReplySchema = z.object({
   }).strict()).max(6).optional(),
 }).strict();
 export const proposalSchema = modelReplySchema.extend({ reviewNotes:z.array(z.string().max(600)).max(540).optional(), structure: proposalStructureSchema.optional() });
-export const creationReplySchema = proposalSchema.extend({ batchCount:z.int().optional(), coverage:z.int().optional(), candidateCount:z.int().optional(), basedOnRevision: z.number().int().nonnegative().optional() });
+export const creationReplySchema = proposalSchema.extend({ structure:creationAdoptionSchema.shape.structure, batchCount:z.int().optional(), coverage:z.int().optional(), candidateCount:z.int().optional(), basedOnRevision: z.number().int().nonnegative().optional() });
 const conversation = creationRequestSchema.extend({
   modelIdentity: z.string(), reply: creationReplySchema.optional(),
 });

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "WorldForge 本机数据接口",
-    "version": "1.46.0",
+    "version": "1.47.0",
     "description": "支持手工世界、Wiki 正文逐处修订与按选择采纳、空间资料和经过授权的创建世界共创。旧演示端点仍使用示例回复。"
   },
   "servers": [
@@ -3019,6 +3019,20 @@
                                                     "type": "string",
                                                     "minLength": 1,
                                                     "maxLength": 1000
+                                                  },
+                                                  "fieldId": {
+                                                    "type": "string",
+                                                    "format": "uuid",
+                                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                  },
+                                                  "operation": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "fill",
+                                                      "append",
+                                                      "replace",
+                                                      "remove"
+                                                    ]
                                                   }
                                                 },
                                                 "required": [
@@ -5773,6 +5787,20 @@
                                                 "type": "string",
                                                 "minLength": 1,
                                                 "maxLength": 1000
+                                              },
+                                              "fieldId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              },
+                                              "operation": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "fill",
+                                                  "append",
+                                                  "replace",
+                                                  "remove"
+                                                ]
                                               }
                                             },
                                             "required": [
@@ -5989,6 +6017,20 @@
                                                 "type": "string",
                                                 "minLength": 1,
                                                 "maxLength": 1000
+                                              },
+                                              "fieldId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              },
+                                              "operation": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "fill",
+                                                  "append",
+                                                  "replace",
+                                                  "remove"
+                                                ]
                                               }
                                             },
                                             "required": [
@@ -7755,6 +7797,20 @@
                                         "type": "string",
                                         "minLength": 1,
                                         "maxLength": 1000
+                                      },
+                                      "fieldId": {
+                                        "type": "string",
+                                        "format": "uuid",
+                                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                      },
+                                      "operation": {
+                                        "type": "string",
+                                        "enum": [
+                                          "fill",
+                                          "append",
+                                          "replace",
+                                          "remove"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -10358,6 +10414,20 @@
                                                     "type": "string",
                                                     "minLength": 1,
                                                     "maxLength": 1000
+                                                  },
+                                                  "fieldId": {
+                                                    "type": "string",
+                                                    "format": "uuid",
+                                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                                  },
+                                                  "operation": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "fill",
+                                                      "append",
+                                                      "replace",
+                                                      "remove"
+                                                    ]
                                                   }
                                                 },
                                                 "required": [
@@ -13112,6 +13182,20 @@
                                                 "type": "string",
                                                 "minLength": 1,
                                                 "maxLength": 1000
+                                              },
+                                              "fieldId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              },
+                                              "operation": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "fill",
+                                                  "append",
+                                                  "replace",
+                                                  "remove"
+                                                ]
                                               }
                                             },
                                             "required": [
@@ -13328,6 +13412,20 @@
                                                 "type": "string",
                                                 "minLength": 1,
                                                 "maxLength": 1000
+                                              },
+                                              "fieldId": {
+                                                "type": "string",
+                                                "format": "uuid",
+                                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                              },
+                                              "operation": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "fill",
+                                                  "append",
+                                                  "replace",
+                                                  "remove"
+                                                ]
                                               }
                                             },
                                             "required": [

@@ -4,6 +4,15 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  "pickField":"选择同名字段",
+  "fieldMode":"已有值的处理方式",
+  "appendValue":"保留并追加",
+  "fillOnly":"只补空值",
+  "replaceAllValues":"替换全部旧值",
+  "removeMatching":"仅移除这一项",
+  "existingValues":"当前值",
+  "finalValues":"采纳后",
+  "selectField":"请指定字段",
   "checkScope":"至少两份资料。默认各比较开头 6000 个字符，超出部分未检查。",
   "checkedSpan":"已读取 {from}–{to}，共 {size} 个字符",
   "checkSelect":"多处命中，请选择要改的位置",
@@ -132,6 +141,15 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  "pickField":"Choose a field",
+  "fieldMode":"Existing values",
+  "appendValue":"Keep and append",
+  "fillOnly":"Fill only if empty",
+  "replaceAllValues":"Replace all values",
+  "removeMatching":"Remove this value only",
+  "existingValues":"Current values",
+  "finalValues":"After adoption",
+  "selectField":"Select a field",
   "checkScope":"Select at least two files. Only the first 6,000 characters per file are checked by default.",
   "checkedSpan":"Read {from}–{to} of {size} characters",
   "checkSelect":"Select which occurrence to replace",

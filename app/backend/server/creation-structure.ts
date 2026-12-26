@@ -1,8 +1,37 @@
 import { bodyRefs, editWorld, encodeText, isFolder, kindOf, newObject, textResourceKind, titleOf, valuesFor } from '../../client/wiki.ts';
 import type { Target } from '../../contracts/collaboration.ts';
-import type { CreationReply } from '../../contracts/creation-chat.ts';
+import type { CreationReply, CreationStructure } from '../../contracts/creation-chat.ts';
 import type { Change, WorkspaceCommand, WorkspaceState } from '../../contracts/workspace.ts';
 import { AppError } from '../core/errors.ts';
+
+type ProposedField=NonNullable<CreationStructure['entries'][number]['fields']>[number];
+function fieldOptions(state:WorkspaceState,worldId:string,field:ProposedField,values:Record<string,unknown[]>) {
+  const named=state.definitions.filter(d=>(d.scope===worldId||d.scope==='global') && d.name===field.name && !d.system);
+  const bound=named.filter(d=>Object.hasOwn(values,d.id));
+  const pool=field.fieldId ? named.filter(d=>d.id===field.fieldId) : bound.length ? bound : named;
+  const match=pool.length===1 ? pool[0] : undefined;
+  const usable=match?.type==='text' && !match.marks.length && (!Object.keys(match.constraints).length || Object.hasOwn(values,match.id));
+  return {match:usable?match:undefined,ambiguous:!usable && (!!field.fieldId || named.length>0)};
+}
+const proposedFields=(e:CreationStructure['entries'][number]):ProposedField[] =>
+  e.concept ? [{ name:'概念类型',value:e.concept },...e.fields??[]] : e.fields??[];
+
+export function fieldReview(state:WorkspaceState,worldId:string,reply:CreationReply,reads:Target[]) {
+  const notes:string[]=[];
+  for (const entry of reply.structure?.entries??[]) {
+    const object=entry.existingId && reads.some(t=>t.kind==='object'&&t.id===entry.existingId)
+      ? state.objects.find(o=>o.worldId===worldId&&o.id===entry.existingId):undefined;
+    if(entry.existingId && !object) continue;
+    for(const field of proposedFields(entry)){
+      const {match,ambiguous}=fieldOptions(state,worldId,field,object?.fields??{});
+      const old=match && object?.fields[match.id];
+      const label='「'+entry.title+'」的“'+field.name+'”';
+      if(ambiguous) notes.push(label+'有同名或不兼容定义，请明确指定字段或更名。');
+      else if(old?.length && !old.includes(field.value)) notes.push(label+'已有 '+old.length+' 项。默认保留原值并追加“'+field.value.slice(0,160)+'”，请核对后采纳。');
+    }
+  }
+  return notes;
+}
 
 export function creationCommand(state: WorkspaceState, worldId: string, taskId: string, reply: CreationReply, reads: Target[]): WorkspaceCommand | undefined {
   const structure = reply.structure;
@@ -50,21 +79,37 @@ export function creationCommand(state: WorkspaceState, worldId: string, taskId: 
     const object = batch.find(change => change.type === 'object.create');
     const document = batch.find(change => change.type === 'resource.put');
     if (document?.type === 'resource.put' && entry.body) document.content = encodeText(entry.body);
-    const set: Record<string, string[]> = {};
-    const fields = entry.concept ? [{ name: '概念类型', value: entry.concept }, ...(entry.fields ?? [])] : entry.fields ?? [];
-    for (const field of fields) {
-      let matching = available.definitions.find(item => item.scope === worldId && item.name === field.name && item.type === 'text' && !item.marks.length && !item.system && !Object.keys(item.constraints).length);
+    const set: Record<string,unknown[]> = {};
+    const unset:string[]=[];
+    const seen=new Set<string>();
+    for(const field of proposedFields(entry)){
+      let {match:matching,ambiguous}=fieldOptions(available,worldId,field,existing?.fields??{});
+      if (ambiguous) throw new AppError('MODEL_OUTPUT','同名字段有歧义或类型不兼容，请指定合适的字段或更名。',422);
+      if (field.operation==='replace'||field.operation==='remove') {
+        if(!existing || !matching || !existing.fields[matching.id]?.length)
+          throw new AppError('MODEL_OUTPUT','只能替换或移除已有字段值。',422);
+      }
       if (!matching) {
         const definition = { id: crypto.randomUUID(), scope: worldId, name: field.name, type: 'text' as const, marks: [], constraints: {} };
         append([{ type: 'definition.put', definition }]);
         matching = { ...definition, version: 1 };
       }
-      if (matching.id in set) throw new AppError('MODEL_OUTPUT', '同一条目不能有重复的提议字段。', 422);
-      set[matching.id] = [field.value];
+      const id=matching.id;
+      if (seen.has(id)) throw new AppError('MODEL_OUTPUT','同一条目不能有重复的提议字段。',422);
+      seen.add(id);
+      const old=existing?.fields[id]??[];
+      if(field.operation==='remove'){
+        if(!old.includes(field.value)) throw new AppError('MODEL_OUTPUT','要移除的值不存在。',422);
+        const retained=old.filter(v=>v!==field.value);
+        if(retained.length) set[id]=retained;
+        else unset.push(id);
+      } else if(field.operation==='replace'){
+        if(old.length!==1 || old[0]!==field.value) set[id]=[field.value];
+      } else if(!(field.operation==='fill'&&old.length) && !old.includes(field.value)) set[id]=[...old,field.value];
     }
-    if (object) Object.assign(object.fields, set);
-    if (existing && Object.keys(set).some(id => JSON.stringify(existing.fields[id]) !== JSON.stringify(set[id]))) {
-      batch.push({ type: 'object.update', id: existing.id, set });
+    if (object) Object.assign(object.fields,set);
+    if (existing && (Object.keys(set).length || unset.length)) {
+      batch.push({type:'object.update',id:existing.id,...(Object.keys(set).length?{set}:{}),...(unset.length?{unset}:{})});
     }
     append(batch);
     ids.set(entry.key, existing?.id ?? created!.id);

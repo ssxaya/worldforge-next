@@ -128,7 +128,7 @@ test('structured suggestions are inert until adopted; invalid endpoints and repl
     await f.wait(next.id, task => task.status === 'completed');
     const context = JSON.parse(f.model.requests.at(-1)!.messages.find(message => message.role === 'tool')!.content);
     assert.equal(context.blueprint, '手动选择的新月蓝图');
-    assert.deepEqual(context.structure.find((item: { title: string }) => item.title === '驻守'), { title: '驻守', kind: 'relation', fields: [], from: ['守塔人'], to: ['潮塔'] });
+    assert.deepEqual(context.structure.find((item: { title: string }) => item.title === '驻守'), { title: '驻守', kind: 'relation', partial:false, fields: [], from: ['守塔人'], to: ['潮塔'] });
   } finally { await f.close(); }
 });
 
@@ -532,8 +532,10 @@ test('a proposal compares pre-adoption edits, keeps the new time and applies onl
     const state = repo.read();
     repo.execute(editWorld(state,state.objects.find(o=>o.id===worldId)!,'','手改蓝图',false,true,false));
     const revision = repo.read().revision;
+    const selected=structuredClone(draft.conversation!.reply!.structure!);
+    for (const field of selected.entries[0]!.fields!) field.operation='replace';
     const action = { type:'task.adopt',id:crypto.randomUUID(),proposalId:proposal.id,
-      structure:draft.conversation!.reply!.structure,blueprint:draft.conversation!.reply!.blueprint };
+      structure:selected,blueprint:draft.conversation!.reply!.blueprint };
     service.action(action);
     const task = await f.wait(action.id,t=>t.status==='conflict');
     assert.equal(repo.read().revision,revision);
@@ -1396,4 +1398,88 @@ test('暂停重启撤销会话授权，旧提示词副本不携带读取权限',
     assert.ok(held.needed.some(n=>n.operation==='read'));
     f.control('task.cancel',held);
   } finally {await f.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('续编保留多值、复用全局字段，歧义转审阅，显式采纳才可替换',async()=>{
+  const f=fixture();
+  try {
+    const {worldId,repo,service,model}=f;
+    const item=newObject(repo.read(),worldId,'海神','entry');
+    repo.execute(item.command);
+    const alias=crypto.randomUUID(),home=crypto.randomUUID();
+    repo.execute(command(repo.read(),worldId,[
+      {type:'definition.put',definition:{id:alias,scope:worldId,type:'text',name:'别名',marks:[],constraints:{}}},
+      {type:'definition.put',definition:{id:home,scope:'global',type:'text',name:'籍贯',marks:[],constraints:{}}},
+      {type:'object.update',id:item.id,set:{[alias]:['海灵','海神'],[home]:['南江']}}
+    ]));
+    const aliases=()=>repo.read().objects.find(o=>o.id===item.id)!.fields[alias];
+    const structure=(value:string)=>({entries:[{key:'a',title:'海神',existingId:item.id,fields:[{name:'别名',value},{name:'籍贯',value:'南江'}]}],relations:[]});
+    const propose=async(value:string)=>{
+      model.structure=structure(value);
+      const input=f.prepare('apply');
+      service.action(input);
+      return f.wait(input.id,t=>t.status==='completed');
+    };
+    await propose('海神');
+    assert.deepEqual(aliases(),['海灵','海神']);
+    assert.equal(repo.read().definitions.filter(d=>d.name==='籍贯').length,1);
+    const task=await propose('水神');
+    assert.ok(!task.receipt && task.conversation?.reply?.reviewNotes?.length);
+    assert.deepEqual(aliases(),['海灵','海神']);
+    const id=crypto.randomUUID();
+    service.action({type:'task.adopt',proposalId:task.id,id,structure:structure('水神')});
+    await f.wait(id,t=>t.status==='completed');
+    assert.deepEqual(aliases(),['海灵','海神','水神']);
+    const next=await propose('龙王');
+    const replace=structure('龙王');
+    Object.assign(replace.entries[0]!.fields[0]!,{operation:'replace',fieldId:alias});
+    const change=crypto.randomUUID();
+    service.action({type:'task.adopt',proposalId:next.id,id:change,structure:replace});
+    await f.wait(change,t=>t.status==='completed');
+    assert.deepEqual(aliases(),['龙王']);
+    const removal=await propose('龙女');
+    const selected=structure('龙王');
+    Object.assign(selected.entries[0]!.fields[0]!,{operation:'remove',fieldId:alias});
+    const remove=crypto.randomUUID();
+    service.action({type:'task.adopt',proposalId:removal.id,id:remove,structure:selected});
+    await f.wait(remove,t=>t.status==='completed');
+    assert.equal(aliases(),undefined);
+  }finally{await f.close();}
+});
+
+test('构思优先引用末尾对象，报告摘要截断且不为每个对象重复加载资源目录',async()=>{
+  const f=fixture();
+  try{
+    const {repo,worldId,model,service}=f;
+    let last='';
+    for(let i=0;i<29;i++){
+      const entry=newObject(repo.read(),worldId,'A'+String(i).padStart(2,'0'),'entry');
+      repo.execute(entry.command);
+      last=entry.id;
+    }
+    const field=crypto.randomUUID();
+    repo.execute(command(repo.read(),worldId,[
+      {type:'definition.put',definition:{id:field,scope:worldId,name:'别名',type:'text',marks:[],constraints:{}}},
+      {type:'object.update',id:last,set:{[field]:['海'.repeat(181),'A','B','C','未取值']}}
+    ]));
+    const original=repo.queries.entry.bind(repo.queries);
+    repo.queries.entry=(world,id,linked)=>{assert.equal(id,worldId);assert.ok(linked);return original(world,id,linked)};
+    const action=f.prepare('suggest');
+    model.adapter=()=>nativeModel({async *stream(request):AsyncIterable<ModelEvent>{
+      if(!request.messages.some(m=>m.role==='tool'))yield {type:'tool',id:'read',name:'read_world',arguments:'{}'};
+      else {
+        const ctx=JSON.parse(request.messages.find(m=>m.role==='tool')!.content);
+        assert.deepEqual(ctx.structureCoverage,{included:24,partial:true});
+        const row=ctx.structure.find((e:{id:string})=>e.id===last);
+        assert.ok(row.partial && row.fields[0].truncated);
+        assert.equal(row.fields[0].count,5);
+        assert.equal(row.fields.length,4);
+        assert.ok(!JSON.stringify(ctx).includes('未取值'));
+        yield {type:'tool',id:'suggest',name:'suggest_blueprint',arguments:JSON.stringify({message:'已核对',assessment:{established:['有记载'],deferred:[]}})};
+      }
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    service.action({...action,request:{...action.request,workbench:true,entryIds:[last]}});
+    await f.wait(action.id,t=>t.status==='completed');
+  }finally{await f.close();}
 });

@@ -40,7 +40,7 @@ export interface CreationQuestion {
 }
 
 export interface CreationStructure {
-  entries: { key: string; title: string; existingId?: string; concept?: string; basis?: CreationBasis; body?: string; fields?: { name: string; value: string }[] }[];
+  entries: { key: string; title: string; existingId?: string; concept?: string; basis?: CreationBasis; body?: string; fields?: { name: string; value: string; fieldId?:string; operation?:'append'|'replace'|'remove'|'fill' }[] }[];
   relations: { title: string; source: string; target: string; basis?: CreationBasis }[];
   openQuestions?: string[];
 }

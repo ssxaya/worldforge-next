@@ -154,7 +154,7 @@ async function runComposition(model: CreationModel, onRead?: () => void) {
   const task = { conversation: request } as unknown as AgentTask;
   return askCreationModel(model.adapter(), task, request, () => {
     onRead?.();
-    return { world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] };
+    return { world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [], structureCoverage:{included:0,partial:false} };
   }, [], new AbortController().signal);
 }
 
@@ -272,7 +272,7 @@ test('Gemini uses native generation and returns the exact function call signatur
     );
     assert.deepEqual(body.contents.at(-2).parts[1], part);
     assert.deepEqual(body.contents.at(-1).parts[0], { functionResponse: {
-      name: 'read_world', response: { result: JSON.stringify({ world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [] }) },
+      name: 'read_world', response: { result: JSON.stringify({ world: '星湾', blueprint: '旧蓝图', quotes: [], structure: [], structureCoverage:{included:0,partial:false} }) },
     } });
     return sse({ candidates: [{ content: { parts: [{ functionCall: { id: 'write-id', name: 'suggest_blueprint', args: proposal } }] }, finishReason: 'STOP' }] });
   });

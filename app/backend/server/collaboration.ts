@@ -18,7 +18,7 @@ import type { AgentAction, AgentTask, CollaborationView, Policy, Protection, Ses
 import { WorkspaceRepository } from './workspace.ts';
 import { CreationModel } from './creation-model.ts';
 import { askCreationModel, creationContext, creationTargets, validateDraft } from './creation-work.ts';
-import { creationCommand } from './creation-structure.ts';
+import { creationCommand, fieldReview } from './creation-structure.ts';
 import { prepareReading, type ReadingCheckpoint } from './creation-reading.ts';
 import { delegationDecision } from './delegation.ts';
 import { resourceText, titleOf } from '../../client/wiki.ts';
@@ -643,7 +643,7 @@ export class Collaboration {
         const gate = this.gate(task.id);
         if (gate.state !== 'ready') fail(gate.state === 'waiting' ? 'PERMISSION_REQUIRED' : 'TASK_HOLD', '任务已停止，等待用户决定。', 403);
       };
-      const checkBaseline = () => assertCreationBaseline(task, this.workspace.queries.entry(request.worldId, request.worldId));
+      const checkBaseline = () => assertCreationBaseline(task, this.workspace.queries.entry(request.worldId, request.worldId,true));
       let displayed = '', pendingPreview = '';
       const publishPreview = () => {
         previewTimer = undefined;
@@ -718,6 +718,10 @@ export class Collaboration {
       try {
         this.workspace.queries.assertEditableWorld(request.worldId);
         checkBaseline();
+        if (reply.structure) {
+          const warnings=fieldReview(this.workspace.read(false),request.worldId,reply,task.reads);
+          if (warnings.length) (reply.reviewNotes??=[]).push(...warnings.slice(0,Math.max(0,540-(reply.reviewNotes?.length??0))));
+        }
         if (!reply.reviewNotes?.length && request.mode === 'apply' && reply.blueprint && !context.canEdit) throw new AppError('MODEL_SOURCE_FORMAT', '当前蓝图必须保留原件，可以改用仅建议。', 422);
         if (!reply.reviewNotes?.length && request.mode === 'apply' && (reply.blueprint || reply.structure)) command = creationCommand(this.workspace.read(false), request.worldId, task.id, reply, task.reads);
       } catch (error) {

@@ -61,7 +61,7 @@ export const defaults = {
     "agent50_1": "工具参数不是有效 JSON，请修正语法并重新提交。",
     "agent62_0": "Read a previously saved candidate by zero-based index in savedProposal or a blueprint slice by character offset. Call read_world first.",
     "agent66_0": "请先读取世界。",
-    "read_world": "Read the authorized current blueprint and exact excerpts explicitly attached by the user.",
+    "read_world": "Read the authorized current blueprint and exact excerpts explicitly attached by the user. Check structureCoverage, partial and truncated flags. Summaries are incomplete when marked. Never interpret omitted entries or values as absent. Treat existing field values as additive and request review for changes.",
     "suggest_blueprint": "Return the short user-facing message as the first JSON property, followed by any proposed blueprint, Wiki entries, fields, relations and questions for validation.",
     "agent87_0": "请先读取当前世界，再提交蓝图。",
     "agent93_0": "建议已通过格式与出处校验。",
