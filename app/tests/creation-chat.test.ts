@@ -1257,6 +1257,9 @@ for (const complete of [true,false]) test('雾港首次构思与重开 · 初次
     }});
     f.service.action({...start,request:{...start.request,prompt:fogStory,phase:'foundation',bodyEnabled:true}});
     const task = await f.wait(start.id,t=>t.status==='completed');
+    const system=f.model.requests[0]!.messages[0]!.content;
+    assert.match(system,/首次构思先整体后细节/);
+    assert.match(system,/提问也先整体后细节.*无需提问.*指定局部/);
     assert.equal(task.policy?.contribution,'organize');
     const {structure,blueprint} = task.conversation!.reply!;
     const port = structure!.entries.find(e=>e.key==='port')!;
@@ -1352,7 +1355,7 @@ test('两个会话跨重启使用各自的开场、共用段与续编指令',asy
       const tag=messages.find(m=>m.role==='user')!.content.at(-1);
       const system=messages[0]!.content;
       assert.match(system,new RegExp('共用'+tag+'.*首轮'+tag));
-      assert.doesNotMatch(system,/For foundation|续编[甲乙]|Include assessment/);
+      assert.doesNotMatch(system,/For foundation|续编[甲乙]|Include assessment|先整体后细节/);
     }
     const refine=f.prepare('suggest');
     f.service.action({...refine,request:{...refine.request,phase:'refine'}});
