@@ -5,6 +5,58 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { createApplication } from '../backend/server/http.ts';
+import {CreationModel} from '../backend/server/creation-model.ts';
+import {newWorld} from '../client/wiki.ts';
+import type {CollaborationView} from '../contracts/collaboration.ts';
+
+for(const delivery of ['read','delegate'] as const) test('延迟的无效工具调用不能伪造回执 '+delivery,{timeout:15000},async t=>{
+  const dataDir=await mkdtemp(path.join(tmpdir(),'worldforge-draft-'));
+  const model=new CreationModel(undefined,{baseUrl:'http://127.0.0.1:1234',apiKey:'',model:'fixture'},async()=>{
+    const encode=(delta:object,finish_reason:string|null)=>new TextEncoder().encode('data: '+JSON.stringify({choices:[{delta,finish_reason}]})+'\n\n');
+    return new Response(new ReadableStream({async start(controller){
+      controller.enqueue(encode({content:'FAKE_WRITE_DONE'},null));
+      await new Promise(resolve=>setTimeout(resolve,450));
+      controller.enqueue(encode({tool_calls:[{id:'bad',function:{name:'unavailable_write',arguments:'{}'}}]},'tool_calls'));
+      controller.close();
+    }}),{headers:{'content-type':'text/event-stream'}});
+  });
+  const app=await createApplication({dataDir,model});
+  const {workspace,server,collaboration}=app;
+  const abort=new AbortController();
+  t.after(async()=>{abort.abort();await app.close();await rm(dataDir,{recursive:true,maxRetries:5});});
+  const world=newWorld(workspace.read(),'雾港','');
+  const revision=workspace.execute(world.command).revision;
+  const sessionId=crypto.randomUUID(),id=crypto.randomUUID();
+  collaboration.action({type:'session.create',id:sessionId,name:'流式测试'});
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const address=server.address();
+  assert(address && typeof address==='object');
+  const stream=await fetch('http://127.0.0.1:'+address.port+'/api/agent/events',{signal:abort.signal});
+  collaboration.action({type:'task.world-agent',sessionId,id,request:{worldId:world.worldId,prompt:'查一下资料',objects:[],sources:[],delivery,expectedModelRevision:0}});
+  const reader=stream.body!.getReader(), decoder=new TextDecoder();
+  let buffer='',sawDraft=false;
+  for(;;){
+    const packet=await reader.read();
+    assert(!packet.done);
+    buffer+=decoder.decode(packet.value,{stream:true});
+    const frames=buffer.split('\n\n');
+    buffer=frames.pop()!;
+    for(const frame of frames){
+      const data=frame.split('\n').find(line=>line.startsWith('data: '));
+      if(!data)continue;
+      const task=(JSON.parse(data.slice(6)) as CollaborationView).tasks.find(row=>row.id===id);
+      if(!task)continue;
+      assert(!task.receipt);
+      if(task.partialReply){assert.equal(task.status,'running');sawDraft=true;}
+      if(task.status==='failed'){
+        assert.equal(sawDraft,delivery==='read');
+        assert.equal(task.partialReply,undefined);
+        assert.equal(workspace.read().revision,revision);
+        return;
+      }
+    }
+  }
+});
 
 for (const count of [1, 3]) test(`任务推送只发布已提交的进度 · ${count} 个订阅者`, { timeout: 15000 }, async t => {
   const dataDir = await mkdtemp(path.join(tmpdir(), 'worldforge-stream-'));

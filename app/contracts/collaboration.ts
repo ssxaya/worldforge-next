@@ -49,6 +49,7 @@ export interface AgentTask {
   reviewOnly?: true;
   creationBaseline?: { resourceId: string; version: number } | null;
   worldAgent?: WorldAgentWork;
+  /** Unverified draft text only. Never a status or a write receipt. */
   partialReply?: string;
   wikiEdit?: { proposalId: string; worldId: string; entryId: string; sourceIds: string[];
     selectedItems?: string[]; selectedIds?: string[]; ranges?: { resourceId: string; version: number; start: number; end: number; cited: boolean }[] };

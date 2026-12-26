@@ -11,6 +11,8 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
   const world = await seedWorld(request, '雾海档案');
   const entry = await seedEntry(request, world, '伊莱恩');
   const offered: string[][] = [];
+  let release!:()=>void;
+  const finish=new Promise<void>(resolve=>{release=resolve;});
   const provider = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -24,6 +26,11 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
       name: n === 4 ? 'propose_wiki' : 'search_wiki', arguments: JSON.stringify(args) } }] } :
       { content: n === 2 ? '已有同名条目。' : '已提交追加建议。' };
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    if(n===2){
+      res.write('data: {"choices":[{"delta":{"content":"已有"}}]}\n\n');
+      await finish;
+      Object.assign(delta,{content:'同名条目。'});
+    }
     res.end('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: calls ? 'tool_calls' : 'stop' }] }) + '\n\ndata: [DONE]\n\n');
   });
   await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
@@ -56,7 +63,12 @@ test('Wiki search keeps drafts, reads only, and a separate proposal writes after
     await expect(input).toBeFocused();
     expect(offered).toHaveLength(0);
     await input.press('Enter');
+    try {
+      await expect(page.getByRole('note').filter({hasText:'模型草稿 · 尚未核验'})).toBeVisible();
+      await page.screenshot({path:testInfo.outputPath('streaming-draft.png')});
+    } finally { release(); }
     await expect(page.getByText('已有同名条目。')).toBeVisible();
+    await expect(page.getByRole('note').filter({hasText:'写入结果以操作回执为准'})).toBeVisible();
     expect(offered[0]?.sort()).toEqual(['inspect_world','query_text','query_wiki','read_version','search_wiki','search_world']);
     await expect(input).toHaveValue(draft);
     const view = await (await request.get(API.collaboration)).json() as CollaborationView;

@@ -136,8 +136,8 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     let streamed = '', sentAt = 0;
     const stream = (delta: string) => {
       // A model cannot know whether a pending write will be authorized.
-      if (work.request.delivery === 'delegate' && (wiki?.result().edit || wiki?.result().wiki || wiki?.result().wikiRevision)) return;
       streamed = (streamed + delta).slice(0, 16000);
+      if (work.request.delivery === 'delegate') return;
       if (Date.now() - sentAt < 180 || pending.size) return;
       verifyIssued();
       update({ partialReply: streamed });

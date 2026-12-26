@@ -1,4 +1,5 @@
 import { TaskPrompts } from './prompt-settings.tsx';
+import {useLanguage} from '../language.tsx';
 import { AssistantRuntimeProvider, MessagePrimitive, ThreadPrimitive, useExternalStoreRuntime, type ThreadMessageLike } from '@assistant-ui/react';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
@@ -232,6 +233,7 @@ function ProposalStatus({ task, attempts, worldId, navigate }: Navigation & { ta
 }
 
 export default function ChatTranscript({ tasks, files, entries, worldId, modelRevision, navigate, currentTask, followUp }: TranscriptProps) {
+  const {t}=useLanguage();
   const { messages, owners, attempts } = useMemo(() => transcript(tasks), [tasks]);
   const paths = useMemo(() => new Map(files.filter(f => f.worldId === worldId).map(f => [f.id, f.path])), [files, worldId]);
   const titles = useMemo(() => new Map(entries.filter(e => e.worldId === worldId).map(e => [e.id, e.title])), [entries, worldId]);
@@ -253,7 +255,9 @@ export default function ChatTranscript({ tasks, files, entries, worldId, modelRe
         const completedCheck = agent?.executor === 'typescript-check-v1' && task.status === 'completed';
         return <section className="chat-result" data-result-for={task.id}>
           {reply && <MessagePrimitive.Root className="chat-message assistant-message">
-            <strong>AI</strong><div className="live-notes"><MessagePrimitive.Parts components={complete ? { Text: ReplyText } : {}} /></div>
+            <strong>AI</strong>
+            {query && <p className="wiki-note" role="note">{t(complete?'modelReply':'modelDraft')}</p>}
+            <div className="live-notes"><MessagePrimitive.Parts components={complete ? { Text: ReplyText } : {}} /></div>
           </MessagePrimitive.Root>}
           {query?.reply && <>
             <WikiResult task={task} {...navigation} />
