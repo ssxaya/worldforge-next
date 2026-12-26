@@ -27,7 +27,7 @@ import { WorldEvidenceReader } from './world-evidence.ts';
 import type { WorldAgentWork } from '../../contracts/world-agent.ts';
 import { prepareRevision } from './wiki-revision.ts';
 import { prepareWikiEdit } from './wiki-agent.ts';
-import { prepareCheckEdit } from './world-check.ts';
+import { checkBasis, prepareCheckEdit } from './world-check.ts';
 import { assertCreationBaseline } from './creation-baseline.ts';
 import { assertUnclaimed, checkRework, prepareRework, reworkVersion, runRework } from './rework.ts';
 
@@ -282,14 +282,11 @@ export class Collaboration {
             return;
           }
           const parent = this.task(action.edit.checkId);
-          const work = parent.worldAgent;
-          const evidence = work?.executor === 'typescript-check-v1' && work.findings?.[action.edit.findingIndex]?.evidence?.[action.edit.evidenceIndex];
-          if (parent.status !== 'completed' || !evidence) fail('TASK_STATE', '只能修改已完成检查中的实际引文。');
-          const command = prepareCheckEdit(this.workspace, evidence, action.edit.replacement, action.id);
-          const owners = this.workspace.queries.resourceReferenceOwners(evidence.worldId, evidence.resourceId);
+          const {target,reads}=checkBasis(this.workspace,parent,action.edit);
+          const command = prepareCheckEdit(this.workspace, target, action.edit.replacement, action.id);
           const now = new Date().toISOString();
           this.save('agent_tasks', action.id, { id: action.id, sessionId: parent.sessionId, title: '采纳检查中的资料修改', intent: 'change',
-            checkEdit: action.edit, command, reads: [{ kind: 'resource', id: evidence.resourceId }, ...owners.map(id => ({ kind: 'object' as const, id }))], status: 'queued',
+            checkEdit: action.edit, command, reads, status: 'queued',
             step: '等待核对当前资料版本与写入权限', version: 1, grants: [], needed: [], createdAt: now, updatedAt: now } satisfies AgentTask);
           break;
         }
@@ -547,6 +544,12 @@ export class Collaboration {
     if (this.closing || task.status !== 'running') return { state: 'stopped' } as const;
     const before = this.workspace.read(false);
     let reuse:string|undefined;
+    if (task.checkEdit) {
+      const parent=this.task(task.checkEdit.checkId);
+      const basis=checkBasis(this.workspace,parent,task.checkEdit);
+      if(parent.sessionId!==task.sessionId || basis.reads.some(r=>!task.reads.some(t=>t.kind===r.kind && t.id===r.id)))
+        fail('VERSION_CONFLICT','检查所需的读取范围已变化，请重新检查。');
+    }
     if (task.wikiEdit) this.checkRevisionOwner(task);
     if (task.wikiEdit && !task.wikiEdit.selectedIds) {
       const parent = this.task(task.wikiEdit.proposalId);

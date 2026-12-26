@@ -1,3 +1,4 @@
+import {useLanguage} from '../language.tsx';
 import { useId, useRef, useState } from 'react';
 import type { AgentAction, AgentTask } from '../../../contracts/collaboration.ts';
 import type { WorldCheckFinding, WorldEvidence } from '../../../contracts/world-agent.ts';
@@ -14,6 +15,8 @@ import { Textarea } from './ui/textarea.tsx';
 
 function CheckEdit({ taskId, finding, findingIndex }: { taskId: string; finding: WorldCheckFinding; findingIndex: number }) {
   const { act, view } = useLiveCollaboration();
+  const {t}=useLanguage();
+  const [start,setStart]=useState<number>();
   const suggestion = finding.suggestion;
   const source = suggestion && finding.evidence?.[suggestion.evidenceIndex];
   const [replacement, setReplacement] = useState(suggestion?.replacement ?? '');
@@ -22,24 +25,31 @@ function CheckEdit({ taskId, finding, findingIndex }: { taskId: string; finding:
   const label = useId();
   const pending = useRef<{ id: string; text: string } | undefined>(undefined);
   if (!source || !suggestion) return null;
+  if (!finding.coverage) return <p>{t('checkAgain')}</p>;
   const { evidenceIndex } = suggestion;
+  const key=JSON.stringify([replacement,start]);
   const applied = view?.tasks.find(item => item.id === pending.current?.id || item.checkEdit?.checkId === taskId &&
-    item.checkEdit.findingIndex === findingIndex && item.checkEdit.evidenceIndex === evidenceIndex && item.checkEdit.replacement === replacement);
+    item.checkEdit.findingIndex === findingIndex && item.checkEdit.evidenceIndex === evidenceIndex && item.checkEdit.start===start && item.checkEdit.replacement === replacement);
   async function save() {
     if (busy || applied) return;
-    if (pending.current?.text !== replacement) pending.current = { id: crypto.randomUUID(), text: replacement };
+    if (pending.current?.text !== key) pending.current = { id: crypto.randomUUID(), text: key };
     setBusy(true); setError('');
-    try { await act({ type: 'task.check-apply', id: pending.current.id, edit: { checkId: taskId, findingIndex, evidenceIndex, replacement } }); }
+    try { await act({ type: 'task.check-apply', id: pending.current.id, edit: { checkId: taskId, findingIndex, evidenceIndex, replacement, start } }); }
     catch (error) { setError(errorText(error)); }
     finally { setBusy(false); }
   }
   return <details className="space-y-2">
     <summary>编辑或采纳修改建议</summary>
+    <p>{source.path} · v{source.version}</p>
+    {finding.choices && <fieldset disabled={busy}><legend>{t('checkSelect')}</legend>
+      {finding.choices.map(choice=><label key={choice.start} className="block">
+        <input type="radio" name={label} checked={start===choice.start} onChange={()=>{pending.current=undefined;setStart(choice.start);}}/>
+        {choice.start+1} · {choice.context}</label>)}</fieldset>}
     <blockquote className="live-notes">{source.excerpt}</blockquote>
     <Label htmlFor={label}>替换文字</Label>
     <Textarea id={label} value={replacement} maxLength={8000} disabled={busy} onChange={event => setReplacement(event.target.value)} />
     {applied ? <a className="source-link" href={pathFor(source.worldId, 'tasks', applied.id)}>查看修改任务</a> :
-      <Button type="button" size="sm" disabled={busy || replacement === source.excerpt} onClick={() => void save()}>按授权应用</Button>}
+      <Button type="button" size="sm" disabled={busy || replacement === source.excerpt || (!!finding.choices && start===undefined)} onClick={() => void save()}>按授权应用</Button>}
     {error && <p role="alert">{error}</p>}
   </details>;
 }
@@ -61,6 +71,7 @@ export function CheckFindings({ task, compact = false }: { task: AgentTask; comp
   const { act } = useLiveCollaboration();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const {t}=useLanguage();
   const check = task.worldAgent;
   if (check?.executor !== 'typescript-check-v1') return null;
   async function decide(decision: 'keep' | 'dismiss') {
@@ -72,8 +83,9 @@ export function CheckFindings({ task, compact = false }: { task: AgentTask; comp
   return <div className="min-w-0 space-y-2">
     {check.findings?.map((finding, index) => <section key={`${finding.rule}:${index}`}>
       <p className="live-notes">{finding.message}</p>
-      {!compact && finding.evidence && <EvidenceList evidence={finding.evidence} />}
-      {!compact && task.status === 'completed' && <CheckEdit taskId={task.id} finding={finding} findingIndex={index} />}
+      {!compact && finding.coverage?.map((c,i)=><p key={i}>{check.request.sources.findIndex(s=>s.resourceId===c.resourceId)+1} · {t('checkedSpan',{from:c.start+1,to:c.end,size:c.size})}</p>)}
+      {!compact && finding.evidence && <EvidenceList evidence={finding.evidence.filter((_,i)=>!finding.choices || i!==finding.suggestion?.evidenceIndex)} />}
+      {!compact && task.status === 'completed' && check.decision!=='dismiss' && <CheckEdit taskId={task.id} finding={finding} findingIndex={index} />}
     </section>)}
     {check.decision && <p>{check.decision === 'keep' ? '已记录保留分歧' : '已驳回检查结果'}</p>}
     {!compact && task.status === 'completed' && <div className="live-actions">
@@ -127,6 +139,7 @@ export function CheckProposal({ task, modelRevision, navigate }: { task: AgentTa
 
 export function LiveWorldChecks({ worldId, active, revision }: { worldId: string; active: boolean; revision: number }) {
   const { view, act } = useLiveCollaboration();
+  const {t}=useLanguage();
   const files = useWorkspaceRead(worldId, () => api.files(worldId), active, revision);
   const model = useWorkspaceRead('model-settings', api.modelSettings, active, revision);
   const [question, setQuestion] = useState('');
@@ -139,7 +152,7 @@ export function LiveWorldChecks({ worldId, active, revision }: { worldId: string
   const checks = view?.tasks.filter(task => task.worldAgent?.executor === 'typescript-check-v1' && task.worldAgent.request.worldId === worldId) ?? [];
   const sources = files.data?.files.filter(file => chosen.includes(file.id)).map(({ id, version }) => ({ resourceId: id, version })) ?? [];
   async function start() {
-    if (sending.current || !view?.worldAgentEnabled || !model.data?.configured || !question.trim() || !sources.length) return;
+    if (sending.current || !view?.worldAgentEnabled || !model.data?.configured || !question.trim() || sources.length<2) return;
     const request = { worldId, question: question.trim(), sources, expectedModelRevision: model.data.revision };
     const key = JSON.stringify(request);
     if (pending.current?.key !== key) pending.current = { key, action: { type: 'task.world-check', id: crypto.randomUUID(), sessionId: crypto.randomUUID(), request } };
@@ -158,13 +171,13 @@ export function LiveWorldChecks({ worldId, active, revision }: { worldId: string
       <Label htmlFor={questionId}>要核对的问题</Label>
       <Input id={questionId} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)} maxLength={4000} />
       <fieldset className="min-w-0 space-y-1 wrap-anywhere" disabled={busy}>
-        <legend>对照资料</legend>
+        <legend>对照资料</legend><p>{t('checkScope')}</p>
         {files.data?.files.filter(file => /\.(txt|md|markdown|pdf|docx)$/i.test(file.path)).map(file =>
           <label key={file.id} className="flex items-baseline gap-2 break-all"><input className="shrink-0" type="checkbox" checked={chosen.includes(file.id)}
             disabled={!chosen.includes(file.id) && chosen.length >= 12}
             onChange={event => setChosen(current => event.target.checked ? [...current, file.id] : current.filter(id => id !== file.id))} />{file.path} · v{file.version}</label>)}
       </fieldset>
-      <Button size="sm" disabled={busy || !question.trim() || !sources.length || !model.data?.configured}>开始检查</Button>
+      <Button size="sm" disabled={busy || !question.trim() || sources.length<2 || !model.data?.configured}>开始检查</Button>
       {model.data && !model.data.configured && <p><a href={pathFor(worldId, 'settings', 'model')}>连接模型</a>后可比较资料含义。</p>}
     </form>}
     {(error || files.error || model.error) && <p role="alert">{error || files.error || model.error}</p>}

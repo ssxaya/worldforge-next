@@ -1931,3 +1931,53 @@ test('换名复验日常委托，询问时只批准本次，禁止时未落地',
     }finally{await f.close();}
   }
 });
+
+test('check edits require a disambiguated excerpt, current support and an active conflict',async()=>{
+  const f=await fixture(),{repo,worldId,approved}=f;
+  const target=crypto.randomUUID(),sessionId=crypto.randomUUID();
+  const put=(id:string,path:string,text:string)=>repo.execute(command(repo.read(),worldId,[{type:'resource.put',worldId,id,path,mime:'text/markdown',content:encodeText(text)}]));
+  put(target,'年份.md','甲年驻守。乙年驻守。'+'海'.repeat(6000));
+  let conclusion='conflict';
+  const model=new CreationModel(undefined,{baseUrl:'http://127.0.0.1:1234',apiKey:'',model:'fixture'},async()=>frame({content:JSON.stringify({
+    conclusion,explanation:'年月不同',citations:[{index:0,quote:'驻守'},{index:1,quote:claim}],suggestion:{evidenceIndex:0,replacement:'离开'}
+  })},'stop'));
+  const service=new Collaboration(f.store.db,repo,undefined,model);
+  try{
+    service.action({type:'session.create',id:sessionId,name:'年份'});
+    service.action({type:'policy.update',sessionId,expectedVersion:0,policy:{configured:true,initiative:'suggest',contribution:'expand',
+      permissions:{read:'allow',create:'ask',modify:'ask',delete:'deny',save:'ask',apply:'ask'}}});
+    async function check(){
+      const id=crypto.randomUUID();
+      service.action({type:'task.world-check',id,sessionId,request:{worldId,question:'仅核对乙年',expectedModelRevision:0,
+        sources:[{resourceId:target,version:1},{resourceId:approved,version:1}]}});
+      const task=await waitFor(service,id,'completed'),work=task.worldAgent;
+      assert.ok(work?.executor==='typescript-check-v1');
+      return {task,finding:work.findings![0]!};
+    }
+    const {task,finding}=await check();
+    const apply=(start?:number)=>{
+      const id=crypto.randomUUID();
+      service.action({type:'task.check-apply',id,edit:{checkId:task.id,findingIndex:0,evidenceIndex:0,replacement:'离开',...(start===undefined?{}:{start})}});
+      return id;
+    };
+    assert.throws(()=>apply(),/位置/);
+    assert.throws(()=>apply(3),/位置/);
+    assert.deepEqual(finding.choices?.map(c=>c.start),[2,7]);
+    assert.equal(finding.coverage?.[0]?.end,6000);
+    assert.equal(finding.coverage?.[0]?.size,6010);
+    conclusion='consistent';
+    assert.equal((await check()).finding.suggestion,undefined);
+    service.action({type:'task.check-decision',id:task.id,expectedVersion:task.version,decision:'dismiss'});
+    assert.throws(()=>apply(7),/驳回/);
+    service.action({type:'task.check-decision',id:task.id,expectedVersion:service.task(task.id).version,decision:'keep'});
+    const pending=await waitFor(service,apply(7),'waiting');
+    assert.ok(pending.reads.some(r=>r.id===approved));
+    const change=pending.command!.changes[0];
+    assert.ok(change?.type==='resource.put' && Buffer.from(change.content,'base64').toString().startsWith('甲年驻守。乙年离开。'));
+    put(approved,'资料/旧稿.md','对照资料换版。');
+    assert.throws(()=>apply(7),/资料已修改/);
+    service.action({type:'task.approve',id:pending.id,expectedVersion:pending.version});
+    await waitFor(service,pending.id,'conflict');
+    assert.equal(repo.queries.ownedResource(worldId,target)?.version,1);
+  }finally{await service.stop();await f.close();}
+});

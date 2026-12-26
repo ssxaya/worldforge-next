@@ -82,10 +82,14 @@ export class WorldEvidenceReader {
     }
   }
 
-  async read(source: WorldSource, start: number, length: number) {
+  async readWindow(source: WorldSource, start: number, length: number) {
     const ready = await this.text(source);
     if (!ready) return;
     const excerpt = this.workspace.index.read(ready.file,start,start+length);
-    return excerpt ? this.evidence(source, ready.resource, excerpt, start) : undefined;
+    return excerpt ? { item:this.evidence(source,ready.resource,excerpt,start), size:ready.file.size } : undefined;
+  }
+
+  async read(source: WorldSource, start: number, length: number) {
+    return (await this.readWindow(source,start,length))?.item;
   }
 }

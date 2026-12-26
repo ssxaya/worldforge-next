@@ -4,6 +4,10 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  "checkScope":"至少两份资料。默认各比较开头 6000 个字符，超出部分未检查。",
+  "checkedSpan":"已读取 {from}–{to}，共 {size} 个字符",
+  "checkSelect":"多处命中，请选择要改的位置",
+  "checkAgain":"旧结果缺少核对范围，请重新检查。",
   draftStored:'已保存世界草案，材料尚待核对。', reopenDraft:'返回已保存的草案，放弃本次上传',
   modelDraft:'模型草稿 · 尚未核验',modelReply:'模型回复 · 写入结果以操作回执为准',
   moreResources:'加载更多资源',resourceStale:'资源列表已变更，请保留草稿并重新核对版本。',
@@ -128,6 +132,10 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  "checkScope":"Select at least two files. Only the first 6,000 characters per file are checked by default.",
+  "checkedSpan":"Read {from}–{to} of {size} characters",
+  "checkSelect":"Select which occurrence to replace",
+  "checkAgain":"Run the check again to verify the original ranges.",
   draftStored:'World draft saved. Materials are pending verification.', reopenDraft:'Return to the saved draft and discard this upload',
   modelDraft:'Model draft · Unverified',modelReply:'Model reply · Check the operation receipt for saved changes',
   moreResources:'Load more resources',resourceStale:'Resources changed. Keep your draft and check the version again.',

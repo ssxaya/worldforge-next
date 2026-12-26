@@ -22,7 +22,7 @@ export const worldCheckRequestSchema = check.extend({
 });
 const evidenceIndex = z.number().int().min(0).max(11);
 const replacement = z.string().max(8000);
-export const worldCheckEditSchema = z.object({ checkId: z.uuid(), findingIndex: z.number().int().nonnegative(), evidenceIndex, replacement }).strict();
+export const worldCheckEditSchema = z.object({ start:z.int().nonnegative().optional(), checkId: z.uuid(), findingIndex: z.number().int().nonnegative(), evidenceIndex, replacement }).strict();
 const wikiProposal = z.object({
   revision: z.int(), targetId: z.uuid().nullable(), title: z.string(), append: z.string(),
   fields: z.array(z.object({ id: z.uuid(), name: z.string(), value: z.string(), previous: z.string().optional() })),
@@ -63,6 +63,8 @@ export const worldAgentWorkSchema = z.discriminatedUnion('executor', [z.object({
 }), z.object({
   executor: z.literal('typescript-check-v1'), modelIdentity: z.string(), request: worldCheckRequestSchema,
   findings: z.array(z.object({ rule: z.enum(['source-missing', 'source-version', 'insufficient-evidence', 'meaning', 'permission-required']), message: z.string(),
+    coverage:z.array(worldSourceSchema.extend({start:z.int().nonnegative(),end:z.int().positive(),size:z.int().positive()})).optional(),
+    choices:z.array(z.object({start:z.int().nonnegative(),context:z.string()})).optional(),
     source: worldSourceSchema.optional(), evidence: z.array(evidence).optional(), suggestion: z.object({ evidenceIndex, replacement }).optional() })).optional(),
   decision: z.enum(['keep', 'dismiss']).optional(),
 })]);

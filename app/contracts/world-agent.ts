@@ -48,10 +48,13 @@ export interface WorldCheckFinding {
   message: string;
   source?: WorldSource;
   evidence?: WorldEvidence[];
+  coverage?: (WorldSource & { start:number; end:number; size:number })[];
+  choices?: { start:number; context:string }[];
   suggestion?: { evidenceIndex: number; replacement: string };
 }
 
 export interface WorldCheckEdit {
+  start?: number;
   checkId: string;
   findingIndex: number;
   evidenceIndex: number;
