@@ -81,6 +81,12 @@ export class WorkspaceRepository {
   }
 
   history(): HistoryRecord[] { return (this.db.prepare('SELECT data FROM core_history ORDER BY revision DESC').all() as { data: string }[]).map(row => JSON.parse(row.data)); }
+  taskReceipt(taskId:string, operationId?:string): Receipt | undefined {
+    if (!operationId) return;
+    const row=this.db.prepare(`SELECT revision FROM core_history WHERE operationId=?
+      AND json_extract(data,'$.actor')='agent' AND json_extract(data,'$.taskId')=?`).get(operationId,taskId) as {revision:number}|undefined;
+    if (row) return {operationId,revision:row.revision};
+  }
   references(): ReferenceIndex[] { return this.db.prepare('SELECT * FROM core_references ORDER BY ownerId,fieldId,targetId').all() as ReferenceIndex[]; }
   private prior(command: WorkspaceCommand, fingerprint: string, identity?: { actor: 'agent'; taskId: string }): Receipt | undefined {
     const row = this.db.prepare('SELECT revision, fingerprint, data FROM core_history WHERE operationId=?').get(command.operationId) as { revision: number; fingerprint: string; data: string } | undefined;

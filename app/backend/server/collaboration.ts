@@ -828,8 +828,8 @@ export class Collaboration {
         } finally { this.modelCalls.delete(id); }
         return;
       }
-      const prior = this.workspace.history().find(h => h.operationId === task.command?.operationId && h.actor === 'agent' && h.taskId === id);
-      if (prior) { this.putTask(id, { status: 'completed', step: '核对已提交成果，未重复写入', needed: [], receipt: { operationId: prior.operationId, revision: prior.revision } }); return; }
+      const prior = this.workspace.taskReceipt(id,task.command?.operationId);
+      if (prior) { this.putTask(id, { status: 'completed', step: '核对已提交成果，未重复写入', needed: [], receipt:prior }); return; }
       if (task.result && !task.command) {
         this.putTask(id, { status: 'completed', step: '读取任务已完成', needed: [] });
         return;
@@ -877,7 +877,7 @@ export class Collaboration {
     } catch (e) {
       const task = this.task(id);
       if (task.status !== 'running') return;
-      const committed = this.workspace.history().find(h => h.operationId === task.command?.operationId && h.actor === 'agent' && h.taskId === id);
+      const committed = this.workspace.taskReceipt(id,task.command?.operationId);
       if (committed) { this.putTask(id, { status: 'interrupted', step: '保存结果待核对，点击继续原任务', error: '正式修改可能已经生效，继续时只核对原操作。' }); return; }
       if (e instanceof AppError && e.code === 'MATERIAL_BUDGET') {
         this.putTask(id,{ status:'paused',step:e.message, error:e.message });
