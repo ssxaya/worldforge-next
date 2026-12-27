@@ -353,6 +353,7 @@ test('formal ideation starts automatically with multiple manuscripts, answers qu
     await expect(tab().getByText('建议已采纳', { exact: true })).toBeVisible();
     await dock.getByRole('button', { name: '收起 AI' }).click();
     await expect(tab().getByRole('textbox', { name: '世界设定' })).toHaveValue('灯塔照亮整个星湾，春分换灯。');
+    await tab().getByRole('button', { name: '关系图', exact: true }).click();
     await expect(tab().getByRole('region', { name: '条目关系图' })).toContainText('新月潮塔');
     await tab().getByRole('button', { name: '编辑 新月潮塔', exact: true }).click();
     const quickEntry = page.getByRole('dialog', { name: '编辑条目与关系' });

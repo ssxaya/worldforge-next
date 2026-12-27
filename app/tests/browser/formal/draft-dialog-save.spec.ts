@@ -34,6 +34,7 @@ test('the draft structure dialog saves edits and hides workflow fields from quic
   expect(record && valuesFor(saved, record, 'target')).toEqual([{ ref: keeper }]);
   expect(saved.definitions.filter(d => d.scope === worldId && d.marks.some(mark => mark === 'source' || mark === 'target'))).toHaveLength(4);
   await page.reload();
+  await page.getByRole('button', { name: '关系图', exact: true }).click();
   const graph = page.getByRole('region', { name: '条目关系图' });
   const edge = graph.getByRole('button', { name: '编辑关系 登记：星塔 → 值夜人' });
   await expect(edge).toBeVisible();
@@ -71,6 +72,7 @@ test('a relationship can be deleted from the draft without deleting either endpo
   const relation = newObject(await state(request), worldId, '值守', 'relation', [keeper], [tower]);
   await commit(request, relation.command);
   await page.goto(pageFor(worldId, 'create', 'draft'));
+  await page.getByRole('button', { name: '关系图', exact: true }).click();
   const edge = page.getByRole('button', { name: /编辑关系 值守/ });
   const dialog = page.getByRole('dialog', { name: '编辑条目与关系' });
   const deleteButton = dialog.getByRole('button', { name: '删除关系', exact: true });
@@ -131,6 +133,7 @@ test('a rejected draft save keeps the edit and focuses the error', async ({ page
     status: 422, json: { error: { code: 'INVALID_CHANGE', message: '条目名称不符合约束。' } },
   }), { times: 1 });
   await page.goto(pageFor(worldId, 'create', 'draft'));
+  await page.getByRole('button', { name: '关系图', exact: true }).click();
   await page.getByRole('button', { name: '编辑 旧塔', exact: true }).click();
   const editor = page.getByRole('dialog', { name: '编辑条目与关系' });
   await editor.getByLabel('条目名称').fill('新塔');
@@ -158,6 +161,7 @@ test('multi-row draft graph, list and long field scopes stay readable at narrow 
     await commit(request, newObject(await state(request), worldId, '负责守望灯塔的第' + i + j + '号议席', 'relation', [ids[i]!], [ids[j]!]).command);
   }
   await page.goto(pageFor(worldId, 'create', 'draft'));
+  await page.getByRole('button', { name: '关系图', exact: true }).click();
   const graph = page.getByRole('region', { name: '条目关系图' });
   await expect(graph.locator('.draft-graph-node')).toHaveCount(10);
   await expect(graph.locator('.draft-graph-line[marker-end]')).toHaveCount(4);

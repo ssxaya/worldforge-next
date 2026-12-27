@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BookOpen, Link2, X } from 'lucide-react';
+import { DraftBrowser } from './draft-browser.tsx';
+import { useLanguage } from '../language.tsx';
+import { BookOpen, Link2, Plus, X } from 'lucide-react';
 import { renameObject, titleOf, type DraftFieldChange, type DraftStructureChanges, type DraftStructureItem } from '../../../client/wiki.ts';
 import type { DirectoryEntry, EntryDetail } from '../../../contracts/workspace-read.ts';
 import { api } from '../api.ts';
@@ -54,17 +56,31 @@ function RelationLabel({ id, revision, active, endpoints, names, load }: {
   </span>;
 }
 
-export function DraftStructure({ worldId, revision, active, entries, root, structure, change, save, hasChanges, saving, restoreSaveFocus, locked, archived, children }: {
+export function DraftStructure({ worldId, revision, active, entries, root, structure, change, save, hasChanges, saving, restoreSaveFocus, locked, archived, workspace, notes, children }: {
   worldId: string; revision: number; active: boolean; entries: DirectoryEntry[]; root?: EntryDetail;
   structure: DraftStructureChanges; change(value: DraftStructureChanges): void;
   save(value: DraftStructureChanges): Promise<void>; hasChanges: boolean; saving: boolean; restoreSaveFocus(): boolean;
-  locked: boolean; archived: boolean; children: ReactNode;
+  locked: boolean; archived: boolean; workspace: boolean; notes: string; children: ReactNode;
 }) {
   const [dialog, setDialog] = useState<'entries' | 'fields'>('entries');
   const [opened, setOpened] = useState(false);
   const [selection, setSelection] = useState('');
   const [showTable, setShowTable] = useState(true);
-  const [view, setView] = useState<'graph' | 'list'>('graph');
+  const { t } = useLanguage();
+  type View = 'graph' | 'list' | 'table' | 'overview';
+  const preference = 'worldforge.draft.view.' + worldId;
+  const [view, updateView] = useState<View>(() => {
+    if (!workspace) return 'graph';
+    try {
+      const stored = worldId && localStorage.getItem(preference);
+      if (stored === 'graph' || stored === 'list' || stored === 'overview') return stored;
+    } catch { /* Preferences are optional. */ }
+    return 'table';
+  });
+  function setView(next: View) {
+    updateView(next);
+    try { if (workspace && worldId) localStorage.setItem(preference, next); } catch { /* session only */ }
+  }
   const graphPositions = useDraftGraphPositions(worldId);
   const trigger = useRef<HTMLElement | SVGElement>(null);
   const editStructure = useRef<HTMLButtonElement>(null);
@@ -112,7 +128,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     const staged = structure.items.find(item => item.id === row.id);
     return staged?.kind === 'relation' ? staged : structure.updates[row.id]?.endpoints;
   };
-  const relationData = useDraftRelations(rows, revision, active && (view === 'graph' || opened && dialog === 'entries'), endpoints, async id => {
+  const relationData = useDraftRelations(rows, revision, active && (view === 'graph' || view === 'table' || opened && dialog === 'entries'), endpoints, async id => {
     const detail = await readRelation(id);
     return { ends: relationIds(detail), linked: detail.linked };
   });
@@ -132,18 +148,35 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     </>;
   };
   const title = (row: Row) => row.staged ? row.title : <a href={pathFor(worldId, 'wiki', row.id)}>{row.title}</a>;
+  const counts = new Map<string, number>();
+  for (const edge of relationData.edges) for (const id of new Set([...edge.source, ...edge.target])) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const browserRows = relationData.entries.map(row => ({
+    id: row.id, title: row.title, type: t(row.relationDefinition ? 'dwDefinition' : row.folder ? 'dwFolder' : 'dwKind'),
+    links: relationData.loading || relationData.failed ? undefined : counts.get(row.id) ?? 0,
+    status: stateLabel(row) ? t('dwPending') : t('dwSaved'), tone: stateLabel(row) ? 'pending' as const : undefined,
+  }));
   return <section className="draft-structure" aria-label="结构">
-    <div className="draft-structure-head"><h2>结构</h2></div>
+    <div className={workspace ? 'sr-only' : 'draft-structure-head'}><h2>结构</h2></div>
     {children}
     <div className="draft-entries">
       <div className="draft-graph-heading">
         <h3>条目与关系</h3>
         <div className="draft-view-toggle" role="group" aria-label="条目关系视图">
+          {workspace && <Button size="xs" variant={view === 'table' ? 'secondary' : 'ghost'} aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('dwTable')}</Button>}
           <Button size="xs" variant={view === 'graph' ? 'secondary' : 'ghost'} aria-pressed={view === 'graph'} onClick={() => setView('graph')}>关系图</Button>
           <Button size="xs" variant={view === 'list' ? 'secondary' : 'ghost'} aria-pressed={view === 'list'} onClick={() => setView('list')}>列表</Button>
+          {workspace && <Button size="xs" variant={view === 'overview' ? 'secondary' : 'ghost'} aria-pressed={view === 'overview'} onClick={() => setView('overview')}>{t('dwOverview')}</Button>}
         </div>
       </div>
-      {view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived} {...graphPositions}
+      {relationData.failed && (view === 'graph' || view === 'table') && <p role="alert">{t('dwRetry')} <Button size="xs" variant="outline" onClick={relationData.retry}>{t('retry')}</Button></p>}
+      {view === 'table' ? <DraftBrowser label={t('dwRows')} rows={browserRows} locked={locked}
+        actions={<Button disabled={locked} size="sm" onClick={event => open('entries', event.currentTarget, newEntry)}><Plus/>{t('dwNew')}</Button>}
+        open={(id, element) => open('entries', element, id)} />
+        : view === 'overview' ? <div className="dw-overview">
+          <strong>{t('dwTotals', { entries: browserRows.length, links: rows.length - browserRows.length })}</strong>
+          <p>{notes || t('dwNoRows')}</p>
+        </div>
+        : view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived} {...graphPositions}
         archived={archived} edit={(row, element) => {
           if (archived) window.location.hash = pathFor(worldId, 'wiki', row.id);
           else open('entries', element, row.id);

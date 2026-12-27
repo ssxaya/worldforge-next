@@ -34,5 +34,6 @@ export function useDraftRelations(rows: DraftStructureRow[], revision: number, a
     const side = (ids: string[]) => ids.map(id => names.get(id) ?? labels.get(id) ?? '未列出条目').join('、') || '未指定';
     return [{ row, source: [...new Set(source)], target: [...new Set(target)], description: `${side(source)} → ${side(target)}` }];
   });
-  return { entries, edges, loading: loaded.loading };
+  const failed = !loaded.loading && pending.some(id => !loaded.data?.has(id));
+  return { entries, edges, loading: loaded.loading, failed, retry: loaded.retry };
 }

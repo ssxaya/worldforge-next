@@ -278,7 +278,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       <Input id={fieldId + '-name'} value={name} disabled={locked} onChange={event => setName(event.target.value)} placeholder="未命名世界" />
     </form>
     {world && <ReadStatus {...directory} />}
-    <DraftStructure worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
+    <DraftStructure key={world?.id ?? 'new'} workspace={!archived && world?.status !== 'created'} notes={notes} worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
       root={saved.detail} structure={structure} change={setStructure} hasChanges={hasStructureChanges} saving={busy}
       save={next => submit('structure', undefined, next)} restoreSaveFocus={() => {
         const target = saveRecovery.current ?? saveError.current;
@@ -289,7 +289,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       <div className="draft-foundation">
         <label htmlFor={fieldId + '-notes'}>世界设定</label>
         <Textarea id={fieldId + '-notes'} value={notes} disabled={locked} readOnly={saved.notesUnavailable}
-          onChange={event => setNotes(event.target.value)} placeholder="写下世界的背景、规则或正在发生的事…" />
+          onChange={event => setNotes(event.target.value)} placeholder={t('dwIntro')} />
         {saved.notesUnavailable && <p className="wiki-note">世界设定保存在原件中。</p>}
       </div>
     </DraftStructure>
