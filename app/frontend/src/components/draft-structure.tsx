@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { PeekBrowser, StoredContent } from './draft-peek.tsx';
-import { ProposalBrowser } from './proposal-browser.tsx';
+import { LiveProposal, previewable } from './live-proposal.tsx';
 import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { useLanguage } from '../language.tsx';
 import { BookOpen, Link2, Plus, X } from 'lucide-react';
@@ -58,11 +58,11 @@ function RelationLabel({ id, revision, active, endpoints, names, load }: {
   </span>;
 }
 
-export function DraftStructure({ worldId, revision, active, entries, root, structure, change, save, hasChanges, saving, restoreSaveFocus, locked, archived, workspace, notes, children }: {
+export function DraftStructure({ worldId, revision, active, entries, root, structure, change, save, hasChanges, saving, restoreSaveFocus, locked, archived, workspace, notes, previewTask, children }: {
   worldId: string; revision: number; active: boolean; entries: DirectoryEntry[]; root?: EntryDetail;
   structure: DraftStructureChanges; change(value: DraftStructureChanges): void;
   save(value: DraftStructureChanges): Promise<void>; hasChanges: boolean; saving: boolean; restoreSaveFocus(): boolean;
-  locked: boolean; archived: boolean; workspace: boolean; notes: string; children: ReactNode;
+  locked: boolean; archived: boolean; workspace: boolean; previewTask?:string; notes: string; children: ReactNode;
 }) {
   const [dialog, setDialog] = useState<'entries' | 'fields'>('entries');
   const [opened, setOpened] = useState(false);
@@ -153,13 +153,14 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   const { view: live } = useLiveCollaboration();
   const [choice, choose] = useState<string>();
   const tasks = live?.tasks ?? [];
-  const proposals = workspace ? tasks.filter(task => task.conversation?.worldId === worldId &&
-    task.conversation.phase && !task.adoption && !task.rework && task.status === 'completed' &&
-    task.conversation.reply?.structure?.entries.length &&
-    (task.conversation.mode === 'suggest' || task.conversation.reply?.reviewNotes?.length) &&
-    !tasks.some(write => write.adoption?.proposalId === task.id && write.adoption.batch === undefined &&
-      !['failed','cancelled','conflict'].includes(write.status))) : [];
-  const proposal = choice === '' ? undefined : proposals.find(task => task.id === choice) ?? proposals.at(-1);
+  const proposals = workspace ? tasks.filter(task => previewable(task,worldId,tasks)) : [];
+  const proposal = choice === '' ? undefined : choice ? proposals.find(task => task.id === choice) : proposals.at(-1);
+  useEffect(() => {
+    if (workspace && previewTask) { choose(previewTask); updateView('table'); }
+  }, [previewTask]);
+  useEffect(() => {
+    if (choice === undefined && live) choose(proposal?.id ?? '');
+  }, [choice,proposal?.id,!!live]);
   const counts = new Map<string, number>();
   for (const edge of relationData.edges) for (const id of new Set([...edge.source, ...edge.target])) counts.set(id, (counts.get(id) ?? 0) + 1);
   const browserRows = relationData.entries.map(row => ({
@@ -182,12 +183,12 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
       </div>
       {view === 'table' && proposals.length > 0 && <div className="dw-sources">
         <Button size="sm" variant={!proposal ? 'secondary' : 'ghost'} aria-pressed={!proposal} onClick={() => choose('')}>{t('dwDraft')} · {browserRows.length}</Button>
-        <Button size="sm" variant={proposal ? 'secondary' : 'ghost'} aria-pressed={!!proposal} onClick={() => choose(undefined)}>{t('dwProposals')}</Button>
+        <Button size="sm" variant={proposal ? 'secondary' : 'ghost'} aria-pressed={!!proposal} onClick={() => choose(proposals.at(-1)?.id)}>{t('dwProposals')}</Button>
         {proposals.length > 1 && <SettingsSelect label={t('dwTasks')} value={proposal?.id ?? proposals.at(-1)!.id}
           options={proposals.map((item,i) => ({value:item.id,label:t('dwTurn',{n:i+1,title:item.title.slice(0,25)})}))} onChange={choose} />}
       </div>}
       {relationData.failed && (view === 'graph' || view === 'table') && <p role="alert">{t('dwRetry')} <Button size="xs" variant="outline" onClick={relationData.retry}>{t('retry')}</Button></p>}
-      {view === 'table' ? proposal ? <ProposalBrowser key={proposal.id} task={proposal} revision={revision}/> : <PeekBrowser label={t('dwRows')} rows={browserRows} locked={locked}
+      {view === 'table' ? proposal ? <LiveProposal key={proposal.id} task={proposal} revision={revision} active={active}/> : <PeekBrowser label={t('dwRows')} rows={browserRows} locked={locked}
         actions={<Button disabled={locked} size="sm" onClick={event => open('entries', event.currentTarget, newEntry)}><Plus/>{t('dwNew')}</Button>}
         links={id => relationData.edges.flatMap(edge => {
           const incoming = edge.target.includes(id);
@@ -207,6 +208,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
           {proposal?.conversation?.reply && <section>
             <h4>{t('dwProposals')}</h4><p>{proposal.conversation.reply.blueprint}</p>
             {proposal.conversation.reply.assessment?.established.map((item,i) => <p key={i}>{item}</p>)}
+            {proposal.conversation.reply.coverage !== undefined && <p>{t('dwMaterialInput',{size:proposal.conversation.reply.coverage,count:proposal.conversation.reply.batchCount ?? 0})}</p>}
             <h4>{t('dwQuestions')}</h4>
             {[...proposal.conversation.reply.assessment?.deferred ?? [],...proposal.conversation.reply.structure?.openQuestions ?? []].map((item,i) => <p key={i}>{item}</p>)}
           </section>}

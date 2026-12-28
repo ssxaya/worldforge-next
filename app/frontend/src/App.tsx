@@ -549,6 +549,7 @@ export default function App() {
                     </Page> : <ReadStatus {...worldList} /> :
                       <WorldForm world={draft} list={list} active={active} revision={revision} refresh={setConfirmed}
                         navigate={navigate} section={tab.item} archived={Boolean(archived)} preferredMode={draft?.status === "created" ? "suggest" : creationMode}
+                        previewTask={draft ? chat.draft(draft.id).previewTask : undefined}
                         selectedQuotes={draft ? chat.draft(draft.id).quotes : undefined}
                         openAssistant={() => setAssistantMode(value => value === "closed" ? "docked" : value)}
                         ready={Boolean(collaboration.view) && !chat.draft(draft?.id ?? "").busy && !chat.draft(draft?.id ?? "").pending &&

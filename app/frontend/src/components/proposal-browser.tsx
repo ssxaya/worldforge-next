@@ -23,9 +23,9 @@ export function CandidateBody({task,entry,revision}: {task:AgentTask;entry:Candi
   </>;
 }
 
-export function ProposalBrowser({task, revision, snapshot, detail, progress, status, empty, batch}: {
+export function ProposalBrowser({task, revision, snapshot, detail, progress, status, empty, batch, added, clearAdded}: {
   task:AgentTask;revision:number;snapshot?:CreationStructure;detail?(key:string):ReactNode;
-  progress?:ReactNode;status?(entry:Candidate):Pick<BrowserRow,'status'|'tone'>;empty?:ReactNode;batch?:number;
+  progress?:ReactNode;status?(entry:Candidate):Pick<BrowserRow,'status'|'tone'>;empty?:ReactNode;batch?:number;added?:number;clearAdded?():void;
 }) {
   const {t} = useLanguage();
   const session = useProposalSession();
@@ -47,6 +47,11 @@ export function ProposalBrowser({task, revision, snapshot, detail, progress, sta
   return <div className="dw-proposals">
     <div className="dw-progress">
       {progress ?? <span>{t('dwNotSaved')}{form && ' · ' + t('dwChanged')}</span>}
+      {!!added && <Button size="xs" variant="outline" onClick={event=>{
+        const line = event.currentTarget.closest('.dw-proposals')?.querySelectorAll('tbody tr');
+        line?.[Math.max(0,line.length-added)]?.scrollIntoView({block:'nearest'});
+        clearAdded?.();
+      }}>{t('dwAdded',{count:added})}</Button>}
       {editor && <Button size="sm" onClick={() => editor.open()}>{t('dwReview')}</Button>}
     </div>
     <PeekBrowser label={t('dwProposals')} rows={rows.map(entry => {
@@ -54,8 +59,8 @@ export function ProposalBrowser({task, revision, snapshot, detail, progress, sta
       const warn = entry.basis?.kind === 'candidate' && !!entry.basis.excerpt;
       return {id:entry.key,title:entry.title,type:entry.concept || t('dwKind'),links:related(entry.key).length,
         summary:entry.body?.replace(/^#+\s*/,'').slice(0,90),
-        ...status?.(entry) ?? {status:t(edited ? 'dwEdited' : warn ? 'dwCheck' : 'dwProposed'),
-          tone:warn ? 'attention' as const : 'pending' as const}};
+        ...(status?.(entry) ?? {status:t(edited ? 'dwEdited' : warn ? 'dwCheck' : 'dwProposed'),
+          tone:warn ? 'attention' as const : 'pending' as const})};
     })} links={related} empty={empty ?? t('dwRemoved')} detail={id => detail ? detail(id) : <>
       <CandidateBody task={task} entry={rows.find(e => e.key === id)!} revision={revision}/>
       {editor && <Button variant="outline" size="sm" onClick={() => editor.open(id)}>{t('dwReviewRow')}</Button>}

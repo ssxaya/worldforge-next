@@ -18,6 +18,8 @@ import { fileLabel, ReadStatus } from './live-workspace.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
 import { DraftSuggestions } from './live-collaboration.tsx';
+import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
+import { previewable } from './live-proposal.tsx';
 import { ProposalSession } from './proposal-session.tsx';
 import { DraftStructure } from './draft-structure.tsx';
 import { CallLimit } from './call-limit.tsx';
@@ -37,6 +39,7 @@ type WorldFormProps = {
   navigate(path: string): void;
   begin?(id: string, name: string, quotes: ResourceQuote[], modelRevision: number, mode: IdeationMode, bodyEnabled: boolean, materials?: MaterialMode): void;
   ready?: boolean;
+  previewTask?: string;
   selectedQuotes?: ResourceQuote[];
   openAssistant?(): void;
   preferredMode: CreationRequest['mode'];
@@ -60,7 +63,13 @@ export const WorldForm = forwardRef<DirtyHandle, WorldFormProps>(function WorldF
   return <WorldFormFields ref={ref} {...props} initial={root.data} />;
 });
 
-const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blueprint }>(function WorldFormFields({ world, list, refresh, navigate, begin, ready, selectedQuotes = [], openAssistant, preferredMode, section, archived, initial, active, revision }, ref) {
+const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blueprint }>(function WorldFormFields({ world, list, refresh, navigate, begin, ready, previewTask, selectedQuotes = [], openAssistant, preferredMode, section, archived, initial, active, revision }, ref) {
+  const {view:collaboration} = useLiveCollaboration();
+  const tasks = collaboration?.tasks ?? [];
+  const inWorld = world && world.status === 'draft' && !archived ? tasks.filter(item => item.conversation?.worldId === world.id) : [];
+  const pendingCreation = inWorld.some(item => (item.adoption || item.conversation?.phase) &&
+    !item.receipt && ['queued','running','waiting','blocked','paused','interrupted'].includes(item.status));
+  const unsavedRounds = inWorld.filter(item => item.status === 'completed' && previewable(item,world!.id,tasks)).length;
   const blank: Blueprint = { name: '', notes: '' };
   const baseline = initial ?? blank;
   const fieldId = useId();
@@ -270,17 +279,19 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
         {pending && !busy ? <Button ref={saveRecovery} type="button" onClick={() => void submit(pending.intent)}>核对并重试原保存</Button> : <>
           <Button type="submit" form={fieldId} variant="outline" disabled={busy || conflict || archived}>{world?.status === 'created' ? '保存蓝图' : '保存草案'}</Button>
           {begin && <Button ref={startButton} type="button" variant="outline" disabled={busy || conflict || !ready} onClick={() => changeLaunchStep('materials')}><Sparkles />构思</Button>}
-          {world?.status !== 'created' && <Button type="button" disabled={busy || conflict || archived} onClick={() => void submit('confirm')}>确认创建</Button>}
+          {world?.status !== 'created' && <Button type="button" disabled={busy || conflict || archived || pendingCreation} onClick={() => void submit('confirm')}>确认创建</Button>}
         </>}
       </div>
     </header>
+    {pendingCreation ? <p className="dw-notice">{t('dwConfirmWait')}</p> : unsavedRounds > 0 &&
+      <p className="dw-notice">{t('dwConfirmNote',{count:unsavedRounds})}</p>}
     <form id={fieldId} className="draft-world-name" onSubmit={event => { event.preventDefault(); void submit('save'); }}>
       <label htmlFor={fieldId + '-name'}>世界名称</label>
       <Input id={fieldId + '-name'} value={name} disabled={locked} onChange={event => setName(event.target.value)} placeholder="未命名世界" />
     </form>
     {world && <ReadStatus {...directory} />}
     <ProposalSession key={world?.id ?? 'new'}>
-    <DraftStructure key={world?.id ?? 'new'} workspace={!archived && world?.status !== 'created'} notes={notes} worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
+    <DraftStructure previewTask={previewTask} key={world?.id ?? 'new'} workspace={!archived && world?.status !== 'created'} notes={notes} worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
       root={saved.detail} structure={structure} change={setStructure} hasChanges={hasStructureChanges} saving={busy}
       save={next => submit('structure', undefined, next)} restoreSaveFocus={() => {
         const target = saveRecovery.current ?? saveError.current;

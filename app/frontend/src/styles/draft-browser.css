@@ -2,7 +2,8 @@
   --page-measure: 1120px;
   --page-gutter: clamp(14px, 3.5cqi, 44px);
   grid-template-columns: minmax(0,1fr);
-  gap: 14px;
+  gap: 12px;
+  padding-top:clamp(16px,2cqi,30px);
 }
 .draft-workspace:has(.dw-browser) .draft-world-name { display:flex; align-items:center; gap:14px; max-width:none; }
 .draft-world-name label { flex:none; }
@@ -72,7 +73,7 @@
 .dw-edges { display:grid; gap:5px; padding-top:12px; border-top:1px solid var(--border); }
 .dw-edges button { text-align:left; justify-content:start; white-space:normal; height:auto; padding:6px 0; }
 .dw-progress { color:var(--muted-foreground); font-size:12px; justify-content:space-between; margin-bottom:10px; }
-.dw-sources .preference-row { min-width:0; max-width:100%; margin-left:auto; }
+.dw-sources .preference-row { padding:0; border:0; min-width:0; max-width:100%; margin-left:auto; }
 .dw-sources .settings-control { max-width:15rem; }
 .dw-sources { padding-top:10px; border-top:1px solid var(--border); }
 .dw-proposals { min-width:0; }
@@ -81,3 +82,18 @@
   .dw-split[data-peek=true] .dw-browser { display:none; }
   .dw-peek { max-height:68dvh; }
 }
+.dw-live { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.dw-live .dw-sources { border:0; padding-top:0; }
+.dw-progress > span { flex:1 1 10rem; }
+.dw-sources .preference-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.dw-sources .settings-control { width:auto; max-width:min(100%,15rem); }
+.dw-container .dw-split:focus-visible { outline:2px solid var(--ring); }
+.dw-notice { font-size:12px; color:var(--muted-foreground); text-wrap:pretty; }
+.dw-sources button[aria-pressed=true] { box-shadow:inset 0 -2px color-mix(in oklab,var(--foreground) 55%,transparent); }
+.dw-scroll tbody th button:first-child { width:100%; justify-content:flex-start; }
+.dw-scroll tbody th button:first-child:hover { background:transparent; }
+.dw-scroll tbody th button:first-child span { overflow-wrap:anywhere; }
+.dw-peek-head + h3 { font-size:19px; }
+.dw-peek h4 { font-weight:550; }
+.dw-live .dw-progress { min-height:28px; }
+.dw-sources .settings-control { overflow:hidden; }

@@ -16,7 +16,7 @@ const initial = { message: '', quotes: [] as Quote[], objectQuotes: [] as Direct
 export type ComposeTurn = { bodyEnabled?: boolean; materials?: CreationRequest['materials']; message: string; quotes: Quote[]; phase?: CreationRequest['phase']; authorizeWorld?: true;
   workbench?: true; fromComposer?: true; question?: { id: string; answers: QuestionAnswers } };
 type Pending = { revision?: boolean; session?: Extract<AgentAction, { type: 'session.create' }>; task: Extract<AgentAction, { type: 'task.compose' | 'task.world-agent' }>; turn?: ComposeTurn };
-export type CreationDraft = typeof initial & { reviewLimit?:number;search?: string; revisionDraft?: string; revisionKind?: 'entry' | 'body'; pending?: Pending; upload?: ChatUpload };
+export type CreationDraft = typeof initial & { previewTask?:string; reviewLimit?:number;search?: string; revisionDraft?: string; revisionKind?: 'entry' | 'body'; pending?: Pending; upload?: ChatUpload };
 
 export { chatWorld };
 
@@ -118,6 +118,7 @@ export function useCreationChat() {
         ? { search: undefined }
         : !pending.turn || pending.turn.fromComposer ? { message: '', quotes: [], objectQuotes: [],reviewLimit:undefined } : {};
       edit(worldId, { sessionId: pending.task.sessionId, ...clear,
+        ...(pending.task.type === 'task.compose' && pending.task.request.phase ? { previewTask:pending.task.id } : {}),
         ...(question ? { answers: { ...current.answers, [question.id]: { ...question.answers, submitted: true } } } : {}),
         pending: undefined, busy: false });
     } catch (error) {
