@@ -72,7 +72,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
   const { t } = useLanguage();
   type View = 'graph' | 'list' | 'table' | 'overview';
   const preference = 'worldforge.draft.view.' + worldId;
-  const [view, updateView] = useState<View>(() => {
+  const [selectedView, updateView] = useState<View>(() => {
     if (!workspace) return 'graph';
     try {
       const stored = worldId && localStorage.getItem(preference);
@@ -80,6 +80,9 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     } catch { /* Preferences are optional. */ }
     return 'table';
   });
+  // A world can change status while the same workbench tab remains mounted.
+  const view = workspace ? selectedView === 'overview' ? 'overview' : 'table'
+    : selectedView === 'list' ? 'list' : 'graph';
   function setView(next: View) {
     updateView(next);
     try { if (workspace && worldId) localStorage.setItem(preference, next); } catch { /* session only */ }
@@ -170,7 +173,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     status: stateLabel(row) ? t('dwPending') : t('dwSaved'), tone: stateLabel(row) ? 'pending' as const : undefined,
   }));
   const network = workspace && !relationData.loading && !relationData.failed && <DraftNetwork rows={browserRows}
-    source={t('dwDraft')} edit={locked ? undefined : (id,trigger)=>open('entries',trigger,id)}
+    edit={locked ? undefined : (id,trigger)=>open('entries',trigger,id)}
     edges={relationData.edges.map(({source,target,row,description})=>({source,target,id:row.id,title:row.title,description}))}/>;
   return <section className="draft-structure" aria-label="结构">
     <div className={workspace ? 'sr-only' : 'draft-structure-head'}><h2>结构</h2></div>
@@ -185,14 +188,18 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
           {workspace && <Button size="xs" variant={view === 'overview' ? 'secondary' : 'ghost'} aria-pressed={view === 'overview'} onClick={() => setView('overview')}>{t('dwOverview')}</Button>}
         </div>
       </div>
-      {view === 'table' && proposals.length > 0 && <div className="dw-sources">
+      {workspace && proposals.length > 0 && <div className="dw-sources">
         <Button size="sm" variant={!proposal ? 'secondary' : 'ghost'} aria-pressed={!proposal} onClick={() => choose('')}>{t('dwDraft')} · {browserRows.length}</Button>
         <Button size="sm" variant={proposal ? 'secondary' : 'ghost'} aria-pressed={!!proposal} onClick={() => choose(proposals.at(-1)?.id)}>{t('dwProposals')}</Button>
         {proposals.length > 1 && <SettingsSelect label={t('dwTasks')} value={proposal?.id ?? proposals.at(-1)!.id}
           options={proposals.map((item,i) => ({value:item.id,label:t('dwTurn',{n:i+1,title:item.title.slice(0,25)})}))} onChange={choose} />}
       </div>}
-      {relationData.failed && (view === 'graph' || workspace && (view === 'overview' || !proposal)) && <p role="alert">{t('dwRetry')} <Button size="xs" variant="outline" onClick={relationData.retry}>{t('retry')}</Button></p>}
-      {view === 'table' ? proposal ? <LiveProposal key={proposal.id} task={proposal} revision={revision} active={active}/> : <PeekBrowser network={network} label={t('dwRows')} rows={browserRows} locked={locked}
+      {relationData.failed && (view === 'graph' || workspace && !proposal) && <p role="alert">{t('dwRetry')} <Button size="xs" variant="outline" onClick={relationData.retry}>{t('retry')}</Button></p>}
+      {workspace ? proposal ? <LiveProposal key={proposal.id} task={proposal} revision={revision} active={active} overview={view === 'overview'}/> : <PeekBrowser network={network}
+        overview={view === 'overview' && <>
+          <strong>{t('dwTotals', { entries: browserRows.length, links: rows.length - browserRows.length })}</strong>
+          <p>{notes || t('dwNoRows')}</p>
+        </>} label={t('dwRows')} rows={browserRows} locked={locked}
         actions={<Button disabled={locked} size="sm" onClick={event => open('entries', event.currentTarget, newEntry)}><Plus/>{t('dwNew')}</Button>}
         links={id => relationData.edges.flatMap(edge => {
           const incoming = edge.target.includes(id);
@@ -206,17 +213,6 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
             {entries.some(entry => entry.id === id) && <Button asChild size="sm" variant="ghost"><a href={pathFor(worldId,'wiki',id)}>{t('dwViewWiki')}</a></Button>}
           </div>
         </>} />
-        : view === 'overview' ? <div className="dw-container"><div className="dw-split"><div className="dw-overview">
-          <strong>{t('dwTotals', { entries: browserRows.length, links: rows.length - browserRows.length })}</strong>
-          <p>{notes || t('dwNoRows')}</p>
-          {proposal?.conversation?.reply && <section>
-            <h4>{t('dwProposals')}</h4><p>{proposal.conversation.reply.blueprint}</p>
-            {proposal.conversation.reply.assessment?.established.map((item,i) => <p key={i}>{item}</p>)}
-            {proposal.conversation.reply.coverage !== undefined && <p>{t('dwMaterialInput',{size:proposal.conversation.reply.coverage,count:proposal.conversation.reply.batchCount ?? 0})}</p>}
-            <h4>{t('dwQuestions')}</h4>
-            {[...proposal.conversation.reply.assessment?.deferred ?? [],...proposal.conversation.reply.structure?.openQuestions ?? []].map((item,i) => <p key={i}>{item}</p>)}
-          </section>}
-        </div>{network}</div></div>
         : view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived} {...graphPositions}
         archived={archived} edit={(row, element) => {
           if (archived) window.location.hash = pathFor(worldId, 'wiki', row.id);

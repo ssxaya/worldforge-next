@@ -13,8 +13,8 @@ import { ReadStatus } from './live-workspace.tsx';
 
 export type PeekLink = { id: string; title: string; label: string; incoming: boolean };
 
-export function PeekBrowser({ network, rows, label, actions, locked, links, detail, empty }: {
-  network?: ReactNode; rows: BrowserRow[]; label: string; actions?: ReactNode; locked?: boolean; empty?: ReactNode;
+export function PeekBrowser({ overview, network, rows, label, actions, locked, links, detail, empty }: {
+  overview?: ReactNode; network?: ReactNode; rows: BrowserRow[]; label: string; actions?: ReactNode; locked?: boolean; empty?: ReactNode;
   links(id: string): PeekLink[];
   detail(id: string): ReactNode;
 }) {
@@ -23,13 +23,16 @@ export function PeekBrowser({ network, rows, label, actions, locked, links, deta
   const trigger = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<HTMLDivElement>(null);
-  const current = rows.find(row => row.id === path.at(-1));
+  const current = overview ? undefined : rows.find(row => row.id === path.at(-1));
   const restore = () => {
     setPath([]);
     requestAnimationFrame(() => (trigger.current?.isConnected ? trigger.current : origin.current)?.focus({preventScroll:true}));
   };
   useLayoutEffect(() => {
-    if (!current && path.length) restore();
+    if (!current && path.length) {
+      if (overview) setPath([]);
+      else restore();
+    }
     if (current && heading.current) {
       heading.current.parentElement!.scrollTop = 0;
       heading.current.focus({preventScroll:true});
@@ -39,8 +42,8 @@ export function PeekBrowser({ network, rows, label, actions, locked, links, deta
   const edges = current ? links(current.id) : [];
   return <div className="dw-container">
     <div className="dw-split" data-peek={!!current} ref={origin} tabIndex={-1}>
-      <DraftBrowser rows={rows} label={label} actions={actions} locked={locked} selected={current?.id} empty={empty}
-        open={(id, button) => { trigger.current = button; setPath([id]); }} />
+      {overview ? <div className="dw-overview">{overview}</div> : <DraftBrowser rows={rows} label={label} actions={actions} locked={locked} selected={current?.id} empty={empty}
+        open={(id, button) => { trigger.current = button; setPath([id]); }} />}
       {!current && network}
       {current && <aside className="dw-peek" aria-label={t('dwDetail')} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {

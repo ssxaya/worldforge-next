@@ -76,7 +76,7 @@ function PreviewDetail({task,revision,query,entryKey,active}:{
   return entry ? <CandidateBody task={task} entry={entry} revision={revision}/> : <p>{t('dwWait')}</p>;
 }
 
-export function LiveProposal({task,revision,active}: {task:AgentTask;revision:number;active:boolean}) {
+export function LiveProposal({task,revision,active,overview}: {overview:boolean;task:AgentTask;revision:number;active:boolean}) {
   const {t} = useLanguage();
   const [part,setPart] = useState<number>();
   const marker = task.creationPreview;
@@ -113,7 +113,7 @@ export function LiveProposal({task,revision,active}: {task:AgentTask;revision:nu
       </>}
     </div>}
     {query.current?.failed ? <p role="alert">{t('dwBlocked')} <Button size="xs" onClick={query.again}>{t('retry')}</Button></p> :
-      <ProposalBrowser key={batch ?? 'main'} task={task} revision={revision}
+      <ProposalBrowser overview={overview} key={batch ?? 'main'} task={task} revision={revision}
         snapshot={query.final ? undefined : structure}
         empty={query.final ? undefined : paused ? task.step : t('dwGenerating')}
         progress={query.final ? undefined : <span role="status">

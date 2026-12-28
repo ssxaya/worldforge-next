@@ -24,8 +24,8 @@ export function CandidateBody({task,entry,revision}: {task:AgentTask;entry:Candi
   </>;
 }
 
-export function ProposalBrowser({task, revision, snapshot, detail, progress, status, empty, batch, added, clearAdded}: {
-  task:AgentTask;revision:number;snapshot?:CreationStructure;detail?(key:string):ReactNode;
+export function ProposalBrowser({overview, task, revision, snapshot, detail, progress, status, empty, batch, added, clearAdded}: {
+  overview:boolean; task:AgentTask;revision:number;snapshot?:CreationStructure;detail?(key:string):ReactNode;
   progress?:ReactNode;status?(entry:Candidate):Pick<BrowserRow,'status'|'tone'>;empty?:ReactNode;batch?:number;added?:number;clearAdded?():void;
 }) {
   const {t} = useLanguage();
@@ -45,17 +45,28 @@ export function ProposalBrowser({task, revision, snapshot, detail, progress, sta
     const title = names.get(id);
     return title ? [{id,title,label:edge.title,incoming}] : [];
   });
+  const reply = !snapshot && task.conversation?.reply;
+  const questions = [...(reply ? reply.assessment?.deferred ?? [] : []), ...structure?.openQuestions ?? []];
   return <div className="dw-proposals">
     <div className="dw-progress">
       {progress ?? <span>{t('dwNotSaved')}{form && ' · ' + t('dwChanged')}</span>}
-      {!!added && <Button size="xs" variant="outline" onClick={event=>{
+      {!overview && !!added && <Button size="xs" variant="outline" onClick={event=>{
         const line = event.currentTarget.closest('.dw-proposals')?.querySelectorAll('tbody tr');
         line?.[Math.max(0,line.length-added)]?.scrollIntoView({block:'nearest'});
         clearAdded?.();
       }}>{t('dwAdded',{count:added})}</Button>}
       {editor && <Button size="sm" onClick={() => editor.open()}>{t('dwReview')}</Button>}
     </div>
-    <PeekBrowser label={t('dwProposals')} network={<DraftNetwork source={t('dwProposals')}
+    <PeekBrowser label={t('dwProposals')} overview={overview && <>
+      <strong>{t('dwTotals',{entries:rows.length,links:edges.length})}</strong>
+      {reply && <>
+        <p>{reply.blueprint}</p>
+        {reply.assessment?.established.map((item,i)=><p key={i}>{item}</p>)}
+        {reply.coverage !== undefined && <p>{t('dwMaterialInput',{size:reply.coverage,count:reply.batchCount ?? 0})}</p>}
+      </>}
+      {questions.length>0 && <section><h4>{t('dwQuestions')}</h4>
+        {questions.map((item,i)=><p key={i}>{item}</p>)}</section>}
+    </>} network={<DraftNetwork
       rows={rows.map(row=>({id:row.key,title:row.title,type:row.concept || t('dwKind')}))}
       edges={edges.map(({source,target,title})=>({source:[source],target:[target],title,
         description:(names.get(source) ?? source)+' → '+(names.get(target) ?? target)}))}/>} rows={rows.map(entry => {
