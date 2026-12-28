@@ -113,7 +113,7 @@ export function LiveProposal({task,revision,active,overview}: {overview:boolean;
       </>}
     </div>}
     {query.current?.failed ? <p role="alert">{t('dwBlocked')} <Button size="xs" onClick={query.again}>{t('retry')}</Button></p> :
-      <ProposalBrowser overview={overview} key={batch ?? 'main'} task={task} revision={revision}
+      <ProposalBrowser active={active} overview={overview} key={batch ?? 'main'} task={task} revision={revision}
         snapshot={query.final ? undefined : structure}
         empty={query.final ? undefined : paused ? task.step : t('dwGenerating')}
         progress={query.final ? undefined : <span role="status">

@@ -24,8 +24,8 @@ export function CandidateBody({task,entry,revision}: {task:AgentTask;entry:Candi
   </>;
 }
 
-export function ProposalBrowser({overview, task, revision, snapshot, detail, progress, status, empty, batch, added, clearAdded}: {
-  overview:boolean; task:AgentTask;revision:number;snapshot?:CreationStructure;detail?(key:string):ReactNode;
+export function ProposalBrowser({active, overview, task, revision, snapshot, detail, progress, status, empty, batch, added, clearAdded}: {
+  active:boolean; overview:boolean; task:AgentTask;revision:number;snapshot?:CreationStructure;detail?(key:string):ReactNode;
   progress?:ReactNode;status?(entry:Candidate):Pick<BrowserRow,'status'|'tone'>;empty?:ReactNode;batch?:number;added?:number;clearAdded?():void;
 }) {
   const {t} = useLanguage();
@@ -66,7 +66,7 @@ export function ProposalBrowser({overview, task, revision, snapshot, detail, pro
       </>}
       {questions.length>0 && <section><h4>{t('dwQuestions')}</h4>
         {questions.map((item,i)=><p key={i}>{item}</p>)}</section>}
-    </>} network={<DraftNetwork
+    </>} network={<DraftNetwork active={active}
       rows={rows.map(row=>({id:row.key,title:row.title,type:row.concept || t('dwKind')}))}
       edges={edges.map(({source,target,title})=>({source:[source],target:[target],title,
         description:(names.get(source) ?? source)+' → '+(names.get(target) ?? target)}))}/>} rows={rows.map(entry => {

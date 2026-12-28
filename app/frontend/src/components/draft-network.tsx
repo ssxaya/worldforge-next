@@ -1,31 +1,62 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Waypoints, Minus, Plus, Scan } from 'lucide-react';
+import { Maximize2, X, Play, Pause, Waypoints, Minus, Plus, Scan } from 'lucide-react';
 import { useLanguage } from '../language.tsx';
 import { networkLayout, nodeLimit, type NetworkEdge } from './draft-network-layout.ts';
 import { useDraftGraphDrag, type GraphBox } from './use-draft-graph-drag.ts';
 import { useNetworkCamera } from './use-network-camera.ts';
 import { Button } from './ui/button.tsx';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from './ui/dialog.tsx';
+import { networkCurve, useNetworkMotion } from './use-network-motion.ts';
 import '../styles/draft-network.css';
 
 type Props = {
+  active:boolean;
   rows: {id:string; title:string; type:string}[];
   edges: NetworkEdge[];
   edit?(id:string, trigger:HTMLElement | SVGElement):void;
 };
 
-export function DraftNetwork({rows, edges, edit}:Props) {
+type Positions = Map<string, Pick<GraphBox,'x'|'y'>>;
+
+export function DraftNetwork(props:Props) {
+  const {t}=useLanguage();
+  const [open,expand]=useState(false);
+  const [paused,pause]=useState(false);
+  const [positions,move]=useState<Positions>(new Map());
+  const available=!!(props.rows.length || props.edges.length);
+  useLayoutEffect(()=>{
+    if (!props.active || !available) expand(false);
+  },[props.active,available]);
+  if (!available) return null;
+  const shared={...props,positions,move,paused,pause,expand};
+  return <Dialog open={open && props.active} onOpenChange={expand}>
+    <NetworkPanel {...shared} large={false} active={props.active && !open}/>
+    <DialogContent className="dw-net-dialog" overlayClassName="dw-net-backdrop" showCloseButton={false}
+      aria-describedby={undefined} onCloseAutoFocus={event=>{if (!props.active) event.preventDefault();}}
+      onEscapeKeyDown={event=>{
+        // A focused node handles Escape itself, cancelling any active drag first.
+        if ((event.target as Element)?.closest?.('.dw-net-node')) event.preventDefault();
+      }}>
+      <DialogTitle className="sr-only">{t('dwMap')}</DialogTitle>
+      <NetworkPanel {...shared} large/>
+    </DialogContent>
+  </Dialog>;
+}
+
+function NetworkPanel({rows,edges,edit,active,large,positions,move,paused,pause,expand}:Props & {
+  large:boolean; positions:Positions; move:React.Dispatch<React.SetStateAction<Positions>>;
+  paused:boolean; pause(value:boolean):void; expand(value:boolean):void;
+}) {
   const {t} = useLanguage();
   const arrow = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const [large, expand] = useState(false);
+  const panel = useRef<HTMLElement>(null);
   const [highlight, focus] = useState<string>();
   const [activeEdge, selectEdge] = useState<number>();
-  const [positions, move] = useState(new Map<string, Pick<GraphBox,'x'|'y'>>());
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(()=>{
-    const container=button.current?.closest('section');
+    const container=panel.current;
     if (!large || !container) return;
-    const observer = new ResizeObserver(([entry])=>setNarrow(entry!.contentRect.width < 485));
+    const observer = new ResizeObserver(([entry])=>setNarrow(entry!.contentRect.width < 600));
     observer.observe(container);
     return ()=>observer.disconnect();
   },[large,!!(rows.length || edges.length)]);
@@ -36,11 +67,10 @@ export function DraftNetwork({rows, edges, edit}:Props) {
   })));
   const topology = JSON.stringify({ids:rows.map(r=>r.id),ends:edges.map(e=>[...e.source,...e.target])});
   const points = useMemo(()=>networkLayout(JSON.parse(topology)),[topology]);
-  if (!rows.length && !edges.length) return null;
   const types = [...new Set(rows.map(r=>r.type))];
   const byId = new Map(rows.map(row=>[row.id,row]));
   const placed:{x:number; y:number; half:number}[]=[];
-  const nodes = points.map(({id,x,y,degree})=>{
+  const nodes = points.map(({id,x,y,degree},index)=>{
     const row = byId.get(id)!;
     const shifted=positions.get(id);
     const box = drag.preview?.id === id ? drag.preview.box : {
@@ -48,8 +78,10 @@ export function DraftNetwork({rows, edges, edit}:Props) {
       y:shifted ? 8+shifted.y*(height-42) : 10+y*(height-68),width:26,height:26,
     };
     const cx=box.x+13, cy=box.y+13, radius=(large ? 6 : 4)+Math.min(6,Math.sqrt(degree)*2);
-    return {id,box,cx,cy,radius,row};
+    return {id,box,cx,cy,radius,row,index};
   });
+  useNetworkMotion(camera.canvas.ref,active && !paused && !drag.preview && !highlight && activeEdge===undefined,
+    nodes,topology,(large ? 4.2 : 2.5)/Math.max(1,camera.scale));
   const targets = new Map(nodes.map(n=>[n.id,n]));
   const pairs = new Set<string>();
   for (const edge of edges) for (const a of edge.source) {
@@ -61,13 +93,10 @@ export function DraftNetwork({rows, edges, edit}:Props) {
     return edge.target.flatMap(b=>{
       const end=targets.get(b);
       if (!end) return [];
-      const dx=end.cx-start.cx, dy=end.cy-start.cy, length=Math.max(1,Math.hypot(dx,dy));
-      const bend=pairs.has(JSON.stringify([b,a])) ? Math.min(32,length*.22) : 0;
-      const mx=(start.cx+end.cx)/2-dy*bend/length, my=(start.cy+end.cy)/2+dx*bend/length;
-      const inset=(end.radius+3)/Math.max(1,Math.hypot(end.cx-mx,end.cy-my));
-      const path = a===b ? `M${start.cx-6} ${start.cy-5} c-24 -25 36 -25 13 -2`
-        : `M${start.cx} ${start.cy} Q${mx} ${my} ${end.cx-(end.cx-mx)*inset} ${end.cy-(end.cy-my)*inset}`;
-      return <path key={JSON.stringify([i,a,b])} d={path} markerEnd={large ? 'url(#'+arrow+')' : undefined}
+      const reverse=pairs.has(JSON.stringify([b,a]));
+      const path=networkCurve(start,end,reverse);
+      return <path key={JSON.stringify([i,a,b])} d={path} data-rest={path} data-reverse={reverse}
+        data-from={start.index} data-to={end.index} markerEnd={large ? 'url(#'+arrow+')' : undefined}
         data-hot={activeEdge===i || highlight===a || highlight===b}><title>{edge.title} · {edge.description}</title></path>;
     });
   }));
@@ -93,6 +122,7 @@ export function DraftNetwork({rows, edges, edit}:Props) {
         onClick={event=>{ if (large) edit?.(id,event.currentTarget); }}
         onKeyDown={event=>{
           if (drag.keyDown(event,id,box)) return;
+          if (large && event.key==='Escape') { expand(false); return; }
           if (large && edit && (event.key==='Enter'||event.key===' ')) {
             event.preventDefault();
             edit(id,event.currentTarget);
@@ -106,24 +136,21 @@ export function DraftNetwork({rows, edges, edit}:Props) {
       </g>;
     })}
   </svg>;
-  function toggle() {
-    expand(!large); focus(undefined); selectEdge(undefined);
-    requestAnimationFrame(()=>button.current?.scrollIntoView({block:'nearest'}));
-  }
-  return <section className="dw-net" data-large={large} aria-label={t('dwMap')} onKeyDown={event=>{
-    if (large && !event.defaultPrevented && event.key==='Escape') {
-      event.preventDefault(); event.stopPropagation(); toggle(); button.current?.focus();
-    }
-  }}>
+  const title=<span><Waypoints size={16}/>{t('dwMap')}</span>;
+  const motionLabel=t(paused ? 'dwPlayNodes' : 'dwPauseNodes');
+  return <section ref={panel} className="dw-net" data-large={large} aria-label={t('dwMap')}>
     <div className="dw-net-head">
-      <button type="button" ref={button} aria-label={t(large?'dwFoldMap':'dwExpandMap')} aria-expanded={large} onClick={toggle}>
-        <span><Waypoints size={16}/>{t('dwMap')}</span>
-        {large ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
-      </button>
+      {large ? <div className="dw-net-caption">{title}</div> : <DialogTrigger asChild>
+        <button type="button" aria-label={t('dwExpandMap')}>{title}<Maximize2 size={15}/></button>
+      </DialogTrigger>}
       <div className="dw-net-zoom">
+        <Button size="icon-xs" variant="ghost" className="dw-net-motion" aria-label={motionLabel}
+          title={motionLabel} onClick={()=>pause(!paused)}>{paused ? <Play/> : <Pause/>}</Button>
         <Button size="icon-xs" variant="ghost" disabled={camera.scale<=.65} aria-label={t('dwZoomOut')} title={t('dwZoomOut')} onClick={()=>camera.zoom(.8)}><Minus/></Button>
         <Button size="icon-xs" variant="ghost" aria-label={t('dwFit')} title={t('dwFit')} onClick={()=>camera.fit(nodes)}><Scan/></Button>
         <Button size="icon-xs" variant="ghost" disabled={camera.scale>=4} aria-label={t('dwZoomIn')} title={t('dwZoomIn')} onClick={()=>camera.zoom(1.25)}><Plus/></Button>
+        {large && <Button size="icon-sm" variant="ghost" aria-label={t('dwFoldMap')} title={t('dwFoldMap')}
+          onClick={()=>expand(false)}><X/></Button>}
       </div>
     </div>
     {rows.length>nodeLimit && <small>{t('dwMapLimit',{count:nodeLimit})}</small>}

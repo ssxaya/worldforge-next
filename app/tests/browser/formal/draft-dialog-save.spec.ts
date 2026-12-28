@@ -47,6 +47,8 @@ test('the draft structure dialog saves edits and hides workflow fields from quic
   await expect(dialog.getByRole('combobox', { name: '终点' })).toHaveText('值夜人');
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await expect(edge).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button',{name:'展开关系图谱'})).toBeFocused();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: '管理字段' }).click();
   const fields = page.getByRole('dialog', { name: '管理字段' });
@@ -147,6 +149,7 @@ test('a rejected draft save keeps the edit and focuses the error', async ({ page
   await expect(error).toBeFocused();
   const saved = await state(request);
   expect(valuesFor(saved, saved.objects.find(object => object.id === entry)!, 'title')).toEqual(['旧塔']);
+  await page.getByRole('button',{name:'展开关系图谱'}).click();
   await page.getByRole('button', { name: '编辑 新塔', exact: true }).click();
   await expect(editor.getByLabel('条目名称')).toHaveValue('新塔');
 });

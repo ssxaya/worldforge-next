@@ -172,7 +172,7 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     links: relationData.loading || relationData.failed ? undefined : counts.get(row.id) ?? 0,
     status: stateLabel(row) ? t('dwPending') : t('dwSaved'), tone: stateLabel(row) ? 'pending' as const : undefined,
   }));
-  const network = workspace && !relationData.loading && !relationData.failed && <DraftNetwork rows={browserRows}
+  const network = workspace && !relationData.loading && !relationData.failed && <DraftNetwork active={active && !saving} rows={browserRows}
     edit={locked ? undefined : (id,trigger)=>open('entries',trigger,id)}
     edges={relationData.edges.map(({source,target,row,description})=>({source,target,id:row.id,title:row.title,description}))}/>;
   return <section className="draft-structure" aria-label="结构">

@@ -67,7 +67,10 @@ test('create a world with manual structure, save and resume old text and files, 
   const cards = page.getByRole('list', { name: '条目与关系列表' });
   await page.getByRole('button', { name: '概览', exact: true }).click();
   await page.getByRole('button', { name: '展开关系图谱' }).click();
-  await expect(page.getByRole('region',{name:'关系图谱'})).toContainText('守塔人 → 古塔');
+  const popup = page.getByRole('dialog',{name:'关系图谱'});
+  await expect(popup).toContainText('守塔人 → 古塔');
+  expect(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await popup.getByRole('button',{name:'收起关系图谱'}).click();
   await expect(page.getByRole('button', { name: '表格', exact: true })).toHaveAttribute('aria-pressed', 'false');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await openStructure.click();
