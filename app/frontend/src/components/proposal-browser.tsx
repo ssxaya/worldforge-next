@@ -55,7 +55,7 @@ export function ProposalBrowser({overview, task, revision, snapshot, detail, pro
         line?.[Math.max(0,line.length-added)]?.scrollIntoView({block:'nearest'});
         clearAdded?.();
       }}>{t('dwAdded',{count:added})}</Button>}
-      {editor && <Button size="sm" onClick={() => editor.open()}>{t('dwReview')}</Button>}
+      {editor && <Button size="sm" className="dw-review" onClick={() => editor.open()}><span>{t('dwReview')}</span></Button>}
     </div>
     <PeekBrowser label={t('dwProposals')} overview={overview && <>
       <strong>{t('dwTotals',{entries:rows.length,links:edges.length})}</strong>

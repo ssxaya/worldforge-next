@@ -149,6 +149,14 @@ test('live proposals follow checked snapshots, reconnect, revoke and hand off wi
   await expect(page.getByRole('button',{name:'审阅本轮'})).toBeVisible();
   await peek.getByRole('button',{name:'关闭详情'}).click();
   await expect(map.locator('.dw-net-node')).toHaveCount(2);
+  const filter=page.getByRole('combobox',{name:'按类型筛选'});
+  await filter.click();
+  await page.getByRole('option',{name:/建筑/}).click();
+  await expect(table.getByRole('rowheader')).toHaveCount(1);
+  await expect(table.getByRole('button',{name:'潮汐塔'})).toBeVisible();
+  await filter.click();
+  await page.getByRole('option',{name:/全部/}).click();
+  await expect(table.getByRole('rowheader')).toHaveCount(2);
   await page.getByRole('button',{name:'概览',exact:true}).click();
   await expect(map.locator('.dw-net-node')).toHaveCount(2);
   await expect(map).toContainText('夜港城');

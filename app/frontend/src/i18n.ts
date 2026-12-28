@@ -4,6 +4,8 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  dwFilter: "按类型筛选",
+  dwSummary: "摘要",
   dwZoomIn: "放大图谱",
   dwZoomOut: "缩小图谱",
   dwFit: "适应画布",
@@ -227,6 +229,8 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  dwFilter: "Filter by type",
+  dwSummary: "Summary",
   dwZoomIn: "Zoom in",
   dwZoomOut: "Zoom out",
   dwFit: "Fit to view",
