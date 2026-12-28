@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { countUsage } from './agent-log.ts';
 import type Database from 'better-sqlite3';
 import { AppError } from '../core/errors.ts';
 import type { SpaceIndex, Source, Section } from './space-index.ts';
@@ -26,6 +27,7 @@ export class SpaceVector {
     const { url, model, key } = this.service!;
     const client = new OpenAI({ apiKey: key, baseURL: url, timeout: 60000, maxRetries: 0, fetchOptions: { redirect: 'error' } });
     this.charge();
+    countUsage({vectorAttempts:1});
     try {
       const result = await client.embeddings.create({ model, input, encoding_format: 'float' }, { signal: this.signal });
       if (result.data.length !== input.length) throw new Error();

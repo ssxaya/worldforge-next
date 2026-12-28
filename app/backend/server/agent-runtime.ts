@@ -1,5 +1,6 @@
 import { taskTools, type TaskContext } from './agent-tools.ts';
-import { currentRun, logEvent, recordAgentRun } from './agent-log.ts';
+import { countUsage, currentRun, logEvent, recordAgentRun } from './agent-log.ts';
+import { inputUsage, measuredTokens } from './agent-usage.ts';
 import { Agent, Runner, ToolCallError, Usage, type AgentInputItem, type AgentOptions, type Model, type ModelRequest, type protocol } from '@openai/agents-core';
 import { AppError } from '../core/errors.ts';
 
@@ -75,6 +76,7 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
     const run = currentRun();
     if (run) {
       run.requests++;
+      countUsage(inputUsage(request));
       logEvent('request', { instructions: request.systemInstructions,
         input: typeof request.input === 'string' ? request.input : request.input.filter(item => item.type !== 'reasoning'),
         tools: request.tools.map(tool => tool.type === 'function' ? { name: tool.name, parameters: tool.parameters } : { type: tool.type }) });
@@ -84,6 +86,7 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
       for await (const event of model.getStreamedResponse(request)) {
         request.signal?.throwIfAborted();
         if (event.type === 'output_text_delta') {
+          if (run && event.delta) run.firstOutputMs ??= Math.max(0,Date.now()-Date.parse(run.startedAt));
           text += event.delta;
           if (text.length > maxOutput) throw new OutputLimitError();
           preview?.(text);
@@ -102,7 +105,12 @@ function guardedModel(model: Model, { beforeRequest, maxOutput = 32_000, maxCall
           if (run) {
             const output = event.response.output.filter(item => item.type !== 'reasoning');
             run.toolCalls += output.filter(item => item.type === 'function_call').length;
-            logEvent('response', { output, usage: event.response.usage });
+            const usage = event.response.usage;
+            const details = Array.isArray(usage.inputTokensDetails) ? usage.inputTokensDetails[0] : usage.inputTokensDetails;
+            const measured = measuredTokens(usage.inputTokens,usage.outputTokens,details?.cached_tokens || undefined);
+            countUsage({completed:1,toolCalls:output.filter(item=>item.type==='function_call').length,...measured});
+            run.firstOutputMs ??= Math.max(0,Date.now()-Date.parse(run.startedAt));
+            logEvent('response', { output, usage: measured.measured ? usage : null });
           }
           checkOutput(request, event.response.output, maxCalls, maxOutput, parallelReads);
           for (const item of event.response.output) {

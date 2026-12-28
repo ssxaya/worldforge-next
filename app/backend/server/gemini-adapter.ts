@@ -5,6 +5,7 @@ import { incompleteModelStream, modelFrames } from './model-stream.ts';
 
 type GeminiPart = Record<string, unknown> & { text?: string; thought?: boolean; functionCall?: { id?: string; name?: string; args?: object } };
 type GeminiFrame = {
+  usageMetadata?: {promptTokenCount:number;candidatesTokenCount:number;cachedContentTokenCount?:number;thoughtsTokenCount?:number};
   error?: unknown;
   promptFeedback?: { blockReason?: string };
   candidates?: { finishReason?: string; content?: { parts?: GeminiPart[] } }[];
@@ -58,7 +59,9 @@ export class GeminiAdapter implements ModelAdapter {
     };
     const parts: GeminiPart[] = [];
     let reason: string | undefined;
+    let totals:GeminiFrame['usageMetadata'];
     for await (const frame of modelFrames(url, { 'x-goog-api-key': this.config.apiKey }, body, signal, this.fetcher, hasGeminiProgress)) {
+      totals = frame.usageMetadata ?? totals;
       if (frame.error || frame.promptFeedback?.blockReason) throw new AppError('MODEL_PROVIDER', 'Gemini 未能完成本次请求。', 502);
       const candidate = frame.candidates?.[0];
       for (const part of candidate?.content?.parts ?? []) {
@@ -73,6 +76,8 @@ export class GeminiAdapter implements ModelAdapter {
     }
     if (!reason) incompleteModelStream();
     if (reason !== 'STOP') throw new AppError('MODEL_OUTPUT', 'Gemini 未完整生成可用回复，未应用任何修改。', 422);
-    yield { type: 'done', reason: parts.some(part => part.functionCall) ? 'tool_calls' : 'stop', continuation: { protocol: 'google', parts } };
+    const usage = totals && {input:totals.promptTokenCount,output:totals.candidatesTokenCount+(totals.thoughtsTokenCount??0),
+      cached:totals.cachedContentTokenCount};
+    yield { type: 'done', usage, reason: parts.some(part => part.functionCall) ? 'tool_calls' : 'stop', continuation: { protocol: 'google', parts } };
   }
 }

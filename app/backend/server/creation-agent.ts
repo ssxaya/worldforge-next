@@ -6,6 +6,7 @@ import { readsPerTurn, type SpaceReading } from './space-reading.ts';
 import { z } from 'zod';
 import type { CreationReply } from '../../contracts/creation-chat.ts';
 import { AppError } from '../core/errors.ts';
+import { countUsage } from './agent-log.ts';
 import { runAgent, type TaskAgent } from './agent-runtime.ts';
 import { batchInstructions, proposalParameters, type CreationBatches } from './creation-batches.ts';
 import { modelReplySchema } from './collaboration-schema.ts';
@@ -122,6 +123,7 @@ export async function askCreationAgent<Context>(adapter: Model, scope: CreationS
     let result = await runAgent(agent, input, batches ? 30 : reading ? 20 : 5, signal);
     if (phased && !validated && !correction && !batches?.repairSpent) {
       correction = true;
+      countUsage({corrections:1});
       result = await runAgent(agent, [...result.history, { role: 'user', content: promptText('creation.tools','agent124_1') }], 3, signal);
     }
     if (validated) return validated;

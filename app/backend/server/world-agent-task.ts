@@ -1,4 +1,5 @@
 import { promptText } from './prompts.ts';
+import { countUsage } from './agent-log.ts';
 import {runWorldReview,type ReviewNotes} from './world-review.ts';
 import { wikiAccess } from './wiki-agent.ts';
 import type { AgentTask, Requirement, Target } from '../../contracts/collaboration.ts';
@@ -168,6 +169,7 @@ export async function executeWorldAgentTask(work: WorldAgentWork, model: Creatio
     catch (error) {
       if (!(error instanceof AppError) || error.code !== 'MODEL_TOOL_UNSUPPORTED' || streamed || toolProgress?.calls ||
           work.request.searchOnly || work.request.sources.length || work.request.objects.length || restored.length || /检查|核对|一致性|原文|资料|写入|搜索|查找|条目|创建|修改|wiki/i.test(work.request.prompt)) throw error;
+      countUsage({fallbacks:1});
       update({ step: '当前模型只支持文字对话' });
       const plain = await askWorldAgent(adapter(), reader, access, work.request.prompt, signal, stream, { textOnly: true });
       reply = { ...plain, message: `当前模型连接不支持资料工具。\n\n${plain.message}` };

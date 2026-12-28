@@ -18,7 +18,7 @@ export interface ModelRequest {
 export type ModelEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; id: string; name: string; arguments: string }
-  | { type: 'done'; reason: string; continuation?: ModelContinuation };
+  | { type: 'done'; reason: string; continuation?: ModelContinuation; usage?: { input:number; output:number; cached?:number } };
 export interface ModelAdapter {
   stream(request: ModelRequest, signal?: AbortSignal): AsyncIterable<ModelEvent>;
 }
@@ -79,7 +79,7 @@ export function nativeModel(adapter: ModelAdapter): Model {
     });
     const calls = new Map<string, Extract<ModelEvent, { type: 'tool' }>>();
     let text = '';
-    let done: { reason: string; continuation?: ModelContinuation } | undefined;
+    let done: Extract<ModelEvent,{type:'done'}> | undefined;
     const itemId = randomUUID();
     for await (const event of adapter.stream({ messages: messagesFor(request), tools: tools.length ? tools : undefined }, request.signal)) {
       request.signal?.throwIfAborted();
@@ -102,6 +102,11 @@ export function nativeModel(adapter: ModelAdapter): Model {
         providerData: { worldforgeCallId: call.id, ...(done.continuation ? { worldforgeContinuation: done.continuation } : {}) } });
     }
     if (!output.length) throw invalid();
-    yield { type: 'response_done', response: { id: randomUUID(), output, usage: { requests: 1, inputTokens: 0, outputTokens: 0, totalTokens: 0 } } };
+    const valid = (n:unknown):n is number => typeof n==='number' && Number.isSafeInteger(n) && n>=0;
+    const totals = done.usage;
+    const known = totals && valid(totals.input) && valid(totals.output);
+    const inputTokens = known ? totals.input : 0, outputTokens = known ? totals.output : 0;
+    yield { type: 'response_done', response: { id: randomUUID(), output, usage: { requests: 1, inputTokens, outputTokens,
+      totalTokens:inputTokens+outputTokens, ...(known && valid(totals.cached) ? {inputTokensDetails:{cached_tokens:totals.cached}} : {}) } } };
   });
 }

@@ -1,4 +1,4 @@
-import { currentRun, logEvent } from './agent-log.ts';
+import { countUsage, currentRun, logEvent } from './agent-log.ts';
 import { _iterSSEMessages } from 'openai/core/streaming';
 import { AppError } from '../core/errors.ts';
 
@@ -60,6 +60,7 @@ export async function* modelConnection<T>(signal: AbortSignal | undefined, fetch
     requestSignal.throwIfAborted();
     const effort = wireEffort(init?.body);
     if (runLog) logEvent('effort', { request: runLog.requests, sent: effort ?? null });
+    countUsage({httpAttempts:1,bytesSent:typeof init?.body==='string' ? Buffer.byteLength(init.body) : 0});
     const response = await fetcher(url, { ...init, signal: requestSignal, redirect: 'error' });
     connected = true;
     if (runLog) runLog.httpStatus = response.status;

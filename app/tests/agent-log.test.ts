@@ -7,6 +7,8 @@ import { CreationModel } from '../backend/server/creation-model.ts';
 import { runTextAgent } from '../backend/server/agent-runtime.ts';
 import type { AgentTask } from '../contracts/collaboration.ts';
 import { agentLogSchema } from '../contracts/agent-log.ts';
+import Database from 'better-sqlite3';
+import { TaskUsage } from '../backend/server/agent-usage.ts';
 
 const settings = { provider: 'custom' as const, baseUrl: 'https://private.invalid', revision: 4,
   configured: true, model: 'fixture-model', usesApiKey: true };
@@ -29,6 +31,11 @@ test('concurrent SDK runs keep input, responses and failures scoped to the right
   for (const [i, id] of ids.entries()) {
     const run = full.runs.find(item => item.taskId === id)!;
     assert.equal(run.httpStatus, i ? 401 : 200);
+    assert.equal(run.usage?.httpAttempts,1);
+    assert.equal(run.usage?.failures,i);
+    assert.equal(run.usage?.inputTokens,null);
+    assert.equal(run.usage?.measured,0);
+    assert.ok(run.usage!.bytesSent>0);
     assert.equal(run.status, i ? 'failed' : 'completed');
     const end = run.details?.find(event => event.event === 'stream_end')?.data as { bytesReceived: number; elapsedMs: number };
     assert.equal(end.bytesReceived, run.bytesReceived);
@@ -41,6 +48,40 @@ test('concurrent SDK runs keep input, responses and failures scoped to the right
   assert.doesNotMatch(JSON.stringify(full), /private-|private[.]invalid/);
   assert.doesNotMatch(JSON.stringify(log.export('summary', [])), /system-text|prompt-|visible-reply|fixture-model|details/);
   assert.equal(new AgentLog().export('full', []).runs.length, 0);
+});
+
+test('native usage is cumulative per response, survives reopening and contains no prompt data', async () => {
+  const db = new Database(':memory:');
+  const log = new AgentLog(new TaskUsage(db));
+  const id = crypto.randomUUID();
+  let sent = 0;
+  try {
+    for (const provider of ['anthropic','google'] as const) {
+      const frames = provider==='anthropic' ? [
+        {type:'message_start',message:{usage:{input_tokens:10,cache_read_input_tokens:2,cache_creation_input_tokens:1}}},
+        {type:'content_block_start',index:0,content_block:{type:'text',text:'fixture-answer'}},
+        {type:'message_delta',delta:{},usage:{output_tokens:2}},
+        {type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:4}},{type:'message_stop'}
+      ] : [
+        {candidates:[{content:{parts:[{text:'fixture-answer'}]}}],usageMetadata:{promptTokenCount:7,candidatesTokenCount:1}},
+        {candidates:[{finishReason:'STOP'}],usageMetadata:{promptTokenCount:7,candidatesTokenCount:2,thoughtsTokenCount:1,cachedContentTokenCount:3}},
+      ];
+      const model = new CreationModel(undefined,undefined,async (_,init)=>{
+        sent += Buffer.byteLength(String(init?.body));
+        return new Response(frames.map(frame=>'data: '+JSON.stringify(frame)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+      });
+      model.update({provider,model:'fixture',apiKey:'fixture-secret',expectedRevision:0});
+      await log.scope(id,model.read(),()=>runTextAgent(model.adapter(),'test','fixture-system','fixture-question'));
+    }
+    log.redactTask(id);
+    const reopened = new Database(db.serialize());
+    try {
+      const usage = new TaskUsage(reopened).read(id)!;
+      assert.deepEqual([usage.requests,usage.completed,usage.httpAttempts,usage.measured,usage.bytesSent],[2,2,2,2,sent]);
+      assert.deepEqual([usage.inputTokens,usage.outputTokens,usage.cachedTokens],[20,7,5]);
+      assert.doesNotMatch(JSON.stringify(reopened.prepare('SELECT * FROM agent_usage').all()),/fixture/);
+    } finally {reopened.close();}
+  } finally {db.close();}
 });
 
 test('conversation export keeps all matching tasks and only their retained runs', async () => {

@@ -6,6 +6,7 @@ import { assertPreviewAccess, readMaterialBatch, readPreview } from './creation-
 import { compare, comparison, proposalState } from './conflicts.ts';
 import { taskOrigin } from './activity.ts';
 import { AgentLog } from './agent-log.ts';
+import { TaskUsage } from './agent-usage.ts';
 import { assistant, user } from '@openai/agents-core';
 import { EventEmitter } from 'node:events';
 import { ZodError } from 'zod';
@@ -34,7 +35,7 @@ import { assertUnclaimed, checkRework, prepareRework, reworkVersion, runRework }
 const terminal = new Set(['completed', 'cancelled', 'conflict', 'failed']);
 function fail(code: string, message: string, status = 409): never { throw new AppError(code, message, status); }
 export class Collaboration {
-  readonly log = new AgentLog();
+  readonly log: AgentLog;
   readonly events = new EventEmitter();
   private active = new Map<string, Promise<void>>();
   private modelCalls = new Map<string, AbortController>();
@@ -49,6 +50,7 @@ export class Collaboration {
     return withPrompts(this.prompts.pinned(task.promptVersion),work,used);
   }
   constructor(private db: Database.Database, private workspace: WorkspaceRepository, private onPhase?: (id: string, phase: string) => Promise<void>, readonly model = new CreationModel(), private prompts?:PromptStore) {
+    this.log = new AgentLog(new TaskUsage(db));
     db.transaction(() => {
       db.exec(`CREATE TABLE IF NOT EXISTS agent_meta(id INTEGER PRIMARY KEY CHECK(id=1), eventId INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_proposal_parts(task TEXT PRIMARY KEY, data TEXT NOT NULL);

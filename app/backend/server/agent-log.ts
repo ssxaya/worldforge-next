@@ -4,6 +4,8 @@ import { chatWorld, type AgentTask } from '../../contracts/collaboration.ts';
 import type { ModelSettings } from '../../contracts/creation-chat.ts';
 import { API_VERSION } from '../../contracts/api.ts';
 import { AppError } from '../core/errors.ts';
+import type { AgentUsage } from '../../contracts/agent-log.ts';
+import { addUsage, emptyUsage, type TaskUsage } from './agent-usage.ts';
 
 type Run = AgentLogExport['runs'][number];
 type Entry = { redacted?: boolean; run: Run; events: string[]; size: number };
@@ -20,6 +22,7 @@ function serialize(event: string, data: unknown) {
 }
 
 export class AgentLog {
+  constructor(readonly usage?:TaskUsage) {}
   private readonly startedAt = now();
   private readonly entries: Entry[] = [];
   private size = 0;
@@ -96,6 +99,8 @@ export class AgentLog {
       mode, apiVersion: API_VERSION, exportedAt: now(), startedAt: this.startedAt, droppedRuns: this.dropped,
       ...(conversation ? { conversation } : {}), totalTasks: matching.length,
       tasks: recent.map(t => ({
+        usage: this.usage?.read(t.id),
+        executionId: t.worldAgent?.executor === 'agents-sdk-v1' ? t.worldAgent.delegation?.executionId : undefined,
         id: t.id, sessionId: t.sessionId, status: t.status, version: t.version, createdAt: t.createdAt, updatedAt: t.updatedAt,
         kind: t.conversation ? 'creation' : t.worldAgent?.executor === 'typescript-check-v1' ? 'check' :
           t.worldAgent ? 'assistant' : t.checkEdit ? 'check-edit' : t.adoption ? 'adoption' : t.intent,
@@ -112,6 +117,13 @@ export class AgentLog {
 }
 
 export function currentRun() { return context.getStore()?.entry?.run; }
+export function countUsage(delta:Partial<AgentUsage>) {
+  const scope = context.getStore();
+  if (!scope) return;
+  const usage = scope.entry?.run.usage;
+  if (usage) addUsage(usage,delta);
+  if (scope.taskId) scope.log.usage?.add(scope.taskId,delta);
+}
 export function logEvent(event: string, data: unknown) {
   const scope = context.getStore();
   if (scope?.entry) scope.log.append(scope.entry, event, data);
@@ -122,7 +134,7 @@ export async function recordAgentRun<T>(agent: string, signal: AbortSignal | und
   if (!scope) return action();
   const { taskId, provider, revision } = scope;
   const run: Run = { taskId, provider, revision, agent, startedAt: now(), elapsedMs: 0, status: 'running',
-    requests: 0, bytesReceived: 0, toolCalls: 0, truncated: false };
+    requests: 0, bytesReceived: 0, toolCalls: 0, truncated: false, usage:emptyUsage() };
   const entry = scope.log.begin(run);
   return context.run({ ...scope, entry }, async () => {
     logEvent('model', scope.model);
@@ -134,6 +146,7 @@ export async function recordAgentRun<T>(agent: string, signal: AbortSignal | und
       run.errorCode = error instanceof AppError ? error.code : 'AGENT_ERROR';
       logEvent('error', error instanceof AppError ? { code: error.code, message: error.message } : { code: run.errorCode });
       run.status = signal?.aborted ? 'aborted' : 'failed';
+      countUsage(run.status==='aborted' ? {cancellations:1} : {failures:1,timeouts:Number(run.errorCode==='MODEL_TIMEOUT')});
       throw error;
     } finally { run.elapsedMs = Math.max(0, Date.now() - Date.parse(run.startedAt)); }
   });

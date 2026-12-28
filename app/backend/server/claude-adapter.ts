@@ -5,6 +5,8 @@ import { incompleteModelStream, modelFrames } from './model-stream.ts';
 
 type ClaudeBlock = Record<string, unknown> & { type: string; id?: string; name?: string; input?: object; text?: string; thinking?: string; signature?: string };
 type ClaudeFrame = {
+  message?: {usage?:{input_tokens?:number;cache_read_input_tokens?:number;cache_creation_input_tokens?:number}};
+  usage?: {output_tokens?:number};
   type: string;
   index?: number;
   content_block?: ClaudeBlock;
@@ -50,7 +52,10 @@ export class ClaudeAdapter implements ModelAdapter {
     const headers = { 'x-api-key': this.config.apiKey, 'anthropic-version': '2023-06-01' };
     const blocks = new Map<number, { content: ClaudeBlock; arguments: string }>();
     let reason: string | undefined;
+    let initial: NonNullable<ClaudeFrame['message']>['usage'], output:number|undefined;
     for await (const frame of modelFrames(url, headers, body, signal, this.fetcher, hasClaudeProgress)) {
+      if(frame.type==='message_start') initial=frame.message?.usage;
+      if(frame.type==='message_delta') output=frame.usage?.output_tokens ?? output;
       if (frame.type === 'error') throw new AppError('MODEL_PROVIDER', '模型服务报告执行失败。', 502);
       if (frame.type === 'message_delta') reason = frame.delta?.stop_reason ?? reason;
       if (frame.type === 'message_stop') {
@@ -59,7 +64,10 @@ export class ClaudeAdapter implements ModelAdapter {
           throw new AppError('MODEL_OUTPUT', 'Claude 未完整生成可用回复，未应用任何修改。', 422);
         }
         const parts = [...blocks.entries()].sort(([a], [b]) => a - b).map(([, block]) => block.content);
-        yield { type: 'done', reason: reason === 'tool_use' ? 'tool_calls' : 'stop', continuation: { protocol: 'anthropic', parts } };
+        const usage = initial?.input_tokens !== undefined && output !== undefined ?
+          {input:initial.input_tokens+(initial.cache_read_input_tokens??0)+(initial.cache_creation_input_tokens??0),
+            output,cached:initial.cache_read_input_tokens} : undefined;
+        yield { type: 'done', usage, reason: reason === 'tool_use' ? 'tool_calls' : 'stop', continuation: { protocol: 'anthropic', parts } };
         return;
       }
       if (typeof frame.index !== 'number') continue;

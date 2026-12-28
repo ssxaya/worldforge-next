@@ -5,12 +5,22 @@ export const agentLogRequest = z.strictObject({
   conversation: z.strictObject({ worldId: z.uuid(), sessionId: z.uuid(), taskId: z.uuid() }).optional(),
 });
 const count = z.number().int().nonnegative();
+export const usageSchema = z.object({
+  requests: count, httpAttempts: count, bytesSent: count, completed: count, vectorAttempts: count,
+  toolCalls: count, measured: count, inputTokens: count.nullable(), outputTokens: count.nullable(),
+  cachedTokens: count.nullable(), cacheMeasured: count, corrections: count, fallbacks: count,
+  instructionBytes: count, toolBytes: count, inputBytes: count, toolResultBytes: count, repeatedResultBytes: count,
+  failures: count, cancellations: count, timeouts: count,
+});
+export type AgentUsage = z.infer<typeof usageSchema>;
 const task = z.object({
+  usage: usageSchema.optional(), executionId: z.uuid().optional(),
   id: z.uuid(), sessionId: z.uuid(), status: z.string(), kind: z.string(), version: count,
   createdAt: z.string(), updatedAt: z.string(), retryable: z.boolean().optional(), hasError: z.boolean(),
   details: z.unknown().optional(),
 });
 const run = z.object({
+  usage: usageSchema.optional(), firstOutputMs: count.optional(),
   taskId: z.uuid().optional(), agent: z.string(), provider: z.string(), revision: count,
   startedAt: z.string(), elapsedMs: count, status: z.enum(['running', 'completed', 'failed', 'aborted']),
   requests: count, bytesReceived: count, httpStatus: count.optional(), toolCalls: count, errorCode: z.string().optional(),
