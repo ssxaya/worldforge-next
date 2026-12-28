@@ -34,11 +34,14 @@ test('the draft structure dialog saves edits and hides workflow fields from quic
   expect(record && valuesFor(saved, record, 'target')).toEqual([{ ref: keeper }]);
   expect(saved.definitions.filter(d => d.scope === worldId && d.marks.some(mark => mark === 'source' || mark === 'target'))).toHaveLength(4);
   await page.reload();
-  await page.getByRole('button', { name: '关系图', exact: true }).click();
-  const graph = page.getByRole('region', { name: '条目关系图' });
+  await page.getByRole('button', { name: '展开关系图谱', exact: true }).click();
+  const graph = page.getByRole('region', { name: '关系图谱' });
   const edge = graph.getByRole('button', { name: '编辑关系 登记：星塔 → 值夜人' });
   await expect(edge).toBeVisible();
-  await expect(edge.locator('path[marker-end]')).toHaveCount(1);
+  const arrows = graph.locator('path[marker-end]');
+  await expect(arrows).toHaveCount(2);
+  await expect(arrows.filter({hasText:'登记'})).toHaveCount(1);
+  await expect(arrows.filter({hasText:'驻守'})).toHaveCount(1);
   await edge.press('Enter');
   await expect(dialog.getByRole('combobox', { name: '起点' })).toHaveText('星塔');
   await expect(dialog.getByRole('combobox', { name: '终点' })).toHaveText('值夜人');
@@ -72,7 +75,7 @@ test('a relationship can be deleted from the draft without deleting either endpo
   const relation = newObject(await state(request), worldId, '值守', 'relation', [keeper], [tower]);
   await commit(request, relation.command);
   await page.goto(pageFor(worldId, 'create', 'draft'));
-  await page.getByRole('button', { name: '关系图', exact: true }).click();
+  await page.getByRole('button', { name: '展开关系图谱', exact: true }).click();
   const edge = page.getByRole('button', { name: /编辑关系 值守/ });
   const dialog = page.getByRole('dialog', { name: '编辑条目与关系' });
   const deleteButton = dialog.getByRole('button', { name: '删除关系', exact: true });
@@ -88,6 +91,7 @@ test('a relationship can be deleted from the draft without deleting either endpo
   await expect(edge).toHaveCount(0);
   await expect(page.getByRole('button', { name: '编辑条目与关系', exact: true })).toBeFocused();
   await page.reload();
+  await page.getByRole('button', { name: '展开关系图谱' }).click();
   await expect(page.getByRole('button', { name: '编辑 北塔' })).toBeVisible();
   await expect(page.getByRole('button', { name: '编辑 守塔人' })).toBeVisible();
   await expect(edge).toHaveCount(0);
@@ -133,7 +137,7 @@ test('a rejected draft save keeps the edit and focuses the error', async ({ page
     status: 422, json: { error: { code: 'INVALID_CHANGE', message: '条目名称不符合约束。' } },
   }), { times: 1 });
   await page.goto(pageFor(worldId, 'create', 'draft'));
-  await page.getByRole('button', { name: '关系图', exact: true }).click();
+  await page.getByRole('button', { name: '展开关系图谱', exact: true }).click();
   await page.getByRole('button', { name: '编辑 旧塔', exact: true }).click();
   const editor = page.getByRole('dialog', { name: '编辑条目与关系' });
   await editor.getByLabel('条目名称').fill('新塔');
@@ -147,8 +151,8 @@ test('a rejected draft save keeps the edit and focuses the error', async ({ page
   await expect(editor.getByLabel('条目名称')).toHaveValue('新塔');
 });
 
-test('multi-row draft graph, list and long field scopes stay readable at narrow widths', async ({ page, request }, testInfo) => {
-  const { worldId, command: create } = newWorld(await state(request), '群岛草案', '白塔');
+test('multi-row created world graph, list and long field scopes stay readable at narrow widths', async ({ page, request }, testInfo) => {
+  const { worldId, command: create } = newWorld(await state(request), '群岛草案', '白塔', undefined, 'created');
   await commit(request, create);
   const fieldName = 'ArchiveSection'.repeat(5);
   await commit(request, command(await state(request), worldId, ['global', worldId].map((scope, i) => ({
@@ -161,7 +165,6 @@ test('multi-row draft graph, list and long field scopes stay readable at narrow 
     await commit(request, newObject(await state(request), worldId, '负责守望灯塔的第' + i + j + '号议席', 'relation', [ids[i]!], [ids[j]!]).command);
   }
   await page.goto(pageFor(worldId, 'create', 'draft'));
-  await page.getByRole('button', { name: '关系图', exact: true }).click();
   const graph = page.getByRole('region', { name: '条目关系图' });
   await expect(graph.locator('.draft-graph-node')).toHaveCount(10);
   await expect(graph.locator('.draft-graph-line[marker-end]')).toHaveCount(4);

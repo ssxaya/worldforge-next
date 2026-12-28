@@ -1,13 +1,13 @@
-.draft-workspace:has(.dw-browser) {
+.draft-workspace:has(.dw-browser, .dw-overview) {
   --page-measure: 1120px;
   --page-gutter: clamp(14px, 3.5cqi, 44px);
   grid-template-columns: minmax(0,1fr);
   gap: 12px;
   padding-top:clamp(16px,2cqi,30px);
 }
-.draft-workspace:has(.dw-browser) .draft-world-name { display:flex; align-items:center; gap:14px; max-width:none; }
+.draft-workspace:has(.dw-browser, .dw-overview) .draft-world-name { display:flex; align-items:center; gap:14px; max-width:none; }
 .draft-world-name label { flex:none; }
-.draft-workspace:has(.dw-browser) .draft-foundation textarea { min-height: 60px; max-height: 9rem; }
+.draft-workspace:has(.dw-browser, .dw-overview) .draft-foundation textarea { min-height: 60px; max-height: 9rem; }
 .draft-workspace .draft-entries { min-width:0; grid-template-columns:minmax(0,1fr); gap:12px; }
 .draft-view-toggle { flex-wrap: wrap; }
 .dw-browser { min-width:0; container: draft-browser / inline-size; }
@@ -33,11 +33,12 @@
 .dw-scroll th button { padding:2px; height:auto; white-space:normal; text-align:left; font-weight:550; max-width:100%; }
 .dw-scroll th small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted-foreground); margin-left:26px; font-size:12px; }
 .dw-scroll th button svg, .dw-count, .dw-state { color:var(--muted-foreground); }
-.dw-type { --ink:#549878; display:inline-block; border-radius:5px; padding:2px 7px; background:color-mix(in srgb,var(--ink) 14%,transparent); color:color-mix(in srgb,var(--ink) 48%,var(--foreground)); font-size:12px; }
-.dw-type[data-color="1"] { --ink:#648cda; }
-.dw-type[data-color="2"] { --ink:#ad7cd2; }
-.dw-type[data-color="3"] { --ink:#cf8536; }
-.dw-type[data-color="4"] { --ink:#c96980; }
+.dw-type, .dw-net-node { --ink:#549878; }
+.dw-type { display:inline-block; border-radius:5px; padding:2px 7px; background:color-mix(in srgb,var(--ink) 14%,transparent); color:color-mix(in srgb,var(--ink) 48%,var(--foreground)); font-size:12px; }
+:is(.dw-type,.dw-net-node)[data-color="1"] { --ink:#648cda; }
+:is(.dw-type,.dw-net-node)[data-color="2"] { --ink:#ad7cd2; }
+:is(.dw-type,.dw-net-node)[data-color="3"] { --ink:#cf8536; }
+:is(.dw-type,.dw-net-node)[data-color="4"] { --ink:#c96980; }
 .dw-state, .dw-count { display:inline-flex; align-items:center; gap:6px; font-size:12px; }
 .dw-state::before { content:''; flex:none; width:6px; height:6px; border-radius:50%; background:var(--dot,#529b7b); }
 .dw-state[data-tone=pending] { --dot:#7195ce; }

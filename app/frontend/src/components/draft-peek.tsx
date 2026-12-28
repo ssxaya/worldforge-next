@@ -13,8 +13,8 @@ import { ReadStatus } from './live-workspace.tsx';
 
 export type PeekLink = { id: string; title: string; label: string; incoming: boolean };
 
-export function PeekBrowser({ rows, label, actions, locked, links, detail, empty }: {
-  rows: BrowserRow[]; label: string; actions?: ReactNode; locked?: boolean; empty?: ReactNode;
+export function PeekBrowser({ network, rows, label, actions, locked, links, detail, empty }: {
+  network?: ReactNode; rows: BrowserRow[]; label: string; actions?: ReactNode; locked?: boolean; empty?: ReactNode;
   links(id: string): PeekLink[];
   detail(id: string): ReactNode;
 }) {
@@ -41,6 +41,7 @@ export function PeekBrowser({ rows, label, actions, locked, links, detail, empty
     <div className="dw-split" data-peek={!!current} ref={origin} tabIndex={-1}>
       <DraftBrowser rows={rows} label={label} actions={actions} locked={locked} selected={current?.id} empty={empty}
         open={(id, button) => { trigger.current = button; setPath([id]); }} />
+      {!current && network}
       {current && <aside className="dw-peek" aria-label={t('dwDetail')} onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) {
           event.preventDefault(); event.stopPropagation(); restore();

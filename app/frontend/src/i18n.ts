@@ -4,6 +4,13 @@ export function loadLocale(storage:()=>Pick<Storage,'getItem'>=()=>window.localS
   try{return storage().getItem(localeKey)==='en'?'en':'zh-CN';}catch{return 'zh-CN';}
 }
 export const zh={
+  dwMap: "关系图谱",
+  dwExpandMap: "展开关系图谱",
+  dwFoldMap: "收起关系图谱",
+  dwMapLimit: "图中显示关联最多的 {count} 个条目",
+  dwMapEdit: "编辑 {title}",
+  dwMapEdge: "编辑关系 {title}：{ends}",
+  dwMapNoLinks: "还没有关系",
   dwConfirmWait: "本轮构思或写入尚未结束，请先在助手中核对进度。",
   dwConfirmNote: "还有 {count} 轮建议未采纳。确认创建只包含已保存内容和这次提交的手工修改。",
   dwMaterialInput: "已读 {size} 字符 · {count} 批资料",
@@ -217,6 +224,13 @@ export const zh={
 export type Message=keyof typeof zh;
 type Translation=string|{one:string;other:string};
 export const en:Partial<Record<Message,Translation>>={
+  dwMap: "Relationship map",
+  dwExpandMap: "Expand relationship map",
+  dwFoldMap: "Collapse relationship map",
+  dwMapLimit: "Showing the {count} most connected entries",
+  dwMapEdit: "Edit {title}",
+  dwMapEdge: "Edit relationship {title}: {ends}",
+  dwMapNoLinks: "No relationships yet",
   dwConfirmWait: "Review the pending generation or write before creating this world.",
   dwConfirmNote: "{count} rounds of suggestions remain. Creation includes saved content and your manual edits only.",
   dwMaterialInput: "{size} characters read · {count} batches",

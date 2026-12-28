@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { AgentTask } from '../../../contracts/collaboration.ts';
 import type { CreationStructure } from '../../../contracts/creation-chat.ts';
 import { useLanguage } from '../language.tsx';
+import { DraftNetwork } from './draft-network.tsx';
 import { Basis } from './creation-proposal.tsx';
 import { DraftProperties, PeekBrowser, StoredContent } from './draft-peek.tsx';
 import { useProposalSession } from './proposal-session.tsx';
@@ -54,7 +55,10 @@ export function ProposalBrowser({task, revision, snapshot, detail, progress, sta
       }}>{t('dwAdded',{count:added})}</Button>}
       {editor && <Button size="sm" onClick={() => editor.open()}>{t('dwReview')}</Button>}
     </div>
-    <PeekBrowser label={t('dwProposals')} rows={rows.map(entry => {
+    <PeekBrowser label={t('dwProposals')} network={<DraftNetwork source={t('dwProposals')}
+      rows={rows.map(row=>({id:row.key,title:row.title,type:row.concept || t('dwKind')}))}
+      edges={edges.map(({source,target,title})=>({source:[source],target:[target],title,
+        description:(names.get(source) ?? source)+' → '+(names.get(target) ?? target)}))}/>} rows={rows.map(entry => {
       const edited = form && JSON.stringify(entries.get(entry.key)) !== JSON.stringify(entry);
       const warn = entry.basis?.kind === 'candidate' && !!entry.basis.excerpt;
       return {id:entry.key,title:entry.title,type:entry.concept || t('dwKind'),links:related(entry.key).length,
