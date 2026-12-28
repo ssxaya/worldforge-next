@@ -1,3 +1,4 @@
+import { useProposalSession } from './proposal-session.tsx';
 import {useLanguage} from '../language.tsx';
 import { BookOpen, ChevronDown, ChevronUp, FileText, Network } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog.tsx';
@@ -17,7 +18,7 @@ import { ReworkPanel } from './rework-panel.tsx';
 
 const empty: CreationStructure = { entries: [], relations: [] };
 
-function Basis({ value, quotes }: { value?: CreationBasis; quotes: SourceQuote[] }) {
+export function Basis({ value, quotes }: { value?: CreationBasis; quotes: SourceQuote[] }) {
   if (!value) return null;
   if (value.kind === 'candidate') return value.excerpt
     ? <small>引文未核实 · 模型提供的文字「{value.excerpt}」</small> : <small>创作候选</small>;
@@ -114,8 +115,23 @@ function ProposalEditor({ task, onAdopt, batch, versionId }: { task: AgentTask; 
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const pane = useRef<HTMLDivElement>(null);
-  const [blueprint, setBlueprint] = useState(reply.blueprint ?? '');
-  const [structure, setStructure] = useState(reply.structure ?? empty);
+  const session = useProposalSession();
+  const editorId = task.id + ':' + (batch ?? 'all');
+  const version = editorId + ':' + (versionId ?? '');
+  const [local, setLocal] = useState({blueprint:reply.blueprint ?? '', structure:reply.structure ?? empty});
+  const form = session?.forms.get(version) ?? local;
+  const {blueprint, structure} = form;
+  function update(next:typeof form) {
+    if (session) session.update(version,next); else setLocal(next);
+  }
+  const setBlueprint = (value:string) => update({...form,blueprint:value});
+  const setStructure = (change:(old:CreationStructure)=>CreationStructure) => update({...form,structure:change(structure)});
+  const target = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!session) return;
+    session.register(editorId,{version,original:local,open(key) { target.current = key; setOpen(true); }});
+    return () => { session.register(editorId); };
+  }, [session?.register,editorId,version,local]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef<Extract<AgentAction, { type: 'task.adopt' }> | undefined>(undefined);
@@ -156,7 +172,12 @@ function ProposalEditor({ task, onAdopt, batch, versionId }: { task: AgentTask; 
   const manual = blueprint !== (reply.blueprint ?? '') || JSON.stringify(structure) !== JSON.stringify(reply.structure ?? empty);
   return <Dialog open={open} onOpenChange={next => { if (!busy) { setOpen(next); setActive(0); } }}>
     <DialogTrigger asChild><Button className="justify-self-start" variant="outline" size="sm">编辑并采纳建议</Button></DialogTrigger>
-    <DialogContent className="proposal-dialog" aria-describedby={undefined} showCloseButton={!busy}>
+    <DialogContent onOpenAutoFocus={event => {
+      if (!target.current) return;
+      const index = structure.entries.findIndex(entry => entry.key === target.current);
+      target.current = undefined;
+      if (index >= 0) { event.preventDefault(); jump(index + Number(showBlueprint)); }
+    }} className="proposal-dialog" aria-describedby={undefined} showCloseButton={!busy}>
       <DialogHeader><DialogTitle>编辑并采纳建议{batch !== undefined && ' · 第 ' + (batch + 1) + ' 批'}</DialogTitle></DialogHeader>
       <form className="proposal-layout" onSubmit={event => { event.preventDefault(); void apply(); }}>
         <nav aria-label="建议目录">

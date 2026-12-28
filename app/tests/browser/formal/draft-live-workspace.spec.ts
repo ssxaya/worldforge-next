@@ -12,6 +12,14 @@ test('draft table searches locally and remembers the chosen view per world', asy
   await page.goto(pageFor(worldId, 'create', 'draft'));
   const table = page.getByRole('table', {name:'草案条目'});
   await expect(table.getByRole('row', {name:/灯塔/})).toContainText('1');
+  const row = table.getByRole('button',{name:'灯塔'});
+  await row.press('Enter');
+  const peek = page.getByRole('complementary',{name:'条目详情'});
+  await expect(peek.getByRole('heading',{name:'灯塔'})).toBeVisible();
+  await peek.getByRole('button',{name:/驻守.*守夜人/}).click();
+  await expect(peek.getByRole('heading',{name:'守夜人'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row).toBeFocused();
   await page.getByRole('searchbox', {name:'搜索名称或类型'}).fill('灯');
   await expect(table.getByRole('rowheader')).toHaveCount(1);
   await page.getByRole('button', { name:'概览', exact:true }).click();

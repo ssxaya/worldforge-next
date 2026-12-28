@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { DraftBrowser } from './draft-browser.tsx';
+import { PeekBrowser, StoredContent } from './draft-peek.tsx';
+import { ProposalBrowser } from './proposal-browser.tsx';
+import { useLiveCollaboration } from '../hooks/use-collaboration.ts';
 import { useLanguage } from '../language.tsx';
 import { BookOpen, Link2, Plus, X } from 'lucide-react';
 import { renameObject, titleOf, type DraftFieldChange, type DraftStructureChanges, type DraftStructureItem } from '../../../client/wiki.ts';
@@ -148,6 +150,16 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
     </>;
   };
   const title = (row: Row) => row.staged ? row.title : <a href={pathFor(worldId, 'wiki', row.id)}>{row.title}</a>;
+  const { view: live } = useLiveCollaboration();
+  const [choice, choose] = useState<string>();
+  const tasks = live?.tasks ?? [];
+  const proposals = workspace ? tasks.filter(task => task.conversation?.worldId === worldId &&
+    task.conversation.phase && !task.adoption && !task.rework && task.status === 'completed' &&
+    task.conversation.reply?.structure?.entries.length &&
+    (task.conversation.mode === 'suggest' || task.conversation.reply?.reviewNotes?.length) &&
+    !tasks.some(write => write.adoption?.proposalId === task.id && write.adoption.batch === undefined &&
+      !['failed','cancelled','conflict'].includes(write.status))) : [];
+  const proposal = choice === '' ? undefined : proposals.find(task => task.id === choice) ?? proposals.at(-1);
   const counts = new Map<string, number>();
   for (const edge of relationData.edges) for (const id of new Set([...edge.source, ...edge.target])) counts.set(id, (counts.get(id) ?? 0) + 1);
   const browserRows = relationData.entries.map(row => ({
@@ -168,13 +180,36 @@ export function DraftStructure({ worldId, revision, active, entries, root, struc
           {workspace && <Button size="xs" variant={view === 'overview' ? 'secondary' : 'ghost'} aria-pressed={view === 'overview'} onClick={() => setView('overview')}>{t('dwOverview')}</Button>}
         </div>
       </div>
+      {view === 'table' && proposals.length > 0 && <div className="dw-sources">
+        <Button size="sm" variant={!proposal ? 'secondary' : 'ghost'} aria-pressed={!proposal} onClick={() => choose('')}>{t('dwDraft')} · {browserRows.length}</Button>
+        <Button size="sm" variant={proposal ? 'secondary' : 'ghost'} aria-pressed={!!proposal} onClick={() => choose(undefined)}>{t('dwProposals')}</Button>
+        {proposals.length > 1 && <SettingsSelect label={t('dwTasks')} value={proposal?.id ?? proposals.at(-1)!.id}
+          options={proposals.map((item,i) => ({value:item.id,label:t('dwTurn',{n:i+1,title:item.title.slice(0,25)})}))} onChange={choose} />}
+      </div>}
       {relationData.failed && (view === 'graph' || view === 'table') && <p role="alert">{t('dwRetry')} <Button size="xs" variant="outline" onClick={relationData.retry}>{t('retry')}</Button></p>}
-      {view === 'table' ? <DraftBrowser label={t('dwRows')} rows={browserRows} locked={locked}
+      {view === 'table' ? proposal ? <ProposalBrowser key={proposal.id} task={proposal} revision={revision}/> : <PeekBrowser label={t('dwRows')} rows={browserRows} locked={locked}
         actions={<Button disabled={locked} size="sm" onClick={event => open('entries', event.currentTarget, newEntry)}><Plus/>{t('dwNew')}</Button>}
-        open={(id, element) => open('entries', element, id)} />
+        links={id => relationData.edges.flatMap(edge => {
+          const incoming = edge.target.includes(id);
+          return (incoming ? edge.source : edge.source.includes(id) ? edge.target : []).flatMap(other =>
+            names.has(other) ? [{id:other,title:names.get(other)!,label:edge.row.title,incoming}] : []);
+        })}
+        detail={id => <>
+          <StoredContent worldId={worldId} id={id} revision={revision} root={root} changes={structure}/>
+          <div className="live-actions">
+            <Button variant="outline" size="sm" disabled={locked} onClick={event => open('entries',event.currentTarget,id)}>{t('dwEditDraft')}</Button>
+            {entries.some(entry => entry.id === id) && <Button asChild size="sm" variant="ghost"><a href={pathFor(worldId,'wiki',id)}>{t('dwViewWiki')}</a></Button>}
+          </div>
+        </>} />
         : view === 'overview' ? <div className="dw-overview">
           <strong>{t('dwTotals', { entries: browserRows.length, links: rows.length - browserRows.length })}</strong>
           <p>{notes || t('dwNoRows')}</p>
+          {proposal?.conversation?.reply && <section>
+            <h4>{t('dwProposals')}</h4><p>{proposal.conversation.reply.blueprint}</p>
+            {proposal.conversation.reply.assessment?.established.map((item,i) => <p key={i}>{item}</p>)}
+            <h4>{t('dwQuestions')}</h4>
+            {[...proposal.conversation.reply.assessment?.deferred ?? [],...proposal.conversation.reply.structure?.openQuestions ?? []].map((item,i) => <p key={i}>{item}</p>)}
+          </section>}
         </div>
         : view === 'graph' ? <DraftRelationshipGraph data={relationData} typeLabel={typeLabel} locked={locked && !archived} {...graphPositions}
         archived={archived} edit={(row, element) => {

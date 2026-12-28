@@ -18,6 +18,7 @@ import { fileLabel, ReadStatus } from './live-workspace.tsx';
 import { Page, ResourceRow } from './workspace-pages.tsx';
 import { IdeationStart, type IdeationMode } from './ideation-start.tsx';
 import { DraftSuggestions } from './live-collaboration.tsx';
+import { ProposalSession } from './proposal-session.tsx';
 import { DraftStructure } from './draft-structure.tsx';
 import { CallLimit } from './call-limit.tsx';
 import { SettingsSelect } from './settings-select.tsx';
@@ -278,6 +279,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       <Input id={fieldId + '-name'} value={name} disabled={locked} onChange={event => setName(event.target.value)} placeholder="未命名世界" />
     </form>
     {world && <ReadStatus {...directory} />}
+    <ProposalSession key={world?.id ?? 'new'}>
     <DraftStructure key={world?.id ?? 'new'} workspace={!archived && world?.status !== 'created'} notes={notes} worldId={world?.id ?? ''} revision={revision} active={active} entries={directory.data?.entries ?? []}
       root={saved.detail} structure={structure} change={setStructure} hasChanges={hasStructureChanges} saving={busy}
       save={next => submit('structure', undefined, next)} restoreSaveFocus={() => {
@@ -294,6 +296,7 @@ const WorldFormFields = forwardRef<DirtyHandle, WorldFormProps & { initial?: Blu
       </div>
     </DraftStructure>
     {world && !archived && <DraftSuggestions worldId={world.id} onAdopt={openAssistant} />}
+    </ProposalSession>
     <Dialog open={active && launchStep === 'materials'} onOpenChange={open => { if (!open) changeLaunchStep(); }}>
       <DialogContent className="ideation-prep" aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); restoreLaunchFocus(); }}>
         <DialogHeader><DialogTitle>构思材料</DialogTitle></DialogHeader>
