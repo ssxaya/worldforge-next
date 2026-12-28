@@ -151,6 +151,7 @@ async function executeAgent(options: TaskAgent, input: string | AgentInputItem[]
       } catch (error) { lifetime.abort(); throw error; }
     })();
     const [streamed, outcome] = await Promise.allSettled([receive, result.completed]);
+    if (result.failureStage) logEvent('failure_stage', result.failureStage);
     if (streamed.status === 'rejected') throw streamed.reason;
     if (outcome.status === 'rejected') throw outcome.reason;
     signal?.throwIfAborted();

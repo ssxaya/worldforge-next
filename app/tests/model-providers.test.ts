@@ -186,6 +186,25 @@ for (const provider of Object.keys(provided) as (keyof typeof provided)[]) {
   });
 }
 
+for (const failure of ['cancelled','truncated','rate-limited'] as const) {
+  test('Responses stops before tool dispatch on '+failure,async()=>{
+    let calls=0, reads=0;
+    const api=new CreationModel(undefined,undefined,async()=>{
+      calls++;
+      if(failure==='rate-limited') return new Response('busy',{status:429,headers:{'retry-after':'0'}});
+      const item={type:'function_call',id:'fc_1',call_id:'call_1',name:'read_world',arguments:'{}',status:'completed'};
+      return failure==='cancelled' ?
+        sse({type:'response.completed',response:{id:'resp_1',status:'cancelled',output:[item]}}) :
+        sse({type:'response.output_item.added',item},{type:'response.function_call_arguments.delta',delta:'{'});
+    });
+    api.update({provider:'openai',model:'gpt-fixture',apiKey:'fixture-key',expectedRevision:0});
+    await assert.rejects(runComposition(api,()=>{reads++;}), (e:unknown)=>
+      e instanceof Error && 'code' in e && (failure==='rate-limited' ? e.code==='MODEL_HTTP' : String(e.code).startsWith('MODEL_')));
+    assert.equal(calls,1);
+    assert.equal(reads,0);
+  });
+}
+
 test('OpenAI Responses replays finalized tool and encrypted reasoning items without stored responses', async () => {
   const reasoning = { type: 'reasoning', id: 'rs_fixture', summary: [], encrypted_content: 'private-fixture-continuation' };
   const read = { type: 'function_call', id: 'fc_read', call_id: 'call_read', name: 'read_world', arguments: '{}', status: 'completed' };
