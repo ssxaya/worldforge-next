@@ -1211,6 +1211,47 @@ test('换名和材料顺序复验空白创意与成熟稿，允许创作但只�
 });
 
 const fogStory = '雾港每晚封港。守灯人敲完三声钟，最后一艘船才能离港。去年冬天，钟只响了两声，那艘船一直留到了春天。';
+for (const mode of ['skeleton', 'single', 'frame'] as const) test('首次构思按真实批次交付 · '+mode, async () => {
+  const f = fixture();
+  try {
+    const start = f.prepare('suggest');
+    const revision = f.repo.read().revision;
+    const entry = {key:'port',title:'雾港',concept:'地点',basis:{kind:'idea',excerpt:fogStory},
+      fields:[{name:'封港时间',value:'每晚'}]};
+    const final = {message:'已整理',blueprint:fogStory,more:false,assessment:{established:['封港'],deferred:[]},
+      structure:{entries:[{...entry,body:'雾港每晚封港。'}],relations:[]}};
+    f.model.adapter = () => nativeModel({async *stream(request) {
+      const n = f.model.requests.push(request);
+      const firstBatch = mode==='skeleton' && n===2;
+      const payload = firstBatch ? {message:'雾港',more:true,structure:{entries:[entry],relations:[]}} : final;
+      yield {type:'tool',id:'draft'+n,name:n===1?'read_world':'suggest_blueprint',arguments:n===1?'{}':JSON.stringify(payload)};
+      yield {type:'done',reason:'tool_calls'};
+    }});
+    f.service.action({...start,request:{...start.request,prompt:fogStory,phase:'foundation',bodyEnabled:mode!=='frame'}});
+    const result = await f.wait(start.id,t=>['completed','failed'].includes(t.status));
+    assert.equal(result.status,'completed',result.error);
+    const system = f.model.requests[0]!.messages[0]!.content;
+    assert.match(system,/提问也先整体后细节/);
+    if (mode==='frame') {
+      assert.match(system,/仅搭框架/);
+      assert.doesNotMatch(system,/首批骨架/);
+    } else {
+      assert.match(system,/首批骨架.*more=true.*原 key.*完整条目.*bodyPatches/);
+      assert.match(system,/一次交齐/);
+    }
+    assert.equal(f.model.requests.length,mode==='skeleton'?3:2);
+    if (mode==='skeleton') {
+      const feedback = f.model.requests[2]!.messages.filter(m=>m.role==='tool').at(-1)!.content;
+      assert.match(feedback,/已保存编号 port.*原 key.*完整条目/);
+      assert.doesNotMatch(feedback,/只提交新增项/);
+    }
+    assert.deepEqual(result.conversation!.reply!.structure!.entries,mode==='frame'?[entry]:final.structure.entries);
+    assert.equal(result.conversation!.reply!.reviewNotes,undefined);
+    assert.equal(f.repo.read().revision,revision);
+    assert.equal(f.db.prepare('SELECT count(*) FROM agent_proposal_parts WHERE task=?').pluck().get(start.id),0);
+  } finally {await f.close();}
+});
+
 for(const quoted of [true,false]) test('仅整理与全部授权并存时核对新正文，原文直引 '+quoted,async()=>{
   const f=fixture();
   try {
@@ -1325,7 +1366,8 @@ test('两个会话跨重启使用各自的开场、共用段与续编指令',asy
     function edit(tag:string){
       const {token,defaults}=store.read();
       store.change({token,changes:{
-        'creation.foundation':{...defaults['creation.foundation'],goal:'首轮'+tag,opening:'开场'+tag},
+        'creation.foundation':{...defaults['creation.foundation'],goal:'首轮'+tag,opening:'开场'+tag,body:'自定义正文'+tag},
+        'creation.batches':{...defaults['creation.batches'],instructions:'分批'+tag},
         'creation.shared':{...defaults['creation.shared'],assessment:'共用'+tag},
         'creation.refine':{goal:'续编'+tag},
       }},true);
@@ -1357,7 +1399,9 @@ test('两个会话跨重启使用各自的开场、共用段与续编指令',asy
       const tag=messages.find(m=>m.role==='user')!.content.at(-1);
       const system=messages[0]!.content;
       assert.match(system,new RegExp('共用'+tag+'.*首轮'+tag));
-      assert.doesNotMatch(system,/For foundation|续编[甲乙]|Include assessment|先整体后细节/);
+      assert.match(system,new RegExp('自定义正文'+tag));
+      assert.match(system,new RegExp('分批'+tag));
+      assert.doesNotMatch(system,/For foundation|续编[甲乙]|Include assessment|先整体后细节|首批骨架/);
     }
     const refine=f.prepare('suggest');
     f.service.action({...refine,request:{...refine.request,phase:'refine'}});
@@ -1366,7 +1410,7 @@ test('两个会话跨重启使用各自的开场、共用段与续编指令',asy
     await f.wait(refine.id,t=>t.status==='completed');
     const text=JSON.stringify(f.model.requests.at(-1)!.messages);
     assert.match(text,/续编乙/);
-    assert.doesNotMatch(text,/开场甲|首轮[甲乙]/);
+    assert.doesNotMatch(text,/开场甲|首轮[甲乙]|自定义正文|首批骨架/);
   }finally{await f.close();rmSync(dir,{recursive:true,force:true});}
 });
 

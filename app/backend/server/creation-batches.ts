@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { creationStructureSchema, proposalStructureSchema } from '../core/authorization.ts';
 import { AppError } from '../core/errors.ts';
+import { canonical } from '../core/model.ts';
 import { modelReplySchema, proposalSchema } from './collaboration-schema.ts';
 import type { CreationReply, CreationStructure } from '../../contracts/creation-chat.ts';
 
@@ -240,6 +241,10 @@ export class CreationBatches {
         if (!item.success) { errors.push(explain(item.error,raw,path)+(key ? ' (key='+key+')' : '')); continue; }
         const entry = item.data;
         const old = combined.entries.find(e=>e.key===entry.key);
+        if (this.bodies && old && old.existingId!==entry.existingId) {
+          errors.push(path+'.existingId '+promptText('creation.validation','work122_0'));
+          continue;
+        }
         if (!old && combined.entries.length>=120) {
           missing.delete(entry.key);
           warnings.add(promptText('creation.batches','batches224_0'));
@@ -253,6 +258,22 @@ export class CreationBatches {
         try { validateRow(entry); }
         catch (error) { errors.push(path+' ('+entry.key+') '+reason(error)); continue; }
         if(this.bodies && !entry.existingId) {
+          // Body updates can omit skeleton fields. A row has a single basis.
+          if (old?.fields?.some(field=>!entry.fields?.some(next=>next.name===field.name))) {
+            if (canonical(old.basis)!==canonical(entry.basis)) {
+              errors.push(path+'.basis '+promptText('creation.validation','work132_0'));
+              continue;
+            }
+            const byName=new Map(old.fields.map(field=>[field.name,field]));
+            for (const field of entry.fields ?? []) byName.set(field.name,field);
+            const fields=[...byName.values()];
+            const validFields=rowSchema.shape.fields.safeParse(fields);
+            if (!validFields.success) {
+              errors.push(explain(validFields.error,fields,path+'.fields'));
+              continue;
+            }
+            entry.fields=fields;
+          }
           if(old && usable(old.title,old.body) && !usable(entry.title,entry.body)) {
             entry.body=old.body;
             entry.basis=old.basis;

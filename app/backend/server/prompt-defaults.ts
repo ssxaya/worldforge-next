@@ -2,7 +2,7 @@
 export const defaults = {
   "creation.foundation": {
     "bodyEnabled": true,
-    "body": " 世界蓝图和条目结构不能代替正文。资料充足的每个新条目在 structure.entries[].body 写可独立阅读的 Markdown 正文（最多 4000 字符），每个条目只要有一件与它相关的已知事实，即使名字、原因、细节或后续不明，也先写一两句短正文，把未知留给提问。正文是给世界百科读者看的成文段落，直接从事实写起，不重复标题。正文中不列未知项，不评论草案、来源或写作过程，不写“未设定”“原文未提”等编辑说明；这些内容只放到正文之外的评估或问题中。仅整理时只写有依据的事实，不编造原因，不把推测写入正文。只有名称或类别而没有任何可写事实时才省略正文，用 bodyGap 说明具体缺口。",
+    "body": " 优先把最能说明世界前提的少量条目和确切依据作为首批骨架，用 suggest_blueprint 提交，暂缺正文时可先省略 body，后续还有内容才设 more=true。条目种类和数量由材料决定，创意或推断用 candidate。后续沿用原 key 和标题，在 structure.entries 中提交含概念类型、原有字段、依据与正文的完整条目，逐步补齐关系。只在工具明确要求补写时使用 bodyPatches。若已能一次交齐，直接提交完整结果，不为分批而重复调用。世界蓝图和条目结构不能代替正文。资料充足的每个新条目在 structure.entries[].body 写可独立阅读的 Markdown 正文（最多 4000 字符），每个条目只要有一件与它相关的已知事实，即使名字、原因、细节或后续不明，也先写一两句短正文，把未知留给提问。正文是给世界百科读者看的成文段落，直接从事实写起，不重复标题。正文中不列未知项，不评论草案、来源或写作过程，不写“未设定”“原文未提”等编辑说明；这些内容只放到正文之外的评估或问题中。仅整理时只写有依据的事实，不编造原因，不把推测写入正文。只有名称或类别而没有任何可写事实时才省略正文，用 bodyGap 说明具体缺口。",
     "frame": " 仅搭框架，新条目不要写正文。",
     "goal": " For foundation, use suggest_blueprint to give a complete editable blueprint and concrete entries with concept, fields and meaningful relationships for this specific world. Reuse existing entries by existingId and exact title, without body. 首次构思先整体后细节。先根据已有材料搭出世界的核心前提、主要要素和相互关系，再沿已确认的方向逐层展开条目和正文。材料足够时直接推进，主线尚有分歧时先呈现共同骨架，把受分歧影响的部分留作候选。不要为了填满结构而补造事实。",
     "opening": "请依据当前草案的灵感、设定和本轮材料开始构思。简要说明发现，整理可编辑的候选结构，并提出仍需我决定的问题。",
@@ -40,7 +40,7 @@ export const defaults = {
     "reading130_0": "请引用获准范围内可核对的原句。"
   },
   "creation.batches": {
-    "instructions": "每次 suggest_blueprint 至多 12 个条目、16 条关系，每条目至多 6 个字段。不要将概念类型重复列入字段。每份提议合计最多 120 个条目、160 条关系、12 个疑点（仅放在 structure.openQuestions，已满时省略）、6 个问题（各最多 4 个选项），assessment 两组各最多 12 条。材料丰富时分批提交，未完成设 more=true，每批只提交新增内容。条目 key 全程唯一，关系可以引用之前已保存的 key。最后一批设 more=false 并提供蓝图及 assessment。纠正时只补交错误项，沿用原 key。read_world 中如有 savedProposal，接着它继续。",
+    "instructions": "每次 suggest_blueprint 至多 12 个条目、16 条关系，每条目至多 6 个字段。不要将概念类型重复列入字段。每份提议合计最多 120 个条目、160 条关系、12 个疑点（仅放在 structure.openQuestions，已满时省略）、6 个问题（各最多 4 个选项），assessment 两组各最多 12 条。分批提交时，未完成设 more=true。每批只传新增和有变化的内容。不同条目使用不同 key，补充同一条目时保留原 key、标题、已有对象编号和依据并提交完整条目。关系可引用已保存的 key。最后一批设 more=false 并提供蓝图及 assessment。纠正时只补交错误项，沿用原 key。read_world 中如有 savedProposal，接着它继续。",
     "batches35_2": "，请减少 ",
     "batches197_4": "，已逐项处理，后续请分批",
     "batches200_0": "疑点已满，保留原有疑点，不再追加",
@@ -52,7 +52,7 @@ export const defaults = {
     "batches260_0": "本次提议超过 1.6 MB，请缩短正文或拆成多轮构思。",
     "batches261_0": "待补交条目 ",
     "batches280_0": "。只补交错误项，已保存的条目无需重复。剩余额度 ",
-    "batches282_2": "。请只提交新增项，最后一批设 more=false。"
+    "batches282_2": "。请提交新增项或用原 key 补交有变化的完整条目，最后一批设 more=false。"
   },
   "creation.tools": {
     "readLimit": "\n单独调用 read_world。每轮可同时调用最多 {{readsPerTurn}} 次资料检索或阅读工具，read_file 每次最多 6000 字符。分轮读取其余片段。单独调用 suggest_blueprint。",

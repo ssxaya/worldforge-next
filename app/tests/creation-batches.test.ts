@@ -6,6 +6,42 @@ import {CreationBatches, proposalParameters} from '../backend/server/creation-ba
 const questions = (n:number,prefix='已知')=>Array.from({length:n},(_,i)=>prefix+i);
 const entry = {key:'gate',title:'北门',concept:'地点',basis:{kind:'candidate'}};
 const check = ()=>{};
+test('先出骨架再补正文，保留字段、依据与关系，拒绝换目标或跨依据拼接',()=>{
+  const db=new Database(':memory:');
+  try {
+    db.exec('CREATE TABLE agent_proposal_parts(task TEXT PRIMARY KEY,data TEXT NOT NULL)');
+    const open=(id:string,bodies?:boolean)=>new CreationBatches(db,id,check,bodies);
+    const basis={kind:'idea',excerpt:'北门在西岸，入夜关闭。'};
+    const bank={name:'位置',value:'西岸'};
+    const time={name:'闭门时间',value:'黄昏'};
+    const gate={...entry,basis,fields:[bank,time]};
+    const port={...entry,key:'port',title:'河港',body:'河港在北门附近。'};
+    const relations=[{title:'通向',source:'port',target:'gate',basis:entry.basis}];
+    const start={message:'骨架',more:true,structure:{entries:[gate,port],relations}};
+    const body={...entry,basis,body:'北门在西岸，入夜关闭。'};
+    const finish=(row:object)=>({message:'正文',more:false,structure:{entries:[row],relations:[]}});
+    open('new',true).submit(start,check);
+    const result=open('new',true).submit(finish(body),check).reply!.structure!;
+    assert.deepEqual(result.entries,[{...gate,body:body.body},port]);
+    assert.deepEqual(result.relations,relations);
+    const corrected={...time,value:'入夜'};
+    const amended=open('new',true).submit(finish({...body,fields:[corrected]}),check).reply!.structure!;
+    assert.deepEqual(amended.entries[0]!.fields,[bank,corrected]);
+    const other={kind:'idea',excerpt:'东门在东岸。'};
+    assert.throws(()=>open('new',true).submit(finish({...body,basis:other}),check),/basis/);
+    assert.deepEqual(open('new',true).review(check).structure!.entries[0],gate);
+    const extra=Array.from({length:5},(_,i)=>({name:'新增'+i,value:'值'}));
+    assert.throws(()=>open('new',true).submit(finish({...body,fields:extra}),check),/fields/);
+    assert.deepEqual(open('new',true).review(check).structure!.entries[0],gate);
+    const existing={...gate,existingId:crypto.randomUUID()};
+    open('linked',true).submit({...start,structure:{entries:[existing],relations:[]}},check);
+    assert.throws(()=>open('linked',true).submit(finish(body),check),/existingId/);
+    assert.deepEqual(open('linked',true).review(check).structure!.entries[0],existing);
+    open('legacy').submit(start,check);
+    assert.deepEqual(open('legacy').submit(finish(body),check).reply!.structure!.entries[0],body);
+  }finally{db.close();}
+});
+
 test('restoring full questions tolerates 8 → 6 → 12 and misplaced arrays without losing entries',()=>{
   const db = new Database(':memory:');
   try {
