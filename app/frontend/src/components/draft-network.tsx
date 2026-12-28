@@ -100,7 +100,7 @@ function NetworkPanel({rows,edges,edit,active,large,positions,move,paused,pause,
         data-hot={activeEdge===i || highlight===a || highlight===b}><title>{edge.title} · {edge.description}</title></path>;
     });
   }));
-  const picture = <svg className="dw-net-picture" {...camera.canvas} style={{aspectRatio:width+'/'+height}} aria-label={t('dwMap')}>
+  const picture = <svg className="dw-net-picture" {...camera.canvas} aria-label={t('dwMap')}>
     <defs><marker id={arrow} markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
       <path fill="var(--muted-foreground)" d="M0 0L6 3L0 6Z"/></marker></defs>
     <g className="dw-net-lines">{lines}</g>
