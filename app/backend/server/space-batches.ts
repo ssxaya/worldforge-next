@@ -57,11 +57,12 @@ function verify(structure: CreationStructure, text: string, sourceIndex: number,
 }
 
 export async function extractBatches(db: Database.Database, index: SpaceIndex, task: string, files: Scope[], model: Model,
-  signal: AbortSignal, check: () => void, charge: () => void, progress: (message: string) => void) {
+  signal: AbortSignal, check: () => void, charge: () => void, progress: (message: string) => void,
+  published?: (count:number, entries:number, relations:number) => void) {
   const known = new Map<string, { part: number; concept?: string; properties: Map<string,string> }>();
   const summaries: string[] = [];
   const total = files.reduce((n,file) => n + file.end - file.start,0);
-  let count = 0, done = 0, candidates = 0;
+  let count = 0, done = 0, candidates = 0, relations = 0;
   for (const file of files) {
     const { path, sourceIndex } = file;
     for (let start = file.start; start < file.end;) {
@@ -106,11 +107,15 @@ export async function extractBatches(db: Database.Database, index: SpaceIndex, t
         for (const field of entry.fields ?? []) if (!fields.has(field.name)) fields.set(field.name, field.value);
         if (!prior) known.set(key,{ part:count+1, concept: entry.concept, properties: fields });
       }
+      candidates += batch.structure.entries.length;
+      relations += batch.structure.relations.length;
       if (fresh) {
         batch.structure.openQuestions = questions.slice(0,12);
-        db.prepare('INSERT INTO space_batches VALUES (?,?,?)').run(task,count,JSON.stringify(batch));
+        db.transaction(() => {
+          db.prepare('INSERT INTO space_batches VALUES (?,?,?)').run(task,count,JSON.stringify(batch));
+          published?.(count+1, candidates, relations);
+        })();
       }
-      candidates += batch.structure.entries.length;
       done += batch.end-start;
       start = batch.end;
       count++;

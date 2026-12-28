@@ -45,6 +45,7 @@ export interface AgentTask {
   promptVersion?: string; promptKeys?: string[];
   creationSkills?: { name: string; version: number }[];
   creationExecutor?: 'agents-sdk-v1';
+  creationPreview?: import('./creation-chat.ts').CreationPreviewMarker;
   hasSavedProposal?: true;
   reviewOnly?: true;
   creationBaseline?: { resourceId: string; version: number } | null;

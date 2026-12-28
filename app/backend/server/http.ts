@@ -2,6 +2,7 @@ import { PromptStore, withPrompts } from './prompts.ts';
 import { parseUnique, type Features } from '../../contracts/prompts.ts';
 import { promptChange, promptLookup } from './openapi.ts';
 import { batchRequest, materialRead, partRequest } from '../../contracts/space-materials.ts';
+import { previewRequest } from './creation-preview.ts';
 import { agentLogRequest } from '../../contracts/agent-log.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -121,6 +122,10 @@ export async function createApplication(options: { dataDir: string; tickMs?: num
       if (url.pathname === API.spaceUpload && req.method === 'POST') {
         const part = partRequest.parse(await body(req, 750_000));
         json(res, 200, workspace.blobs.upload(part)); return;
+      }
+      if (url.pathname === API.creationPreview && req.method === 'POST') {
+        const input = previewRequest.parse(await body(req, 2048));
+        json(res, 200, collaboration.creationPreview(input)); return;
       }
       if (url.pathname === API.spaceBatch && req.method === 'POST') {
         const { taskId, part } = batchRequest.parse(await body(req,1024));

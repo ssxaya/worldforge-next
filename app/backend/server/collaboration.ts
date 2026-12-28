@@ -1,8 +1,8 @@
 import { promptText, withPrompts, type PromptStore } from './prompts.ts';
-import type { CreationReply } from '../../contracts/creation-chat.ts';
+import type { CreationPreviewRequest, CreationReply } from '../../contracts/creation-chat.ts';
 import { CreationBatches } from './creation-batches.ts';
 import { SpaceReading } from './space-reading.ts';
-import { readBatch } from './space-batches.ts';
+import { assertPreviewAccess, readMaterialBatch, readPreview } from './creation-preview.ts';
 import { compare, comparison, proposalState } from './conflicts.ts';
 import { taskOrigin } from './activity.ts';
 import { AgentLog } from './agent-log.ts';
@@ -78,11 +78,31 @@ export class Collaboration {
   private save(table: string, id: string, value: unknown) { this.db.prepare(`INSERT INTO ${table} VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(id, JSON.stringify(value)); }
   private changed() { this.db.prepare('UPDATE agent_meta SET eventId=eventId+1 WHERE id=1').run(); this.events.emit('change'); }
   batch(id: string, part: number) {
+    return this.db.transaction(() => {
+      const task = this.task(id);
+      assertPreviewAccess(task,this.workspace.queries,this.rows<Protection>('agent_protections'));
+      return readMaterialBatch(this.db,task,part);
+    })();
+  }
+  creationPreview(input: CreationPreviewRequest) {
+    return this.db.transaction(() => {
+      const task = this.findTask(input.taskId);
+      if (!task || task.sessionId !== input.sessionId || task.conversation?.worldId !== input.worldId)
+        fail('NOT_FOUND','当前范围没有可预览的内容。',404);
+      assertPreviewAccess(task,this.workspace.queries,this.rows<Protection>('agent_protections'));
+      return readPreview(this.db,task,input);
+    })();
+  }
+  private publishCreation(id:string, entries:number, relations:number, batchCount?:number) {
     const task = this.task(id);
-    if (task.conversation?.materials?.mode !== 'complete' || task.adoption || task.status === 'cancelled') fail('NOT_FOUND','没有此批资料。',404);
-    const batch = readBatch(this.db,id,part);
-    if (!batch) fail('NOT_FOUND','没有此批资料。',404);
-    return batch;
+    if (task.status !== 'running' || task.conversation?.reply) fail('TASK_HOLD','构思任务已停止。');
+    const marker = task.creationPreview;
+    // The batch writer owns the short transaction. Existing SSE publication runs after commit.
+    this.save('agent_tasks',id,{...task, creationPreview:{
+      sequence:(marker?.sequence ?? 0)+1, stage: batchCount === undefined ? 'proposal' : 'materials',
+      entries, relations, batchCount:batchCount ?? marker?.batchCount ?? 0,
+    }});
+    this.changed();
   }
   tasks() { return this.rows<AgentTask>('agent_tasks'); }
   private findTask(id: string): AgentTask | undefined {
@@ -105,6 +125,14 @@ export class Collaboration {
   }
   private putTask(id: string, patch: Partial<AgentTask>) {
     const task = this.task(id);
+    const reply = patch.conversation?.reply;
+    if (reply && task.conversation?.phase && !task.adoption && !task.rework) {
+      patch.creationPreview = {
+        sequence:(task.creationPreview?.sequence ?? 0)+1, stage:'final',
+        entries:reply.structure?.entries.length ?? 0, relations:reply.structure?.relations.length ?? 0,
+        batchCount:reply.batchCount ?? task.creationPreview?.batchCount ?? 0,
+      };
+    }
     const used=this.usedPrompts.get(id);
     if(used?.size)patch.promptKeys=[...used];
     const progressOnly = 'partialReply' in patch && Object.keys(patch).length === 1;
@@ -673,7 +701,9 @@ export class Collaboration {
       };
       const reading = indexed ? new SpaceReading(this.db,this.workspace,task.id,request,controller.signal,
         () => { checkAccess(); checkBaseline(); },step => this.putTask(task.id,{ step })) : undefined;
-      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step}),request.phase==='foundation' ? request.bodyEnabled : undefined) : undefined;
+      const batches = request.phase ? new CreationBatches(this.db,task.id,step=>this.putTask(task.id,{step}),
+        request.phase==='foundation' ? request.bodyEnabled : undefined,
+        (entries,relations) => this.publishCreation(task.id,entries,relations)) : undefined;
       if (task.reviewOnly || batches?.repairSpent) {
         if (!batches) fail('TASK_STATE','当前任务没有构思批次。');
         await reading?.prepareIndex();
@@ -692,7 +722,7 @@ export class Collaboration {
       }
       const adapter = this.model.adapter(request.modelIdentity, task.effort);
       const extraction = this.model.adapter(request.modelIdentity, task.effort, 'read');
-      await reading?.prepare(extraction);
+      await reading?.prepare(extraction,(count,entries,relations) => this.publishCreation(task.id,entries,relations,count));
       const reply = { ...await askCreationModel(adapter, task, request, async () => {
         // The model may spend time deciding to read, so check protections again before sending bytes.
         checkAccess();

@@ -78,7 +78,7 @@ export class SpaceReading {
     this.check();
     if (failures.length) throw new AppError('MODEL_SOURCE_FORMAT', '有 ' + failures.length + ' 份材料无法解析，请取消勾选或替换后再试。' + failures.slice(0,20).join(' '),422);
   }
-  async prepare(model: Model) {
+  async prepare(model: Model, published?: (count:number, entries:number, relations:number) => void) {
     await this.prepareIndex();
     if (this.vector) {
       this.progress('准备所选全文的语义索引');
@@ -86,7 +86,7 @@ export class SpaceReading {
     }
     if (this.request.materials?.mode === 'complete') {
       this.result = await extractBatches(this.db,this.index,this.id,this.files,model,this.signal,this.check,this.charge,
-        step => this.progress(step + ' · 调用 ' + this.used + '/' + this.limit));
+        step => this.progress(step + ' · 调用 ' + this.used + '/' + this.limit), published);
     }
     this.progress('已索引 ' + this.request.quotes.length + ' 份 · 正在构思');
   }

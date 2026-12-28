@@ -1,5 +1,6 @@
 import type { Features, PromptState, PromptChange } from '../contracts/prompts.ts';
 import type { MaterialRead, PartRequest } from '../contracts/space-materials.ts';
+import type { CreationPreview, CreationPreviewRequest } from '../contracts/creation-chat.ts';
 import type { AgentLogExport } from '../contracts/agent-log.ts';
 import type { AgentAction, CollaborationView } from '../contracts/collaboration.ts';
 import { API } from '../contracts/api.ts';
@@ -34,6 +35,8 @@ export function createWorldForgeClient(baseUrl = '', fetcher: typeof fetch = glo
   return {
     collaboration: () => request<CollaborationView>(API.collaboration),
     agentAction: (action: AgentAction) => request<CollaborationView>(API.agentActions, 'POST', action),
+    creationPreview: (input: CreationPreviewRequest, signal?: AbortSignal) =>
+      request<CreationPreview>(API.creationPreview, 'POST', input, signal),
     spaceUpload: (part: PartRequest) => request<{ offset: number; complete: boolean }>(API.spaceUpload, 'POST', part),
     spaceBatch: (taskId: string, part: number) => request<import('../contracts/space-materials.ts').MaterialBatch>(API.spaceBatch,'POST',{taskId,part}),
     spaceRead: (input: MaterialRead) => request<{ offset: number; total: number; content: string }>(API.spaceRead, 'POST', input),

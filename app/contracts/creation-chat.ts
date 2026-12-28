@@ -47,6 +47,36 @@ export interface CreationStructure {
 
 export type CreationBasis = { kind: 'idea' | 'blueprint' | 'source' | 'candidate'; excerpt?: string; sourceIndex?: number; start?: number; end?: number };
 
+/** Counts only. The task control version is independent of the preview sequence. */
+export interface CreationPreviewMarker {
+  sequence: number;
+  stage: 'materials' | 'proposal' | 'final';
+  entries: number;
+  relations: number;
+  batchCount: number;
+}
+
+export interface CreationPreviewRequest {
+  worldId: string;
+  sessionId: string;
+  taskId: string;
+  source: 'proposal' | 'material';
+  batch?: number;
+  knownSequence?: number;
+  key?: string;
+  expectedSequence?: number;
+}
+
+export interface CreationPreview {
+  sequence: number;
+  status: 'snapshot' | 'detail' | 'unchanged' | 'empty' | 'final' | 'refresh';
+  structure?: CreationStructure;
+  missing?: number;
+  omitted?: number;
+  bodyKeys?: string[];
+  entry?: CreationStructure['entries'][number];
+}
+
 export interface CreationConversation extends CreationRequest {
   modelIdentity: string;
   reply?: CreationReply;

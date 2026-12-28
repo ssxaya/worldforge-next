@@ -1,4 +1,4 @@
-export const API_VERSION = '1.49.0';
+export const API_VERSION = '1.50.0';
 export const API = {
   recovery: '/api/core/recovery',
   activity: '/api/core/activity',
@@ -6,6 +6,7 @@ export const API = {
   messages: '/api/demo/messages', workspace: '/api/core/snapshot', commands: '/api/core/commands', example: '/api/core/example',
   openapi: '/api/openapi.json', collaboration: '/api/agent/state', agentActions: '/api/agent/actions', agentEvents: '/api/agent/events',
   spaceUpload: '/api/space/upload', spaceRead: '/api/space/read', spaceBatch: '/api/space/batch',
+  creationPreview: '/api/agent/creation-preview',
   prompts: '/api/prompts', taskPrompts: '/api/prompts/task',
   agentLog: '/api/agent/log', modelSettings: '/api/agent/model', modelCatalog: '/api/agent/model/catalog', modelProbe: '/api/agent/model/test',
   worlds: '/api/core/worlds',

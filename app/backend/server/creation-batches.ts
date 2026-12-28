@@ -70,16 +70,34 @@ function reason(error: unknown) {
   return error.message;
 }
 
+// Rows passed per-item validation before being checkpointed. A relation may still
+// reference a rejected row that is waiting for correction in a later batch.
+function visibleStructure(state: RecordState) {
+  const structure = state.reply.structure;
+  if (!structure) return;
+  const keys = new Set(structure.entries.map(entry => entry.key));
+  const relations = structure.relations.filter(row => keys.has(row.source) && keys.has(row.target));
+  return { structure: { ...structure, relations }, missing: state.missing.length, omitted: structure.relations.length - relations.length };
+}
+
 export class CreationBatches {
   private saved?: RecordState;
-  constructor(private db: Database.Database, private id:string, private progress:(message:string)=>void, private bodies?:boolean) {
+  constructor(private db: Database.Database, private id:string, private progress:(message:string)=>void, private bodies?:boolean,
+    private published?: (entries:number, relations:number) => void) {
     const row = db.prepare('SELECT data FROM agent_proposal_parts WHERE task=?').pluck().get(id) as string | undefined;
     if (row) this.saved = checkpoint.parse(JSON.parse(row));
   }
   private persist(state:RecordState) {
-    this.db.prepare('INSERT OR REPLACE INTO agent_proposal_parts VALUES (?,?)').run(this.id,JSON.stringify(state));
+    const snapshot = visibleStructure(state);
+    this.db.transaction(() => {
+      this.db.prepare('INSERT OR REPLACE INTO agent_proposal_parts VALUES (?,?)').run(this.id,JSON.stringify(state));
+      if (snapshot && this.published && (!this.saved || JSON.stringify(snapshot) !== JSON.stringify(visibleStructure(this.saved)))) {
+        this.published(snapshot.structure.entries.length, snapshot.structure.relations.length);
+      }
+    })();
     this.saved = state;
   }
+  preview() { return this.saved && visibleStructure(this.saved); }
   get repairSpent() { return this.saved?.repairSpent; }
   beginRepair() {
     if (this.saved?.repair) this.persist({...this.saved,repairSpent:true});
@@ -141,13 +159,9 @@ export class CreationBatches {
   }
   review(check: Check): CreationReply {
     if (!this.saved || !this.count) throw new AppError('TASK_STATE','暂无可审阅的条目。',409);
-    const reply = structuredClone(this.saved.reply);
-    const structure = reply.structure!;
-    const keys = new Set(structure.entries.map(e=>e.key));
-    const before = structure.relations.length;
-    structure.relations = structure.relations.filter(r=>keys.has(r.source) && keys.has(r.target));
-    const omitted = before - structure.relations.length;
-    const detail = ['已保留 '+keys.size+' 个条目、'+structure.relations.length+' 条关系。'];
+    const { structure, omitted } = visibleStructure(this.saved)!;
+    const reply: CreationReply = structuredClone({...this.saved.reply, structure});
+    const detail = ['已保留 '+structure.entries.length+' 个条目、'+structure.relations.length+' 条关系。'];
     if (this.saved.missing.length) detail.push('尚缺 '+this.saved.missing.length+' 个条目。');
     if (omitted) detail.push('已暂缓 '+omitted+' 条缺少端点的关系。');
     reply.reviewNotes = [...detail,...reply.reviewNotes ?? []];
