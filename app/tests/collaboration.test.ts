@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -25,8 +27,26 @@ async function fixture(phase?: (id: string, phase: string) => Promise<void>, aft
   }
   async function wait(id: string, status: AgentTaskStatus) { for (let i = 0; i < 200; i++) { const task = service.task(id); if (task.status === status) return task; if (['failed', 'conflict'].includes(task.status) && status !== task.status) throw new Error(JSON.stringify(task)); await delay(10); } throw new Error(`Timeout ${status}: ${JSON.stringify(service.task(id))}`); }
   function control(type: string, id: string) { return service.action({ type, id, expectedVersion: service.task(id).version }); }
-  return { get store() { return store; }, get repo() { return repo; }, get service() { return service; }, policy, session, enqueue, wait, control, wid: created.worldId, fault() { fault = true; }, async restart() { await service.stop(); store.close(); store = new Store(dir); repo = makeRepository(); service = new Collaboration(store.db, repo); }, async close() { await service.stop(); store.close(); await rm(dir, { recursive: true, maxRetries: 5, retryDelay: 50 }); } };
+  return { dir, get store() { return store; }, get repo() { return repo; }, get service() { return service; }, policy, session, enqueue, wait, control, wid: created.worldId, fault() { fault = true; }, async restart() { await service.stop(); store.close(); store = new Store(dir); repo = makeRepository(); service = new Collaboration(store.db, repo); }, async close() { if(store.db.open) {await service.stop(); store.close();} await rm(dir, { recursive: true, maxRetries: 5, retryDelay: 50 }); } };
 }
+test('T6: duplicate approval and cross-process receipt recovery commit exactly once', async () => {
+  const f = await fixture(undefined,true);
+  try {
+    const id = f.enqueue(f.session('ask'));
+    const waiting = await f.wait(id,'waiting');
+    const approval = {type:'task.approve',id,expectedVersion:waiting.version};
+    f.fault();
+    f.service.action(approval);
+    assert.throws(()=>f.service.action(approval),/任务状态已改变/);
+    const lost = await f.wait(id,'interrupted');
+    assert.equal(lost.receipt,undefined);
+    assert.equal(f.repo.history().filter(h=>h.taskId===id).length,1);
+    await f.service.stop();
+    f.store.close();
+    execFileSync(process.execPath,['--import','tsx',fileURLToPath(new URL('./receipt-worker.ts',import.meta.url)),
+      f.dir,id,lost.command!.operationId],{windowsHide:true,timeout:30000});
+  } finally {await f.close();}
+});
 test('task lookup and queue scheduling avoid a full task scan for each idle session', async t => {
   const f = await fixture();
   try {
